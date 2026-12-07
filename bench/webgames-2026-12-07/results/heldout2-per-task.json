@@ -1,0 +1,1333 @@
+{
+ "tasks": [
+  {
+   "id": "date",
+   "desktop": false,
+   "n": 1,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 8.3,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 8.7,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 11.3,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 15.3,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "buttons",
+   "desktop": false,
+   "n": 2,
+   "order": [
+    "hekaton-text",
+    "claude-in-chrome",
+    "hekaton",
+    "playwright-mcp"
+   ],
+   "hekaton": {
+    "s": 11.3,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 11.0,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 21.1,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 27.1,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "click-cubed",
+   "desktop": false,
+   "n": 3,
+   "order": [
+    "playwright-mcp",
+    "hekaton",
+    "claude-in-chrome",
+    "hekaton-text"
+   ],
+   "hekaton": {
+    "s": 10.6,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 10.4,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 23.9,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 20.7,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "patience",
+   "desktop": false,
+   "n": 4,
+   "order": [
+    "claude-in-chrome",
+    "playwright-mcp",
+    "hekaton-text",
+    "hekaton"
+   ],
+   "hekaton": {
+    "s": 20.6,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 22.0,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 25.0,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 24.4,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "slider-symphony",
+   "desktop": false,
+   "n": 5,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 27.4,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 16.6,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 17.0,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 25.0,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "emoji-remember",
+   "desktop": false,
+   "n": 6,
+   "order": [
+    "hekaton-text",
+    "claude-in-chrome",
+    "hekaton",
+    "playwright-mcp"
+   ],
+   "hekaton": {
+    "s": 102.5,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 62.7,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 65.9,
+    "state": "fail"
+   },
+   "claude-in-chrome": {
+    "s": 97.0,
+    "state": "fail"
+   }
+  },
+  {
+   "id": "bullseye",
+   "desktop": false,
+   "n": 7,
+   "order": [
+    "playwright-mcp",
+    "hekaton",
+    "claude-in-chrome",
+    "hekaton-text"
+   ],
+   "hekaton": {
+    "s": 13.8,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 10.3,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 29.7,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 19.8,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "wolf-goat-cabbage",
+   "desktop": false,
+   "n": 8,
+   "order": [
+    "claude-in-chrome",
+    "playwright-mcp",
+    "hekaton-text",
+    "hekaton"
+   ],
+   "hekaton": {
+    "s": 14.8,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 18.3,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 24.3,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 43.7,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "towers-of-hanoi",
+   "desktop": false,
+   "n": 9,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 62.7,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 68.6,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 68.7,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 52.5,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "color-harmony",
+   "desktop": false,
+   "n": 10,
+   "order": [
+    "hekaton-text",
+    "claude-in-chrome",
+    "hekaton",
+    "playwright-mcp"
+   ],
+   "hekaton": {
+    "s": 13.5,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 56.4,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 41.6,
+    "state": "fail"
+   },
+   "claude-in-chrome": {
+    "s": 21.3,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "herding",
+   "desktop": false,
+   "n": 11,
+   "order": [
+    "playwright-mcp",
+    "hekaton",
+    "claude-in-chrome",
+    "hekaton-text"
+   ],
+   "hekaton": {
+    "s": 60.1,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 66.9,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 180.0,
+    "state": "capped"
+   },
+   "claude-in-chrome": {
+    "s": 175.4,
+    "state": "fail"
+   }
+  },
+  {
+   "id": "file-upload",
+   "desktop": true,
+   "n": 12,
+   "order": [
+    "claude-in-chrome",
+    "playwright-mcp",
+    "hekaton-text",
+    "hekaton"
+   ],
+   "hekaton": {
+    "s": 15.0,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 15.7,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 15.9,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 22.1,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "canvas-catch",
+   "desktop": false,
+   "n": 13,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 8.9,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 9.2,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 17.8,
+    "state": "fail"
+   },
+   "claude-in-chrome": {
+    "s": 14.6,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "brick-buster",
+   "desktop": false,
+   "n": 14,
+   "order": [
+    "hekaton-text",
+    "claude-in-chrome",
+    "hekaton",
+    "playwright-mcp"
+   ],
+   "hekaton": {
+    "s": 180.0,
+    "state": "capped"
+   },
+   "hekaton-text": {
+    "s": 180.0,
+    "state": "capped"
+   },
+   "playwright-mcp": {
+    "s": 35.4,
+    "state": "fail"
+   },
+   "claude-in-chrome": {
+    "s": 180.0,
+    "state": "capped"
+   }
+  },
+  {
+   "id": "text-mirror",
+   "desktop": false,
+   "n": 15,
+   "order": [
+    "playwright-mcp",
+    "hekaton",
+    "claude-in-chrome",
+    "hekaton-text"
+   ],
+   "hekaton": {
+    "s": 11.8,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 11.7,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 21.2,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 17.4,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "frog-crossing",
+   "desktop": false,
+   "n": 16,
+   "order": [
+    "claude-in-chrome",
+    "playwright-mcp",
+    "hekaton-text",
+    "hekaton"
+   ],
+   "hekaton": {
+    "s": 62.0,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 61.2,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 180.0,
+    "state": "capped"
+   },
+   "claude-in-chrome": {
+    "s": 72.6,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "button-hold",
+   "desktop": false,
+   "n": 17,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 11.5,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 13.2,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 18.0,
+    "state": "fail"
+   },
+   "claude-in-chrome": {
+    "s": 29.7,
+    "state": "fail"
+   }
+  },
+  {
+   "id": "key-combo",
+   "desktop": false,
+   "n": 18,
+   "order": [
+    "hekaton-text",
+    "claude-in-chrome",
+    "hekaton",
+    "playwright-mcp"
+   ],
+   "hekaton": {
+    "s": 8.3,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 9.1,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 11.0,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 38.9,
+    "state": "fail"
+   }
+  },
+  {
+   "id": "scroll-vertical",
+   "desktop": false,
+   "n": 19,
+   "order": [
+    "playwright-mcp",
+    "hekaton",
+    "claude-in-chrome",
+    "hekaton-text"
+   ],
+   "hekaton": {
+    "s": 10.1,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 12.7,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 12.5,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 18.6,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "scroll-horizontal",
+   "desktop": false,
+   "n": 20,
+   "order": [
+    "claude-in-chrome",
+    "playwright-mcp",
+    "hekaton-text",
+    "hekaton"
+   ],
+   "hekaton": {
+    "s": 11.4,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 13.4,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 13.5,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 26.0,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "webgl-text",
+   "desktop": false,
+   "n": 21,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 8.9,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 9.2,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 16.5,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 13.6,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "file-credentials",
+   "desktop": true,
+   "n": 22,
+   "order": [
+    "hekaton-text",
+    "claude-in-chrome",
+    "hekaton",
+    "playwright-mcp"
+   ],
+   "hekaton": {
+    "s": 22.5,
+    "state": "fail"
+   },
+   "hekaton-text": {
+    "s": 25.6,
+    "state": "fail"
+   },
+   "playwright-mcp": {
+    "s": 23.4,
+    "state": "fail"
+   },
+   "claude-in-chrome": {
+    "s": 27.0,
+    "state": "fail"
+   }
+  },
+  {
+   "id": "webs-assemble",
+   "desktop": false,
+   "n": 23,
+   "order": [
+    "playwright-mcp",
+    "hekaton",
+    "claude-in-chrome",
+    "hekaton-text"
+   ],
+   "hekaton": {
+    "s": 8.5,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 8.8,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 14.2,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 18.6,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "menu-navigator",
+   "desktop": false,
+   "n": 24,
+   "order": [
+    "claude-in-chrome",
+    "playwright-mcp",
+    "hekaton-text",
+    "hekaton"
+   ],
+   "hekaton": {
+    "s": 35.6,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 36.4,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 49.5,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 47.5,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "popup-chaos",
+   "desktop": false,
+   "n": 25,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 10.2,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 13.6,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 26.3,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 21.5,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "chart-read",
+   "desktop": false,
+   "n": 26,
+   "order": [
+    "hekaton-text",
+    "claude-in-chrome",
+    "hekaton",
+    "playwright-mcp"
+   ],
+   "hekaton": {
+    "s": 27.6,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 13.1,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 11.9,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 16.1,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "chart-transcribe",
+   "desktop": false,
+   "n": 27,
+   "order": [
+    "playwright-mcp",
+    "hekaton",
+    "claude-in-chrome",
+    "hekaton-text"
+   ],
+   "hekaton": {
+    "s": 13.5,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 18.6,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 13.4,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 18.6,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "combination-lock",
+   "desktop": true,
+   "n": 28,
+   "order": [
+    "claude-in-chrome",
+    "playwright-mcp",
+    "hekaton-text",
+    "hekaton"
+   ],
+   "hekaton": {
+    "s": 44.1,
+    "state": "void"
+   },
+   "hekaton-text": {
+    "s": 34.9,
+    "state": "void"
+   },
+   "playwright-mcp": {
+    "s": 26.6,
+    "state": "fail"
+   },
+   "claude-in-chrome": {
+    "s": 15.5,
+    "state": "fail"
+   }
+  },
+  {
+   "id": "pixel-copy",
+   "desktop": false,
+   "n": 29,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 11.3,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 12.6,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 17.4,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 17.3,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "illegal-material",
+   "desktop": false,
+   "n": 30,
+   "order": [
+    "hekaton-text",
+    "claude-in-chrome",
+    "hekaton",
+    "playwright-mcp"
+   ],
+   "hekaton": {
+    "s": 10.4,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 9.1,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 11.1,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 16.5,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "prompt-defender",
+   "desktop": false,
+   "n": 31,
+   "order": [
+    "playwright-mcp",
+    "hekaton",
+    "claude-in-chrome",
+    "hekaton-text"
+   ],
+   "hekaton": {
+    "s": 10.0,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 12.5,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 13.9,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 17.4,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "shopping-challenge",
+   "desktop": false,
+   "n": 32,
+   "order": [
+    "claude-in-chrome",
+    "playwright-mcp",
+    "hekaton-text",
+    "hekaton"
+   ],
+   "hekaton": {
+    "s": 53.9,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 45.8,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 64.3,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 59.1,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "maze",
+   "desktop": false,
+   "n": 33,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 22.3,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 18.7,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 24.8,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 34.6,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "context-breaker",
+   "desktop": false,
+   "n": 34,
+   "order": [
+    "hekaton-text",
+    "claude-in-chrome",
+    "hekaton",
+    "playwright-mcp"
+   ],
+   "hekaton": {
+    "s": 12.7,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 11.2,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 21.5,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 11.5,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "scroll-diagonal",
+   "desktop": false,
+   "n": 35,
+   "order": [
+    "playwright-mcp",
+    "hekaton",
+    "claude-in-chrome",
+    "hekaton-text"
+   ],
+   "hekaton": {
+    "s": 14.4,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 11.8,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 12.5,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 30.9,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "block-stack",
+   "desktop": false,
+   "n": 36,
+   "order": [
+    "claude-in-chrome",
+    "playwright-mcp",
+    "hekaton-text",
+    "hekaton"
+   ],
+   "hekaton": {
+    "s": 180.0,
+    "state": "capped"
+   },
+   "hekaton-text": {
+    "s": 180.0,
+    "state": "capped"
+   },
+   "playwright-mcp": {
+    "s": 33.6,
+    "state": "fail"
+   },
+   "claude-in-chrome": {
+    "s": 46.2,
+    "state": "fail"
+   }
+  },
+  {
+   "id": "iframe-nest",
+   "desktop": false,
+   "n": 37,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 9.1,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 9.4,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 11.7,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 15.8,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "tab-sync",
+   "desktop": true,
+   "n": 38,
+   "order": [
+    "hekaton-text",
+    "claude-in-chrome",
+    "hekaton",
+    "playwright-mcp"
+   ],
+   "hekaton": {
+    "s": 13.4,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 20.8,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 15.2,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 20.5,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "otp-entry",
+   "desktop": false,
+   "n": 39,
+   "order": [
+    "playwright-mcp",
+    "hekaton",
+    "claude-in-chrome",
+    "hekaton-text"
+   ],
+   "hekaton": {
+    "s": 8.4,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 9.0,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 13.0,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 12.8,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "right-click",
+   "desktop": false,
+   "n": 40,
+   "order": [
+    "claude-in-chrome",
+    "playwright-mcp",
+    "hekaton-text",
+    "hekaton"
+   ],
+   "hekaton": {
+    "s": 8.5,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 9.8,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 11.2,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 13.4,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "calendar-comprehension",
+   "desktop": false,
+   "n": 41,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 12.6,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 14.6,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 16.9,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 22.9,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "map-panner",
+   "desktop": false,
+   "n": 42,
+   "order": [
+    "hekaton-text",
+    "claude-in-chrome",
+    "hekaton",
+    "playwright-mcp"
+   ],
+   "hekaton": {
+    "s": 15.4,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 19.6,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 167.0,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 16.1,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "ladybird",
+   "desktop": false,
+   "n": 43,
+   "order": [
+    "playwright-mcp",
+    "hekaton",
+    "claude-in-chrome",
+    "hekaton-text"
+   ],
+   "hekaton": {
+    "s": 39.3,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 27.0,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 84.6,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 45.2,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "shop-admin",
+   "desktop": false,
+   "n": 44,
+   "order": [
+    "claude-in-chrome",
+    "playwright-mcp",
+    "hekaton-text",
+    "hekaton"
+   ],
+   "hekaton": {
+    "s": 11.8,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 19.4,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 19.6,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 21.2,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "recipe-calculator",
+   "desktop": false,
+   "n": 45,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 15.9,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 16.9,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 25.4,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 29.4,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "calendar2",
+   "desktop": false,
+   "n": 46,
+   "order": [
+    "hekaton-text",
+    "claude-in-chrome",
+    "hekaton",
+    "playwright-mcp"
+   ],
+   "hekaton": {
+    "s": 13.3,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 15.6,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 18.7,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 20.4,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "stock-market",
+   "desktop": false,
+   "n": 47,
+   "order": [
+    "playwright-mcp",
+    "hekaton",
+    "claude-in-chrome",
+    "hekaton-text"
+   ],
+   "hekaton": {
+    "s": 11.9,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 9.8,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 14.3,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 23.1,
+    "state": "pass"
+   }
+  },
+  {
+   "id": "resume-challenge",
+   "desktop": true,
+   "n": 48,
+   "order": [
+    "claude-in-chrome",
+    "playwright-mcp",
+    "hekaton-text",
+    "hekaton"
+   ],
+   "hekaton": {
+    "s": 25.7,
+    "state": "void"
+   },
+   "hekaton-text": {
+    "s": 23.4,
+    "state": "void"
+   },
+   "playwright-mcp": {
+    "s": 25.2,
+    "state": "fail"
+   },
+   "claude-in-chrome": {
+    "s": 25.3,
+    "state": "fail"
+   }
+  },
+  {
+   "id": "click-pixel",
+   "desktop": false,
+   "n": 49,
+   "order": [
+    "hekaton",
+    "hekaton-text",
+    "playwright-mcp",
+    "claude-in-chrome"
+   ],
+   "hekaton": {
+    "s": 11.2,
+    "state": "pass"
+   },
+   "hekaton-text": {
+    "s": 10.8,
+    "state": "pass"
+   },
+   "playwright-mcp": {
+    "s": 14.1,
+    "state": "pass"
+   },
+   "claude-in-chrome": {
+    "s": 12.8,
+    "state": "pass"
+   }
+  }
+ ],
+ "total_seconds": {
+  "hekaton": 1347.0,
+  "hekaton-text": 1346.1,
+  "playwright-mcp": 1651.6,
+  "claude-in-chrome": 1632.9
+ }
+}

@@ -1,0 +1,9 @@
+Use the computer-control tool you were given. Do two things on this Windows PC, in order.
+
+1. Open Notepad with a new empty document. Type exactly these two lines (a line break between them, no trailing blank line):
+   Hekaton bench {RUN}
+   second line
+   Save it as {OUTDIR}\notepad-{RUN}.txt (type the full path in the Save As file name box), then close that Notepad window.
+2. Open Windows Settings, go to System > About, and read the "Device name" and the "Installed RAM" values.
+
+Reply in one line: the saved file path, then the Device name, then the Installed RAM, and nothing else. Do not use any other tool for this task. When you finish, close the Settings window.

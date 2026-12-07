@@ -1,0 +1,16 @@
+Use the computer-control tool you were given. A web browser is already open. Go to http://localhost:8765/form?run={RUN} in it and fill in the 12-field sign-up form with exactly these answers, then submit it once:
+
+Full name: Dana Whitfield
+Email: dana.whitfield@example.com
+Phone: 555-0142
+Company: Northwind Cabs
+Role: Manager
+Fleet size: 48
+Start date: 2027-01-15
+Plan: Pro
+Add-ons: Airport and Parcel (not Wheelchair)
+State: Missouri
+Notes: Call after 3 pm. Gate code is not needed.
+I agree to the terms: checked
+
+When the page says it saved, reply with the reference number and the "Fields correct" count it shows, and nothing else. Do not use any other tool for this task.

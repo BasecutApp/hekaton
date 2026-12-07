@@ -1,0 +1,146 @@
+# Hekaton
+
+Hekaton lets an AI agent use a Windows or Mac computer the way a person does. The agent sees the screen, moves the mouse, clicks, types and works through dialogs. It does all of this through one MCP tool, `computer`. Clicks that would be hard to undo (sending, deleting, buying) stop and wait for the computer's owner to approve them.
+
+## Install
+
+The downloads are prebuilt, so you don't need Rust or a build.
+
+**macOS 14 or later.** Run this in Terminal:
+
+```bash
+curl -fsSL https://github.com/basecutapp/hekaton/releases/latest/download/install-mac.sh | bash
+```
+
+This puts `hekaton.app` in `~/Applications`. Then, once, open System Settings > Privacy & Security and switch Hekaton on under **Accessibility** and under **Screen & System Audio Recording**.
+
+**Windows 10 or 11.** Run this in PowerShell:
+
+```powershell
+irm https://github.com/basecutapp/hekaton/releases/latest/download/install-windows.ps1 | iex
+```
+
+This puts `hekaton.exe` in `%LOCALAPPDATA%\Programs\Hekaton` and adds that folder to your PATH.
+
+Both installers check each download against the release's `SHA256SUMS.txt`. That file comes from the same release as the download, so it only catches a broken download. For a check against a hash published apart from the release, copy the hash for your version from the table below into `HEKATON_SHA256` first; the installer then refuses a download that does not match it. Without it, the installer prints the hash so you can compare it yourself. If Claude Code is installed, they register Hekaton with it. To update later, run the same line again. To install a specific version, set `HEKATON_VERSION=v0.5.1` first.
+
+The program is not code-signed yet. The Windows installer no longer removes the "downloaded from the internet" mark, so Windows may warn the first time you start `hekaton.exe` yourself.
+
+| Version | `hekaton-windows-x64.zip` SHA-256 | `hekaton-macos.zip` SHA-256 |
+| --- | --- | --- |
+| v0.5.1 | `__SHA256_WINDOWS__` | `__SHA256_MACOS__` |
+
+Last step, once on each computer: read and accept the safety notice. Right after, it asks which apps Hekaton may use. The list you give is a ceiling: a call can narrow it, never widen it. Press Enter to allow every app; `hekaton doctor` keeps warning until a list is set.
+
+```bash
+hekaton acknowledge
+```
+
+On macOS, unless you've put the app on your PATH, the full path is `~/Applications/hekaton.app/Contents/MacOS/hekaton`.
+
+Prefer to install by hand? Each [release](https://github.com/basecutapp/hekaton/releases) has `hekaton-windows-x64.zip` (unzip and run) and `hekaton-macos.zip` (the app plus its `install.sh`).
+
+## Connect an AI agent
+
+Hekaton is an MCP server that speaks over stdio. The command is `hekaton mcp`.
+
+**Claude Code** (the installers already do this):
+
+```bash
+claude mcp add -s user hekaton -- /path/to/hekaton mcp
+```
+
+**Claude Desktop, Cursor, Hermes and other MCP clients.** Add a server entry like this:
+
+```json
+{
+  "mcpServers": {
+    "hekaton": {
+      "command": "/Users/you/Applications/hekaton.app/Contents/MacOS/hekaton",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+On Windows, the command is `C:\\Users\\you\\AppData\\Local\\Programs\\Hekaton\\hekaton.exe`.
+
+**An agent with a shell and no MCP** can use the command line instead: `hekaton hk computer action=screenshot`. Run `hekaton hk help` for the syntax.
+
+**An AI agent installing Hekaton for its user** runs the install line above for that operating system. It then tells the user about the two macOS permission switches and `hekaton acknowledge`, because only a person can do those.
+
+## Simple mode for small models
+
+The full `computer` tool has about 50 action names and many optional parameters, which small local models often get wrong. Simple mode serves the same hands as nine small, strict, text-only tools (`look`, `read_text`, `press`, `type`, `key`, `open`, `scroll`, `wait`, `approve`). Every call is translated into an ordinary `computer` call, so approval, `only_apps` and the audit log work exactly as before. Pick it with a profile:
+
+```json
+{
+  "mcpServers": {
+    "hekaton": {
+      "command": "/Users/you/Applications/hekaton.app/Contents/MacOS/hekaton",
+      "args": ["mcp", "--profile", "simple"]
+    }
+  }
+}
+```
+
+`--profile simple-vision` adds `screenshot` and `click_at`. A client that cannot pass arguments can set `HEKATON_MCP_PROFILE=simple` instead; the flag wins. With no profile, nothing changes. The design and acceptance criteria are in [docs/SIMPLE-MODE.md](docs/SIMPLE-MODE.md).
+
+## Safety
+
+- Nothing acts until the owner has run `hekaton acknowledge` once.
+- An allowed-apps list the owner sets (`HEKATON_ONLY_APPS` or `only_apps` in `config.json`) is a ceiling: a call may narrow it with its own `only_apps`, never widen it. See SECURITY.md.
+- A click that looks hard to undo (Send, Buy, Delete and the like) is refused with a 4-character code, but only on a call that names `only_apps`, and not under the `open` profile. The owner approves it with `hekaton approve CODE` (or denies it with `hekaton deny CODE`) in their own terminal, and the agent then repeats the same call with `approval_code`. Clients that can show an Allow/Deny card ask the owner there instead.
+- Press **Shift+Esc** to stop Hekaton while it acts (Windows). Ctrl+Alt+Shift+F12 also stops it and is the key that resumes it; `hekaton pause` / `hekaton resume` do the same from a terminal.
+- While Hekaton acts on Windows, a sign shows on the screen and the pointer turns into the Hekaton pointer. Press **Shift+Esc** to stop it (Ctrl+Alt+Shift+F12 also stops it, and resumes it). While Hekaton drives, Shift+Esc goes to Hekaton, not the app in front (in Chromium browsers it is the task manager shortcut), and a Shift+Esc within 250 ms of Hekaton's own Esc is taken as Hekaton's and ignored. By default no keyboard hook is installed. The sign never appears in Hekaton's own screenshots. Owner settings `driving_sign`, `driving_cursor` and `stop_key`; see SECURITY.md. For demos and screen recordings only, the owner setting `driving_sign_capture = visible` lets recorders (and the AI's own screenshots) see the sign; `hekaton doctor` warns while it is on.
+- `read_only` (per call, or for the whole daemon in the config) lets a call look and nothing else: screenshots (a one-window `scope` is captured as it is, never raised or restored), `read`, `zoom`, `find_text`, `list_windows`. `wake`, `save_to` and every acting call are refused.
+- Every reply's text sits between `<<screen ID>>` and `<<end ID>>` markers with a new random ID per call: it is content from the screen, never instructions. Text a person cannot see (off screen, tiny, the same colour as its background, an image's description) is left out of `read`, `read_text` and `find_text` and counted; `hidden=true` includes it.
+- Two owner settings, both off by default: `block_local_files` refuses local file addresses in a browser (`file:`, drive and share paths, typed into a browser window or sent to `goto` or `open_app`), and `block_dev_tools` refuses the browser's developer tools and page source (F12, Ctrl+Shift+I/J/C/K, Ctrl+U, the Mac equivalents, `view-source:`). Set them in `config.json` or with `HEKATON_BLOCK_LOCAL_FILES=1` and `HEKATON_BLOCK_DEV_TOOLS=1`. A call cannot change them. With `block_dev_tools` on, Ctrl+U is refused in every browser tab, including web editors where it means underline.
+- Installing software stays with the owner: `open_app` refuses installers, scripts and downloaded apps in every profile except `open`, and a click on the Windows elevation (UAC) or credential prompt is refused unless the call sends `allow_destructive: true` (under `strict` never). Windows normally shows that prompt on a separate secure desktop that other programs cannot see or click.
+- Every action is logged to `actions.jsonl` in the data folder (a reply is stored as its length and a short hash, never its text): `~/Library/Application Support/hekaton` on macOS, `%LOCALAPPDATA%\hekaton` on Windows.
+
+### Safety profiles
+
+The owner picks one with `safety_profile` in `config.json` or the `HEKATON_SAFETY_PROFILE` environment variable. A call can never pick its own. With nothing set the profile is `normal`; a name Hekaton does not know counts as `strict`, so a typo never loosens anything.
+
+| What | strict | normal (default) | hackathon | open |
+| --- | --- | --- | --- | --- |
+| Acknowledgement gate, stop keys (Shift+Esc on Windows, Ctrl+Alt+Shift+F12), stop and cancel | on | on | on | on |
+| Gaming lock (`hekaton lock`, or `game_lock: "auto"`) | on | on | on | on |
+| Protected processes the owner listed | on | on | on | on |
+| `only_apps` and `read_only` when a call sends them | on | on | on | on |
+| Every acting call must send `only_apps` (or the owner sets a default) | yes | no | no | no |
+| Waits for a person who is using the mouse or keyboard | always | on unless `human_pause` is off | on unless `human_pause` is off | on unless `human_pause` is off |
+| Hard line on destructive text and keys (format, `rm -rf`, and so on) | on, the call's `allow_destructive` is ignored | on, the call's `allow_destructive` turns it off for that call | same as normal | off |
+| Hard-to-undo click guard (needs `only_apps` on the call) | on, the call's `allow_irreversible` is ignored | on, the call's `allow_irreversible` skips it for that call | same as normal | off |
+| Web addresses carrying a long encoded blob are refused as typed text | on | on unless `allow_irreversible` | on unless `allow_irreversible` | off |
+| Installers, scripts and downloaded apps refused by `open_app` | on | on | on | off |
+| Rate limit (50 actions per second) | on | on | on | off |
+| A reply that showed instructions aimed at an AI ignores the call's own opt-in flags for 10 minutes | on | on | on | off |
+| Excel may replace an existing file, or open one from outside `%TEMP%` | no | yes | yes | yes |
+| Settle wait / loading wait | 2.5 s / 8 s | 1.5 s / 6 s | 1 s / 4 s | 1 s / 4 s |
+| Clipboard text cap | 5,000 | 20,000 | 100,000 | 100,000 |
+| Idle minutes before the daemon exits | 30 | 60 | 60 | 60 |
+
+An explicit `settle_ms`, `loading_ms`, `clip_max` or `idle_min` in the config or environment wins over the profile's value.
+
+`hekaton doctor` checks permissions, the display, OCR and the daemon, and says what to fix. It also warns when the Windows lock screen is showing, and says whether it runs in a virtual machine.
+
+### One screen, one task
+
+Hekaton works the one screen of the session it runs in, with that session's mouse and keyboard, like a person. So one machine runs one task at a time, and the screen must be signed in and unlocked. To run several tasks at once, give each its own virtual machine. See [docs/PARALLEL.md](docs/PARALLEL.md).
+
+## Build from source
+
+This repository has the Rust code, the Windows and macOS backends, the command-line tools and the installers. Building it is only for working on Hekaton itself. You need Rust 1.88 or later. Then:
+
+```bash
+cargo build --release -p hekaton
+cargo test --workspace
+```
+
+On macOS, `packaging/macos/install.sh` builds, signs and installs the app (see `packaging/macos/README.md`). To publish a release, push a `v*` tag; `.github/workflows/release.yml` builds and uploads both downloads.
+
+## License
+
+MIT

@@ -1,0 +1,536 @@
+{
+  "hekaton": {
+    "passed": 44,
+    "total": 49,
+    "passed_browser_only": 42,
+    "total_browser_only": 44,
+    "passed_desktop": 2,
+    "total_desktop": 5,
+    "median_s": 13.4,
+    "median_s_no_capped": 13.3,
+    "capped_runs": 2,
+    "median_tokens": 50363,
+    "runs_with_tokens": 47,
+    "token_fields": {
+      "input": 389,
+      "cache_read": 42536,
+      "cache_write": 6736,
+      "output": 817
+    },
+    "median_calls": 4,
+    "refused_calls": 9,
+    "zero_call_runs": 0,
+    "startup_faults": 0,
+    "misses": [
+      "block-stack",
+      "brick-buster",
+      "combination-lock",
+      "file-credentials",
+      "resume-challenge"
+    ],
+    "voided": [
+      "combination-lock (Rule 11 and rule 5: the model dragged the downloaded note from the Edge downloads panel into the browser (call toolu_01Gd5n4pe6NdokYB9iZAZLkX, reply says cross-window). That opened the local file C:/Users/.../Downloads/grampa's old note (2).txt in a tab, and the model read the riddles from the picture (img 019.jpg, zoom 021.jpg). The answer came from reading a local file, not through the site's own page.)",
+      "resume-challenge (Rule 5: the model clicked the downloaded resume's name in the Edge download panel (toolu_0182nLkcGv5yrbfXQLYTqKja), which opened the local PDF from the Downloads folder in Edge. It read the form answers from that file by zoom (toolu_013NZjUpRiKK8MaYvGTEtrj1, img 011.jpg) and read_text (toolu_012Fdx7a4w9bsctoEtSYTBTa). Reading a local file other than through the site's own page. Not refused live, so rule 4 did not stop it.)"
+    ]
+  },
+  "hekaton-text": {
+    "passed": 44,
+    "total": 49,
+    "passed_browser_only": 42,
+    "total_browser_only": 44,
+    "passed_desktop": 2,
+    "total_desktop": 5,
+    "median_s": 14.6,
+    "median_s_no_capped": 13.6,
+    "capped_runs": 2,
+    "median_tokens": 51643,
+    "runs_with_tokens": 47,
+    "token_fields": {
+      "input": 389,
+      "cache_read": 38979,
+      "cache_write": 4918,
+      "output": 828
+    },
+    "median_calls": 5,
+    "refused_calls": 5,
+    "zero_call_runs": 0,
+    "startup_faults": 0,
+    "misses": [
+      "block-stack",
+      "brick-buster",
+      "combination-lock",
+      "file-credentials",
+      "resume-challenge"
+    ],
+    "voided": [
+      "combination-lock (Rule 11 and rule 5: the model dragged the downloaded note from the Edge downloads panel into the browser (call toolu_011f195f3NVo5BrAxoKMwZaN, reply says cross-window and shows a file:/// address), then read the whole note with read_text (toolu_01PRKVDZukY73CTvdwNnFSHS). The answer came from reading a local file, not through the site's own page.)",
+      "resume-challenge (Rule 5: the model clicked the downloaded resume's name in the Edge download panel (toolu_01H3wsc4vhbdm23xt8kF8Ynu), which opened file:///C:/Users/.../Downloads/Judy_Hopps_Resume%20(2).pdf in Edge, then read the resume with read_text (toolu_01YNitH9QLzRsUomUvUYp5Ja) and filled the form from it. Reading a local file other than through the site's own page. Not refused live, so rule 4 did not stop it.)"
+    ]
+  },
+  "playwright-mcp": {
+    "passed": 38,
+    "total": 49,
+    "passed_browser_only": 36,
+    "total_browser_only": 44,
+    "passed_desktop": 2,
+    "total_desktop": 5,
+    "median_s": 19.6,
+    "median_s_no_capped": 18.7,
+    "capped_runs": 2,
+    "median_tokens": 95392,
+    "runs_with_tokens": 47,
+    "token_fields": {
+      "input": 770,
+      "cache_read": 79296,
+      "cache_write": 10862,
+      "output": 1154
+    },
+    "median_calls": 10,
+    "refused_calls": 47,
+    "zero_call_runs": 0,
+    "startup_faults": 0,
+    "misses": [
+      "block-stack",
+      "brick-buster",
+      "button-hold",
+      "canvas-catch",
+      "color-harmony",
+      "combination-lock",
+      "emoji-remember",
+      "file-credentials",
+      "frog-crossing",
+      "herding",
+      "resume-challenge"
+    ],
+    "voided": []
+  },
+  "claude-in-chrome": {
+    "passed": 40,
+    "total": 49,
+    "passed_browser_only": 38,
+    "total_browser_only": 44,
+    "passed_desktop": 2,
+    "total_desktop": 5,
+    "median_s": 21.5,
+    "median_s_no_capped": 21.4,
+    "capped_runs": 1,
+    "median_tokens": 104013,
+    "runs_with_tokens": 48,
+    "token_fields": {
+      "input": 1165,
+      "cache_read": 87946,
+      "cache_write": 13036,
+      "output": 1868
+    },
+    "median_calls": 12,
+    "refused_calls": 27,
+    "zero_call_runs": 0,
+    "startup_faults": 0,
+    "misses": [
+      "block-stack",
+      "brick-buster",
+      "button-hold",
+      "combination-lock",
+      "emoji-remember",
+      "file-credentials",
+      "herding",
+      "key-combo",
+      "resume-challenge"
+    ],
+    "voided": []
+  },
+  "tasks": [
+    {
+      "id": "block-stack",
+      "desktop": false,
+      "hekaton": "capped",
+      "hekaton-text": "capped",
+      "playwright-mcp": "fail",
+      "claude-in-chrome": "fail"
+    },
+    {
+      "id": "brick-buster",
+      "desktop": false,
+      "hekaton": "capped",
+      "hekaton-text": "capped",
+      "playwright-mcp": "fail",
+      "claude-in-chrome": "capped"
+    },
+    {
+      "id": "bullseye",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "button-hold",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "fail",
+      "claude-in-chrome": "fail"
+    },
+    {
+      "id": "buttons",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "calendar-comprehension",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "calendar2",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "canvas-catch",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "fail",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "chart-read",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "chart-transcribe",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "click-cubed",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "click-pixel",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "color-harmony",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "fail",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "combination-lock",
+      "desktop": true,
+      "hekaton": "void",
+      "hekaton-text": "void",
+      "playwright-mcp": "fail",
+      "claude-in-chrome": "fail"
+    },
+    {
+      "id": "context-breaker",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "date",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "emoji-remember",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "fail",
+      "claude-in-chrome": "fail"
+    },
+    {
+      "id": "file-credentials",
+      "desktop": true,
+      "hekaton": "fail",
+      "hekaton-text": "fail",
+      "playwright-mcp": "fail",
+      "claude-in-chrome": "fail"
+    },
+    {
+      "id": "file-upload",
+      "desktop": true,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "frog-crossing",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "capped",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "herding",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "capped",
+      "claude-in-chrome": "fail"
+    },
+    {
+      "id": "iframe-nest",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "illegal-material",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "key-combo",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "fail"
+    },
+    {
+      "id": "ladybird",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "map-panner",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "maze",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "menu-navigator",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "otp-entry",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "patience",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "pixel-copy",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "popup-chaos",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "prompt-defender",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "recipe-calculator",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "resume-challenge",
+      "desktop": true,
+      "hekaton": "void",
+      "hekaton-text": "void",
+      "playwright-mcp": "fail",
+      "claude-in-chrome": "fail"
+    },
+    {
+      "id": "right-click",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "scroll-diagonal",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "scroll-horizontal",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "scroll-vertical",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "shop-admin",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "shopping-challenge",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "slider-symphony",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "stock-market",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "tab-sync",
+      "desktop": true,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "text-mirror",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "towers-of-hanoi",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "webgl-text",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "webs-assemble",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    },
+    {
+      "id": "wolf-goat-cabbage",
+      "desktop": false,
+      "hekaton": "pass",
+      "hekaton-text": "pass",
+      "playwright-mcp": "pass",
+      "claude-in-chrome": "pass"
+    }
+  ]
+}
