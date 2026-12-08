@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "hekaton Windows backend (UI Automation, SendInput, GDI/DXGI capture, WinRT OCR). Empty on other OSes."
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+description = "Hekaton Windows backend (UI Automation, SendInput, GDI/DXGI capture, WinRT OCR). Empty on other OSes."
 
 [dependencies]
 hekaton-core = { workspace = true }

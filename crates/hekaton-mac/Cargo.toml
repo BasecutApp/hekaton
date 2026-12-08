@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "hekaton macOS backend (CGEvent, ScreenCaptureKit, AX, Vision). Platform code is compiled on macOS only; the pure helpers build everywhere."
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+description = "Hekaton macOS backend (CGEvent, ScreenCaptureKit, AX, Vision). Platform code is compiled on macOS only; the pure helpers build everywhere."
 
 [dependencies]
 hekaton-core = { workspace = true }

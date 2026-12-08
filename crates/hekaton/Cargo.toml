@@ -4,7 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Hekaton: desktop control for AI agents (daemon, MCP server, CLI)."
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+readme = "../../README.md"
+description = "Hekaton: lets an AI agent use a Windows or Mac computer through one MCP tool (daemon, MCP server, CLI)."
 
 [lib]
 name = "hekaton_lib"

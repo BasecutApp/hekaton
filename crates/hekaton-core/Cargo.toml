@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "hekaton platform-agnostic core: config, safety rules, key parser, scaling, images, Backend trait"
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+description = "Hekaton core, with no OS bindings: config, safety rules, key parser, scaling, images and the Backend trait."
 
 [features]
 # Exposes backend::fake::FakeBackend to other crates' tests. It is always available to hekaton-core's own tests.
