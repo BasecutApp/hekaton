@@ -1,6 +1,6 @@
 # Hekaton 0.5.1 driven by a local model, 2026-12-07
 
-A free local model, Qwen4 35B-A3B, ran on one Windows PC with an RTX 3090 and drove Hekaton through the repo's own model test, `bench/model_ab.py`. With the text-only `simple` tools it passed 8 of the 8 tasks that count. With the `simple-vision` tools and screenshots shown to it, it passed 9 of 9. The whole test took 5 minutes 16 seconds, and the model cost nothing to run.
+A free local model, Qwen4 35B-A3B, ran on one Windows PC with an RTX 3090 and drove Hekaton through the repo's own model test, `bench/model_ab.py`. With the text-only `simple` tools it passed 8 of the 8 tasks that count. With the `simple-vision` tools and screenshots shown to it, it passed 9 of 9. The 3 passes took 4 min 56 s of test time (5 min 16 s from the first start to the last finish), and the model cost nothing to run.
 
 This is a brief check, not a large study. There was 1 run per pass and 9 of the suite's 10 tasks. These tasks are small pages and apps made for this test.
 
