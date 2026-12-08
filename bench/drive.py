@@ -5,7 +5,7 @@ characters, image count and an input-token estimate, saves every returned image 
 median and p95 per call name. Images never reach the calling agent's context.
 
     python bench/drive.py --target new --call '{"action":"list_windows"}' --repeat 5
-    python bench/drive.py --target old --suite bench/suites/baseline.json --out bench/runs/old
+    python bench/drive.py --target old --suite bench/suites/read-micro.json --out bench/runs/old
 
 Targets:
     old  installed daemon, port 47811, state %LOCALAPPDATA%\\hekaton

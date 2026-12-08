@@ -1,6 +1,6 @@
 # Simple mode: a small tool set for small models
 
-Status: spec, 2026-11-09. Branch `hekaton-simple-mode`.
+Status: shipped. Written as the design spec on 2026-11-09; the acceptance criteria below are the ones it was built against.
 
 ## Why
 

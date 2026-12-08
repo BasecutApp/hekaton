@@ -1,7 +1,7 @@
 name: release
 
 # Builds the ready-to-run downloads and publishes them as a GitHub release, so nobody has to install
-# Rust. Push a tag like v0.3.0 (or run it by hand with a tag name) and the release gets:
+# Rust. Push a tag like v0.5.1 (or run it by hand with a tag name) and the release gets:
 #   hekaton-windows-x64.zip   hekaton.exe and hekatond.exe, unzip and run
 #   hekaton-macos.zip         hekaton.app (universal) plus the macOS install scripts
 #   install-mac.sh            one-line installer for macOS (downloads hekaton-macos.zip)
@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag to publish (created on the chosen branch if it does not exist), e.g. v0.3.0
+        description: Tag to publish (created on the chosen branch if it does not exist), e.g. v0.5.1
         required: true
 
 permissions:

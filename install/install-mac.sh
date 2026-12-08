@@ -6,7 +6,7 @@
 # It downloads hekaton-macos.zip, checks it against SHA256SUMS.txt (and against HEKATON_SHA256
 # when you set it to the hash published in the README), installs hekaton.app into
 # ~/Applications with its LaunchAgent, and registers the MCP server with Claude Code when the `claude`
-# command is there. HEKATON_VERSION=v0.3.0 picks a release (default: the latest).
+# command is there. HEKATON_VERSION=v0.5.1 picks a release (default: the latest).
 # HEKATON_DRY_RUN=1 stops after the download is checked and unpacked (tests).
 set -euo pipefail
 
