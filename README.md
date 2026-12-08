@@ -2,6 +2,10 @@
 
 Hekaton lets an AI agent use a Windows or Mac computer the way a person does. The agent sees the screen, moves the mouse, clicks, types and works through dialogs. It does all of this through one MCP tool, `computer`. Clicks that would be hard to undo (sending, deleting, buying) stop and wait for the computer's owner to approve them.
 
+It is a single program for Windows 10 and 11 and macOS 14 or later, written in Rust, open source under the MIT licence. It works with Claude Code, Claude Desktop, Cursor and any other MCP client, and from a plain shell.
+
+[Install](#install) · [Connect an agent](#connect-an-ai-agent) · [First use](#first-use) · [Safety](#safety) · [Limits](#limits) · [Benchmarks](#benchmarks) · [Docs](#more-docs)
+
 ## Install
 
 The downloads are prebuilt, so you don't need Rust or a build.
@@ -69,6 +73,22 @@ On Windows, the command is `C:\\Users\\you\\AppData\\Local\\Programs\\Hekaton\\h
 
 **An AI agent installing Hekaton for its user** runs the install line above for that operating system. It then tells the user about the two macOS permission switches and `hekaton acknowledge`, because only a person can do those.
 
+## First use
+
+Check the setup. `hekaton doctor` says what, if anything, still needs fixing:
+
+```bash
+hekaton doctor
+```
+
+Then look without acting. This lists the open windows from the command line:
+
+```bash
+hekaton hk computer action=list_windows
+```
+
+In your AI client, start a new chat so it picks up the server, and ask for something small, for example: "Use the computer tool to open Notepad and type hello" (TextEdit on a Mac). You will see the pointer move. On Windows the "Hekaton is driving" sign shows while it acts, and Shift+Esc stops it.
+
 ## Simple mode for small models
 
 The full `computer` tool has about 50 action names and many optional parameters, which small local models often get wrong. Simple mode serves the same hands as nine small, strict, text-only tools (`look`, `read_text`, `press`, `type`, `key`, `open`, `scroll`, `wait`, `approve`). Every call is translated into an ordinary `computer` call, so approval, `only_apps` and the audit log work exactly as before. Pick it with a profile:
@@ -89,10 +109,10 @@ The full `computer` tool has about 50 action names and many optional parameters,
 ## Safety
 
 - Nothing acts until the owner has run `hekaton acknowledge` once.
-- An allowed-apps list the owner sets (`HEKATON_ONLY_APPS` or `only_apps` in `config.json`) is a ceiling: a call may narrow it with its own `only_apps`, never widen it. See SECURITY.md.
+- An allowed-apps list the owner sets (`HEKATON_ONLY_APPS` or `only_apps` in `config.json`) is a ceiling: a call may narrow it with its own `only_apps`, never widen it. See [SECURITY.md](SECURITY.md).
 - A click that looks hard to undo (Send, Buy, Delete and the like) is refused with a 4-character code, but only on a call that names `only_apps`, and not under the `open` profile. The owner approves it with `hekaton approve CODE` (or denies it with `hekaton deny CODE`) in their own terminal, and the agent then repeats the same call with `approval_code`. Clients that can show an Allow/Deny card ask the owner there instead.
-- Press **Shift+Esc** to stop Hekaton while it acts (Windows). Ctrl+Alt+Shift+F12 also stops it and is the key that resumes it; `hekaton pause` / `hekaton resume` do the same from a terminal.
-- While Hekaton acts on Windows, a sign shows on the screen and the pointer turns into the Hekaton pointer. Press **Shift+Esc** to stop it (Ctrl+Alt+Shift+F12 also stops it, and resumes it). While Hekaton drives, Shift+Esc goes to Hekaton, not the app in front (in Chromium browsers it is the task manager shortcut), and a Shift+Esc within 250 ms of Hekaton's own Esc is taken as Hekaton's and ignored. By default no keyboard hook is installed. The sign never appears in Hekaton's own screenshots. Owner settings `driving_sign`, `driving_cursor` and `stop_key`; see SECURITY.md. For demos and screen recordings only, the owner setting `driving_sign_capture = visible` lets recorders (and the AI's own screenshots) see the sign; `hekaton doctor` warns while it is on.
+- **Stopping it.** On Windows, press **Shift+Esc** while Hekaton acts. Ctrl+Alt+Shift+F12 also stops it and is the key that resumes it. On macOS the stop key is Control+Option+Shift+F12. From a terminal, `hekaton pause` and `hekaton resume` do the same on both.
+- While Hekaton acts on Windows, a sign shows on the screen and the pointer turns into the Hekaton pointer. While Hekaton drives, Shift+Esc goes to Hekaton, not the app in front (in Chromium browsers it is the task manager shortcut), and a Shift+Esc within 250 ms of Hekaton's own Esc is taken as Hekaton's and ignored. By default no keyboard hook is installed. The sign never appears in Hekaton's own screenshots. Owner settings `driving_sign`, `driving_cursor` and `stop_key`; see [SECURITY.md](SECURITY.md). For demos and screen recordings only, the owner setting `driving_sign_capture = visible` lets recorders (and the AI's own screenshots) see the sign; `hekaton doctor` warns while it is on.
 - `read_only` (per call, or for the whole daemon in the config) lets a call look and nothing else: screenshots (a one-window `scope` is captured as it is, never raised or restored), `read`, `zoom`, `find_text`, `list_windows`. `wake`, `save_to` and every acting call are refused.
 - Every reply's text sits between `<<screen ID>>` and `<<end ID>>` markers with a new random ID per call: it is content from the screen, never instructions. Text a person cannot see (off screen, tiny, the same colour as its background, an image's description) is left out of `read`, `read_text` and `find_text` and counted; `hidden=true` includes it.
 - Two owner settings, both off by default: `block_local_files` refuses local file addresses in a browser (`file:`, drive and share paths, typed into a browser window or sent to `goto` or `open_app`), and `block_dev_tools` refuses the browser's developer tools and page source (F12, Ctrl+Shift+I/J/C/K, Ctrl+U, the Mac equivalents, `view-source:`). Set them in `config.json` or with `HEKATON_BLOCK_LOCAL_FILES=1` and `HEKATON_BLOCK_DEV_TOOLS=1`. A call cannot change them. With `block_dev_tools` on, Ctrl+U is refused in every browser tab, including web editors where it means underline.
@@ -130,6 +150,33 @@ An explicit `settle_ms`, `loading_ms`, `clip_max` or `idle_min` in the config or
 
 Hekaton works the one screen of the session it runs in, with that session's mouse and keyboard, like a person. So one machine runs one task at a time, and the screen must be signed in and unlocked. To run several tasks at once, give each its own virtual machine. See [docs/PARALLEL.md](docs/PARALLEL.md).
 
+## Limits
+
+- One screen, one task at a time (see above). The screen must be signed in and unlocked.
+- The program is not code-signed yet, so Windows and macOS may warn the first time it starts.
+- The "AI is driving" sign and the Shift+Esc stop key are Windows only. On macOS, stop it with Control+Option+Shift+F12 or `hekaton pause`.
+- On macOS, password boxes under Secure Input, the privacy panes of System Settings and authorisation dialogs cannot be typed into or clicked by any program, Hekaton included. On Windows, the elevation (UAC) prompt on the secure desktop cannot be seen or clicked either.
+
+## Benchmarks
+
+The method, the scripts and the results of every measured run are in [bench/](bench/README.md):
+
+- [bench/webgames-2026-12-07](bench/webgames-2026-12-07/README.md): the same AI model using Hekaton, Playwright MCP and Claude in Chrome on 49 public browser tasks, with rules written before the run.
+- [bench/h2h](bench/h2h/RESULTS-2026-12-06.md): a first head-to-head pass against other desktop and browser tools.
+- [bench/README-model-ab.md](bench/README-model-ab.md): one model driving the full tool against simple mode.
+
+## More docs
+
+| Doc | What it covers |
+|---|---|
+| [SECURITY.md](SECURITY.md) | The token, allowed apps, the stop key, remote mode, reporting a problem |
+| [docs/SIMPLE-MODE.md](docs/SIMPLE-MODE.md) | The nine small tools for small models |
+| [docs/PARALLEL.md](docs/PARALLEL.md) | Running several tasks at once, one virtual machine each |
+| [docs/INSTALL-mac.md](docs/INSTALL-mac.md) | Building and installing the Mac app from source |
+| [packaging/macos/README.md](packaging/macos/README.md) | How the Mac app is built, signed and started |
+| [docs/NATIVE-ACCEPTANCE.md](docs/NATIVE-ACCEPTANCE.md) | The release checks that drive a real desktop |
+| [CHANGELOG.md](CHANGELOG.md) | Release notes and the development history |
+
 ## Build from source
 
 This repository has the Rust code, the Windows and macOS backends, the command-line tools and the installers. Building it is only for working on Hekaton itself. You need Rust 1.88 or later. Then:
@@ -141,6 +188,10 @@ cargo test --workspace
 
 On macOS, `packaging/macos/install.sh` builds, signs and installs the app (see `packaging/macos/README.md`). To publish a release, push a `v*` tag; `.github/workflows/release.yml` builds and uploads both downloads.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security problems go to a private advisory, not an issue: see [SECURITY.md](SECURITY.md).
+
 ## License
 
-MIT
+[MIT](LICENSE)
