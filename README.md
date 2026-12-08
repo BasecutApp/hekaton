@@ -2,6 +2,11 @@
 
 Hekaton lets an AI agent use a Windows or Mac computer the way a person does. The agent sees the screen, moves the mouse, clicks, types and works through dialogs. It does all of this through one MCP tool, `computer`. Clicks that would be hard to undo (sending, deleting, buying) stop and wait for the computer's owner to approve them.
 
+<p align="center">
+  <img src="docs/media/hekaton-demo.webp" width="480" alt="Hekaton doing three office jobs, each given as one sentence: entering 3 supplier invoices into Odoo, matching a bank statement to a ledger in a spreadsheet, and filing 12 scans by customer and month.">
+</p>
+<p align="center"><sub>Three real runs, each started with the one sentence at the top. The clip is sped up: the speed is in the corner, and the steps, the real seconds and the model cost are on screen. Every company and figure in it is made up for the demo.</sub></p>
+
 It is a single program for Windows 10 and 11 and macOS 14 or later, written in Rust, open source under the MIT licence. It works with Claude Code, Claude Desktop, Cursor and any other MCP client, and from a plain shell.
 
 [Install](#install) · [Connect an agent](#connect-an-ai-agent) · [First use](#first-use) · [Safety](#safety) · [Limits](#limits) · [Benchmarks](#benchmarks) · [Docs](#more-docs)
