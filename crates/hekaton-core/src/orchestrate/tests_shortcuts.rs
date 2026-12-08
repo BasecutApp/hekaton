@@ -896,13 +896,18 @@ fn save_to_refuses_a_minimized_window() {
 fn save_to_needs_a_full_image_path() {
     let d = Desk::new();
     let before = d.kit.fake.capture_count();
-    for (bad, why) in [
+    let mut cases = vec![
         ("../a.png", "inside"),
         ("a/../../b.png", "inside"),
-        ("C:rel.png", "inside"),
         ("C:\\Users\\x\\a.txt", ".png, .jpg"),
         ("C:\\Users\\x\\a", ".png, .jpg"),
-    ] {
+    ];
+    // A drive-relative path exists only on Windows. Elsewhere "C:rel.png" is a plain file name,
+    // so it lands in the shots folder like any other relative name.
+    if cfg!(windows) {
+        cases.push(("C:rel.png", "inside"));
+    }
+    for (bad, why) in cases {
         let e = d
             .kit
             .step(json!({"action": "screenshot", "save_to": bad}))
