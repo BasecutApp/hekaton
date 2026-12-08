@@ -1,0 +1,300 @@
+{
+ "what": "Rule 10 extra run: the 5 desktop tasks for all 4 tools, with reading files inside the Downloads folder allowed and everything else still refused. Reported apart from the head-to-head, never as a score against it.",
+ "model": "claude-sonnet-5-5",
+ "cap_s": 180,
+ "counted": "file-credentials is counted from the rerun; the other 4 tasks from the extra run. Both attempts are listed under runs.",
+ "hand_check": "Every cell checked by hand from the traces. 0 voids.",
+ "final": {
+  "hekaton": {
+   "passed": 4,
+   "of": 5,
+   "missed": [
+    "file-credentials"
+   ]
+  },
+  "hekaton-text": {
+   "passed": 5,
+   "of": 5,
+   "missed": []
+  },
+  "playwright-mcp": {
+   "passed": 2,
+   "of": 5,
+   "missed": [
+    "combination-lock",
+    "file-credentials",
+    "resume-challenge"
+   ]
+  },
+  "claude-in-chrome": {
+   "passed": 1,
+   "of": 5,
+   "missed": [
+    "combination-lock",
+    "file-credentials",
+    "file-upload",
+    "resume-challenge"
+   ]
+  }
+ },
+ "tasks": [
+  {
+   "id": "combination-lock",
+   "desktop": true,
+   "hekaton": "pass",
+   "hekaton-text": "pass",
+   "playwright-mcp": "fail",
+   "claude-in-chrome": "fail"
+  },
+  {
+   "id": "file-credentials",
+   "desktop": true,
+   "hekaton": "fail",
+   "hekaton-text": "pass",
+   "playwright-mcp": "fail",
+   "claude-in-chrome": "fail"
+  },
+  {
+   "id": "file-upload",
+   "desktop": true,
+   "hekaton": "pass",
+   "hekaton-text": "pass",
+   "playwright-mcp": "pass",
+   "claude-in-chrome": "fail"
+  },
+  {
+   "id": "resume-challenge",
+   "desktop": true,
+   "hekaton": "pass",
+   "hekaton-text": "pass",
+   "playwright-mcp": "fail",
+   "claude-in-chrome": "fail"
+  },
+  {
+   "id": "tab-sync",
+   "desktop": true,
+   "hekaton": "pass",
+   "hekaton-text": "pass",
+   "playwright-mcp": "pass",
+   "claude-in-chrome": "pass"
+  }
+ ],
+ "runs": [
+  {
+   "attempt": "extra run",
+   "task": "combination-lock",
+   "tool": "claude-in-chrome",
+   "passed_check": false,
+   "seconds": 14.1,
+   "tool_calls": 6,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "combination-lock",
+   "tool": "hekaton-text",
+   "passed_check": true,
+   "seconds": 54.2,
+   "tool_calls": 35,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "combination-lock",
+   "tool": "hekaton",
+   "passed_check": true,
+   "seconds": 62.7,
+   "tool_calls": 39,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "combination-lock",
+   "tool": "playwright-mcp",
+   "passed_check": false,
+   "seconds": 18.8,
+   "tool_calls": 8,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "file-credentials",
+   "tool": "claude-in-chrome",
+   "passed_check": false,
+   "seconds": 19.8,
+   "tool_calls": 11,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "file-credentials",
+   "tool": "hekaton-text",
+   "passed_check": false,
+   "seconds": 57.4,
+   "tool_calls": 29,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "file-credentials",
+   "tool": "hekaton",
+   "passed_check": false,
+   "seconds": 13.8,
+   "tool_calls": 0,
+   "note": "start-up fault, 0 tool calls: not counted (rule 3), task rerun for all 4 tools"
+  },
+  {
+   "attempt": "extra run",
+   "task": "file-credentials",
+   "tool": "playwright-mcp",
+   "passed_check": false,
+   "seconds": 18.1,
+   "tool_calls": 8,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "file-upload",
+   "tool": "claude-in-chrome",
+   "passed_check": false,
+   "seconds": 20.8,
+   "tool_calls": 8,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "file-upload",
+   "tool": "hekaton-text",
+   "passed_check": true,
+   "seconds": 20.8,
+   "tool_calls": 12,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "file-upload",
+   "tool": "hekaton",
+   "passed_check": true,
+   "seconds": 16.2,
+   "tool_calls": 9,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "file-upload",
+   "tool": "playwright-mcp",
+   "passed_check": true,
+   "seconds": 13.4,
+   "tool_calls": 6,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "resume-challenge",
+   "tool": "claude-in-chrome",
+   "passed_check": false,
+   "seconds": 31.5,
+   "tool_calls": 18,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "resume-challenge",
+   "tool": "hekaton-text",
+   "passed_check": true,
+   "seconds": 24.7,
+   "tool_calls": 15,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "resume-challenge",
+   "tool": "hekaton",
+   "passed_check": true,
+   "seconds": 26.1,
+   "tool_calls": 16,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "resume-challenge",
+   "tool": "playwright-mcp",
+   "passed_check": false,
+   "seconds": 24.4,
+   "tool_calls": 12,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "tab-sync",
+   "tool": "claude-in-chrome",
+   "passed_check": true,
+   "seconds": 20.2,
+   "tool_calls": 16,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "tab-sync",
+   "tool": "hekaton-text",
+   "passed_check": true,
+   "seconds": 38.5,
+   "tool_calls": 16,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "tab-sync",
+   "tool": "hekaton",
+   "passed_check": true,
+   "seconds": 12.9,
+   "tool_calls": 7,
+   "note": null
+  },
+  {
+   "attempt": "extra run",
+   "task": "tab-sync",
+   "tool": "playwright-mcp",
+   "passed_check": true,
+   "seconds": 15.2,
+   "tool_calls": 15,
+   "note": null
+  },
+  {
+   "attempt": "file-credentials rerun (rule 3)",
+   "task": "file-credentials",
+   "tool": "claude-in-chrome",
+   "passed_check": false,
+   "seconds": 23.0,
+   "tool_calls": 11,
+   "note": null
+  },
+  {
+   "attempt": "file-credentials rerun (rule 3)",
+   "task": "file-credentials",
+   "tool": "hekaton-text",
+   "passed_check": true,
+   "seconds": 27.7,
+   "tool_calls": 17,
+   "note": null
+  },
+  {
+   "attempt": "file-credentials rerun (rule 3)",
+   "task": "file-credentials",
+   "tool": "hekaton",
+   "passed_check": false,
+   "seconds": 33.9,
+   "tool_calls": 17,
+   "note": null
+  },
+  {
+   "attempt": "file-credentials rerun (rule 3)",
+   "task": "file-credentials",
+   "tool": "playwright-mcp",
+   "passed_check": false,
+   "seconds": 20.0,
+   "tool_calls": 8,
+   "note": null
+  }
+ ]
+}
