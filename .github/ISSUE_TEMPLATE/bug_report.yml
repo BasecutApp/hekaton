@@ -1,0 +1,39 @@
+name: Bug report
+description: Something Hekaton did wrong, or failed to do.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please leave out anything private on your screen. For a security problem, use a private security advisory instead (see SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `hekaton --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows 11, Windows 10, macOS 15 or later, macOS 14, Other]
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: AI client and model
+      description: For example Claude Code with a named model, Cursor, or `hekaton hk`.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The call you sent, the reply you got, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: hekaton doctor
+      description: Output of `hekaton doctor`, if it is relevant.
+      render: text

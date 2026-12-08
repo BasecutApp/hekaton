@@ -1,0 +1,16 @@
+name: Feature request
+description: An app, action or setting you would like Hekaton to handle.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: The task
+      description: What you or your agent were trying to do, and where Hekaton fell short.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: The behaviour you would like. Say if it touches a safety guard.
