@@ -1,4 +1,6 @@
-# hekaton in Rust: plan
+# Hekaton in Rust: the port plan (historical)
+
+> Kept for history. This is the plan written in October 2026 for rewriting an earlier, private Python build of Hekaton in Rust. It names files from that build (`SPEC.md`, `scripts/evals.py`, the Python source) that are not in this repository, and its status sections describe that time, not the current code. For what Hekaton does today, read the [README](../../README.md).
 
 Written 2026-10-08. Owner decision: rewrite hekaton in Rust, one codebase for Windows and macOS.
 The Python version stays installed and in use until the Rust version passes the parity gate below.
