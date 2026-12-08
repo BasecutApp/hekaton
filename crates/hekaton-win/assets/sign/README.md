@@ -20,7 +20,7 @@ Rules:
 - Variable fonts: Windows' text drawing (GDI) uses only the Regular and Bold styles of a variable font. `Cinzel[wght].ttf` draws 400 and 500 as Regular, 700 and up as Bold; the tag uses 700 for both lines. For Medium, SemiBold or any in-between weight, add that weight's static `.ttf`.
 - Every font file must be under the SIL Open Font License (or similar) with its licence file here and a line in `THIRD-PARTY-NOTICES.md` at the repo root.
 
-`sign.json` (lengths are px at 100% scale; the sign multiplies them by the monitor's scale; a missing or out-of-range value keeps its default). The defaults are the approved design (`art/style/sign-spec.md`):
+`sign.json` (lengths are px at 100% scale; the sign multiplies them by the monitor's scale; a missing or out-of-range value keeps its default). The defaults are the shipped design:
 
 | Key | Meaning | Default |
 |---|---|---|
