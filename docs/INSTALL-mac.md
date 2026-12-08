@@ -1,4 +1,6 @@
-# Installing hekaton on a Mac
+# Building and installing Hekaton on a Mac from source
+
+Most people should use the one-line installer in the [README](../README.md#install), which downloads a ready-built app. This page is for building the app yourself from this repository.
 
 hekaton lets an AI agent (Claude Code, Claude Desktop) see your screen and use the mouse and keyboard.
 On a Mac it is installed as a small app, `hekaton.app`, so macOS can remember in one place that you allowed
@@ -10,12 +12,12 @@ You need a Mac on macOS 14 (Sonoma) or newer, Apple Silicon or Intel. Then, in T
 
 1. Xcode command line tools (compilers): `xcode-select --install`
 2. Rust (to build hekaton): `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`, then open a new Terminal window.
-3. GitHub access (the repo is private): `brew install gh` if you do not have it, then `gh auth login`.
+3. Git, which comes with the Xcode command line tools.
 
 ## 2. Install: one command
 
 ```
-gh repo clone basecutapp/hekaton ~/hekaton && ~/hekaton/packaging/macos/install.sh
+git clone https://github.com/BasecutApp/hekaton ~/hekaton && ~/hekaton/packaging/macos/install.sh
 ```
 
 It tells you what it is doing. In order, it:
@@ -76,7 +78,7 @@ running yet is normal).
 ## 6. Update without losing the permissions
 
 ```
-cd ~/hekaton-rs && git pull && packaging/macos/install.sh
+cd ~/hekaton && git pull && packaging/macos/install.sh
 ```
 
 macOS ties your permissions to three things: the app's id (`org.hekaton.app`), where it lives
@@ -96,11 +98,11 @@ Switch the named box on in System Settings. If it is already on, switch it off a
 `launchctl kickstart -k gui/$(id -u)/org.hekaton.app`.
 
 **Permissions reset after an update.** The signature changed. Run `security find-identity -p codesigning` and
-look for `hekaton-local`. If it is missing, run `~/hekaton-rs/packaging/macos/make-signing-identity.sh`,
+look for `hekaton-local`. If it is missing, run `~/hekaton/packaging/macos/make-signing-identity.sh`,
 install again, and tick the two boxes one last time.
 
 **`hekaton` is not in a permission list.** Click `+` and add `~/Applications/hekaton.app` by hand, or run
-`~/hekaton-rs/packaging/macos/install.sh` again, which asks macOS to list it.
+`~/hekaton/packaging/macos/install.sh` again, which asks macOS to list it.
 
 **Screenshots are blank, black, or only the wallpaper.** Screen Recording is off (see above), or the Mac has no
 display to capture (a Mac mini with no monitor, or a closed laptop with no external screen: plug in a monitor or
@@ -116,7 +118,7 @@ authorisation dialogs cannot be clicked by software either.
 ## Removing hekaton
 
 ```
-~/hekaton-rs/packaging/macos/uninstall.sh
+~/hekaton/packaging/macos/uninstall.sh
 ```
 
 This deletes the app and its start-up entry. It leaves the permission entries and the certificate, and tells
