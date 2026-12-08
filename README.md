@@ -9,6 +9,8 @@ Hekaton lets an AI agent use a Windows or Mac computer the way a person does. Th
 
 It is a single program for Windows 10 and 11 and macOS 14 or later, written in Rust, open source under the MIT licence. It works with Claude Code, Claude Desktop, Cursor and any other MCP client, and from a plain shell.
 
+Built by [Jonathan Wiltshire](https://www.linkedin.com/in/jonathan-a-wiltshire). If you are building computer-use agents, message me there.
+
 [Install](#install) · [Connect an agent](#connect-an-ai-agent) · [First use](#first-use) · [Safety](#safety) · [Limits](#limits) · [Benchmarks](#benchmarks) · [Docs](#more-docs)
 
 ## Install
