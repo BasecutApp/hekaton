@@ -162,6 +162,7 @@ Hekaton works the one screen of the session it runs in, with that session's mous
 The method, the scripts and the results of every measured run are in [bench/](bench/README.md):
 
 - [bench/webgames-2026-12-07](bench/webgames-2026-12-07/README.md): the same AI model using Hekaton, Playwright MCP and Claude in Chrome on 49 public browser tasks, with rules written before the run.
+- [bench/local-model-2026-12-07](bench/local-model-2026-12-07/RESULTS.md): Hekaton 0.5.1 driven by a free local model on one PC, through the model A/B test below.
 - [bench/h2h](bench/h2h/RESULTS-2026-12-06.md): a first head-to-head pass against other desktop and browser tools.
 - [bench/README-model-ab.md](bench/README-model-ab.md): one model driving the full tool against simple mode.
 

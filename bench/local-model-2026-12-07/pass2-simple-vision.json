@@ -1,0 +1,89 @@
+{
+ "pass": "pass2-simple-vision",
+ "profile": "simple-vision",
+ "vision": true,
+ "model": "qwen4-35b-a3b-uncensored (Qwen4 35B-A3B, IQ4_XS)",
+ "tasks": [
+  {
+   "id": "read-order",
+   "result": "pass",
+   "steps": 3,
+   "seconds": 3.22,
+   "prompt_tokens": 4434,
+   "completion_tokens": 113
+  },
+  {
+   "id": "form-save",
+   "result": "pass",
+   "steps": 5,
+   "seconds": 5.44,
+   "prompt_tokens": 8900,
+   "completion_tokens": 186
+  },
+  {
+   "id": "radio-quiz",
+   "result": "pass",
+   "steps": 8,
+   "seconds": 12.26,
+   "prompt_tokens": 18118,
+   "completion_tokens": 246
+  },
+  {
+   "id": "long-bottom",
+   "result": "pass",
+   "steps": 12,
+   "seconds": 26.79,
+   "prompt_tokens": 41674,
+   "completion_tokens": 891
+  },
+  {
+   "id": "timed-dialog",
+   "result": "pass",
+   "steps": 4,
+   "seconds": 8.7,
+   "prompt_tokens": 6429,
+   "completion_tokens": 131
+  },
+  {
+   "id": "select-check",
+   "result": "pass",
+   "steps": 6,
+   "seconds": 8.49,
+   "prompt_tokens": 11141,
+   "completion_tokens": 188
+  },
+  {
+   "id": "calc-mul",
+   "result": "pass",
+   "steps": 5,
+   "seconds": 11.35,
+   "prompt_tokens": 11780,
+   "completion_tokens": 284
+  },
+  {
+   "id": "editor-save",
+   "result": "not run",
+   "steps": null,
+   "seconds": null,
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "note": "not run: on Windows this task opens Notepad, which this test excluded"
+  },
+  {
+   "id": "copy-between",
+   "result": "pass",
+   "steps": 5,
+   "seconds": 5.62,
+   "prompt_tokens": 8744,
+   "completion_tokens": 192
+  },
+  {
+   "id": "table-lookup",
+   "result": "pass",
+   "steps": 4,
+   "seconds": 7.14,
+   "prompt_tokens": 7079,
+   "completion_tokens": 402
+  }
+ ]
+}

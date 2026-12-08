@@ -7,6 +7,7 @@ How Hekaton was measured, with the scripts, the data and the written method for 
 | Folder | What it measures | Start here |
 |---|---|---|
 | [webgames-2026-12-07/](webgames-2026-12-07/) | The same AI model using four browser tools (Hekaton picture view, Hekaton text view, Playwright MCP, Claude in Chrome) on 49 public WebGames tasks none of them was built on. Rules written before the run, the rule check after it, and the per-task results. | [README](webgames-2026-12-07/README.md) |
+| [local-model-2026-12-07/](local-model-2026-12-07/) | Hekaton 0.5.1 driven by a free local model (Qwen4 35B-A3B on one RTX 3090) through `model_ab.py`, in three passes: `simple`, `simple-vision` and `full`. One run per pass, 9 of the suite's 10 tasks. | [RESULTS.md](local-model-2026-12-07/RESULTS.md) |
 | [h2h/](h2h/) | A first head-to-head pass against other desktop and browser tools: a web form, a desktop task, the size of each tool's definition, single-call speed and a prompt-injection probe. One run per task, so the numbers are first readings. | [BENCH-PROCEDURE.md](h2h/BENCH-PROCEDURE.md), [RESULTS-2026-12-06.md](h2h/RESULTS-2026-12-06.md) |
 
 ## Model A/B: full tool or simple mode
