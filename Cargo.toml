@@ -11,6 +11,11 @@ version = "0.5.1"
 edition = "2024"
 license = "MIT"
 rust-version = "1.88"
+repository = "https://github.com/BasecutApp/hekaton"
+homepage = "https://github.com/BasecutApp/hekaton"
+keywords = ["mcp", "ai-agent", "computer-use", "desktop-automation", "accessibility"]
+categories = ["accessibility", "command-line-utilities"]
+publish = false
 
 # One place for every shared version. Platform crates (windows, objc2-*) are listed here so hekaton-win and
 # hekaton-mac pick them up from one table, but only those two crates may depend on them, and only under a
