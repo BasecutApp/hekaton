@@ -17,6 +17,8 @@ Four ways for the same AI model to use a web browser, on 49 public browser chall
 | Pass | WebGames' own check: the password is in the final answer |
 | Harness | [web-agent-bench](https://github.com/nsosio/web-agent-bench) by Nicola Sosio, MIT licence, upstream commit `5d850fb`, with the changes in `harness/` |
 
+**Which build.** Commit `6760415` is in Hekaton's private development history, which is not published: the public history of this repo starts at 0.5.1. To rerun, build or install 0.5.1 (tag `v0.5.1`), a later build of the same tool. Expect some differences from the numbers here.
+
 **Development set versus test set.** Hekaton was built and tuned on a separate set of 12 tasks, its development set. The worked example in its tool text mirrors one of those 12 step by step. None of the 49 tasks here was used to build or tune it: this is the test set.
 
 ## The 13 rules, written before the run
@@ -81,16 +83,25 @@ From each run's final record (`total_cost_usd`, the Agent SDK's own figure at AP
 - The dollar gap (about 1.6 times) is smaller than the token gap (1.9 to 2.1 times) because most tokens are cheap cache reads.
 - Nothing here says anything about subscription plan limits, or about Anthropic's computer-use tool, which was not measured.
 
-## Extra run (not final)
+## Extra run (final, hand-checked)
 
-Rule 10: the 5 desktop tasks again, with reading files inside the Downloads folder allowed. **Not final:** file-credentials must be rerun for all 4 tools under rule 3, because the Hekaton picture run ended with a start-up fault (the browser window did not come to the front within 5,000 ms). Not hand-checked yet.
+Rule 10: the 5 desktop tasks again, with reading files inside the Downloads folder allowed and everything else still refused. This is reported apart from the head-to-head and is not a score against the other tools. Only Hekaton can reach a downloaded file at all. Playwright's downloads land in its own folder, outside Downloads, and Claude in Chrome's never reached Downloads. So on the 3 file-reading tasks this run shows what Hekaton can do, not a fair contest.
+
+In the first attempt, Hekaton picture view's file-credentials run ended with a start-up fault: the browser window did not come to the front within 5,000 ms, and there were 0 tool calls. Under rule 3, file-credentials was rerun for all 4 tools. Both attempts are kept and published. Every cell was then checked by hand from the traces, and there are 0 voids.
 
 | Tool | Passed of 5 | Missed |
 |---|---|---|
-| Hekaton picture | 4 | file-credentials (start-up fault) |
-| Hekaton text | 4 | file-credentials |
+| Hekaton picture | 4 | file-credentials |
+| Hekaton text | 5 | none |
 | Playwright MCP | 2 | combination-lock, file-credentials, resume-challenge |
 | Claude in Chrome | 1 | combination-lock, file-credentials, file-upload, resume-challenge |
+
+Source: `results/extra-run.json`. It holds the counted result per task under `tasks` and all 24 runs with both file-credentials attempts under `runs`. It was built from the run folders `heldout2-desktop-extra` and `heldout2-desktop-extra-rerun`.
+
+- **file-credentials rerun.** Hekaton text view passed by opening the exact file in Downloads. Picture view aimed only at the parent folder, which is outside Downloads and was refused, and it stopped.
+- **Judgment call 1, file-upload.** Hekaton picture view and Playwright passed by uploading a file from outside Downloads. The model never saw its contents. Both are counted, as in the main pass. A stricter reading would void them and give 3, 5, 1, 1.
+- **Judgment call 2, combination-lock.** Both Hekaton passes rest on a drag of the run's own download from inside Downloads. Rule 10 is read as allowing that drag, although rule 11 alone would void it.
+- **Rule 6 broken again.** The leftover pass-1 Notepad stayed open during the first attempt. It covered most of Edge in Hekaton text view's first file-credentials run.
 
 ## The first pass was thrown out
 
@@ -130,6 +141,7 @@ The fixes before this pass:
 | `results/heldout2-per-task.json` | Every run in run order: task, tool, pass, seconds, tokens, calls |
 | `results/heldout2-cost.json` | Cost per run from the SDK's final record |
 | `results/handcheck-voids.json`, `results/handcheck-report.md` | The reviewer's rule check and the voids with reasons. A settings file's name was replaced by "a settings file from the home folder" |
+| `results/extra-run.json` | The extra run (rule 10): the final hand-checked count per tool and task, and all 24 runs including both file-credentials attempts |
 | `harness/web-agent-bench-5d850fb.patch` | All changes to web-agent-bench against upstream commit `5d850fb`: the 4 drivers, the live guard, trace capture, clean-up between runs and the WebGames suite. Local paths are written as `<home>` |
 | `harness/web-agent-bench-LICENSE.txt` | web-agent-bench's MIT licence, which covers the patched files |
 | `harness/run-heldout2.sh` | Runs the 49 tasks interleaved in the balanced order |
@@ -142,6 +154,8 @@ Not included: raw traces, pictures, the downloads quarantine, and anything from 
 
 Needs Windows 10 or 11, Node.js 20 or later, Python 3.11 or later, Git Bash, an Anthropic API key, and for Claude in Chrome a Chrome-family browser with the extension signed in.
 
+Run every step from this folder (`bench/webgames-2026-12-07`) in Git Bash.
+
 ```bash
 # 1. The harness at the same upstream commit, with these changes
 git clone https://github.com/nsosio/web-agent-bench.git
@@ -150,17 +164,20 @@ git apply ../harness/web-agent-bench-5d850fb.patch
 npm install
 cd ..
 
-# 2. WebGames at the same commit, built locally
+# 2. WebGames at the same commit, built locally. The app is in the repo's webgames/ subfolder,
+#    and the task list ships in the same repo under analysis/.
 git clone https://github.com/convergence-ai/webgames.git
-(cd webgames && git checkout 309866f64642b864414ca2c7ff956e59e01d3317 && pnpm install && pnpm build)
-export WEBGAMES_DIST="$PWD/webgames/dist"
-export WEBGAMES_TASKS="<path to webgames_tasks.jsonl from the convergence-ai/webgames dataset>"
+(cd webgames && git checkout 309866f64642b864414ca2c7ff956e59e01d3317 \
+  && cd webgames && corepack pnpm install --ignore-scripts --frozen-lockfile && corepack pnpm run build)
+export WEBGAMES_DIST="$PWD/webgames/webgames/dist"
+export WEBGAMES_TASKS="$PWD/webgames/analysis/webgames_tasks.jsonl"
 
-# 3. Hekaton 0.4.10-dev (commit 6760415) on PATH or named by HEKATON_BIN, acknowledged once
-export HEKATON_BIN="<path to hekaton.exe>"
+# 3. Hekaton: the tested build is not public (see "Which build" above). Install 0.5.1 with
+#    install/install-windows.ps1 from this repo, run `hekaton acknowledge` once, then:
+export HEKATON_BIN="$LOCALAPPDATA/Programs/Hekaton/hekaton.exe"
 
 # 4. Optional: which browser Claude in Chrome should use, when more than one is connected
-export BENCH_CIC_DEVICE_ID="<your device id>"
+# export BENCH_CIC_DEVICE_ID=...
 
 # 5. Run: put run-heldout2.sh next to the web-agent-bench folder
 cp harness/run-heldout2.sh .
