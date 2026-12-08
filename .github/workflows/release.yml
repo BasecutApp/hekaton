@@ -56,7 +56,9 @@ jobs:
 
   macos:
     name: macOS universal
-    runs-on: macos-latest
+    # The app is built for both CPU types whatever the runner is, so an Intel runner gives the same
+    # universal app. MAC_RUNNER: optional repository variable, see ci.yml.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -180,7 +182,7 @@ jobs:
   try-macos:
     name: download on macOS from the release
     needs: publish
-    runs-on: macos-latest
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
     steps:
       - name: install-mac.sh (dry run, the runner has no screen permissions to grant)
         env:
