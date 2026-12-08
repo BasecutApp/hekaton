@@ -7,7 +7,7 @@ name: mac-app
 
 on:
   push:
-    branches: [mac, main]
+    branches: [main]
   workflow_dispatch:
 
 env:
@@ -16,7 +16,8 @@ env:
 jobs:
   app:
     name: hekaton.app (universal, macOS)
-    runs-on: macos-latest
+    # MAC_RUNNER: optional repository variable, see ci.yml.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

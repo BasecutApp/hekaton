@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, mac]
+    branches: [main]
   pull_request:
 
 env:
@@ -14,7 +14,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # MAC_RUNNER is an optional repository variable. Set it to an Intel label such as
+        # macos-26-intel when GitHub is short of arm64 Mac runners. Unset, the Mac job runs on
+        # macos-latest.
+        os:
+          - windows-latest
+          - ${{ vars.MAC_RUNNER || 'macos-latest' }}
+          - ubuntu-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
