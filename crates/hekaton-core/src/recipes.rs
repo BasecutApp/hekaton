@@ -1699,8 +1699,8 @@ mod tests {
         assert_eq!(steps[1]["expect"], json!({"title": "Untitled"}));
     }
 
-    // The PLAN.md gate for R1c: recipes from the Python build load unchanged. When the Python
-    // repository is checked out next to this one (or `HEKATON_PY_RECIPES` names its recipes folder),
+    // The R1c gate of docs/history/rust-port-plan.md: recipes from the Python build load unchanged.
+    // When the Python repository is checked out next to this one (or `HEKATON_PY_RECIPES` names its recipes folder),
     // read its real bundled files through the user-folder loader; otherwise there is nothing to compare.
     #[test]
     fn the_python_builds_bundled_recipe_files_load_unchanged() {
