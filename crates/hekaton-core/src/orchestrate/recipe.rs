@@ -18,6 +18,10 @@ impl Ctx<'_> {
         let Some(when) = step.get("when").filter(|v| !v.is_null()) else {
             return Ok(String::new());
         };
+        // a loop waits for its `when` and an if chooses by it: neither is left out because of it
+        if super::reflex::is_reflex(&super::many::step_action_text(step)) {
+            return Ok(String::new());
+        }
         crate::recipes::check_when(when, "when").map_err(StepError::value)?;
         match self.check_expect_result(when)? {
             None => Ok(String::new()),

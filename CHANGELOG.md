@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+**Rules that run without the model.** A model spends most of a task waiting for its own next reply. `loop` and `if` let it write a rule once, and Hekaton then runs it with no reply in between.
+
+```json
+{"actions": [{
+  "action": "loop",
+  "when":  {"text": "Cue"},
+  "steps": [{"action": "click_text", "text": "Cue"}],
+  "until": {"text": "All done"},
+  "repeat": 20,
+  "timeout": 60
+}]}
+```
+
+- `loop` runs `steps` each time `when` turns true. It fires once per change: the condition must have been false before it fires again. Without `when` the passes follow each other. It ends when `until` holds, after `repeat` passes (default 20, at most 100) or after `timeout` seconds (default 30, at most 110), and answers once: how often it fired, the reaction time of each pass, and why it stopped.
+- `if` runs `steps` when `when` holds and `else` when it does not, on its own or inside a loop.
+- Conditions: `text`, `gone_text`, `title`, a number next to a label (`"number": "Price", "above": 50`, also `below`), and in a loop `changed`, a box of the last picture whose colours change. `number` also works in `when` and `expect` of any other step. Only what the watched app shows counts, not other windows, the browser's tabs or hidden elements. A number that cannot be read is an error, never a no, and text must be missing at two looks in a row before it counts as gone.
+- Every step of every pass goes through the same checks as a single step: `only_apps`, the check for Send, Buy and Delete buttons, the pause while a person uses the mouse or keyboard, the stop key, and the wait until the screen is calm. One approval never covers a loop: a step that needs one ends it. A loop watches only the app that was in front when it started; while another app is in front it waits.
+- Measured on one Windows PC with [bench/fixtures/reflex.html](bench/fixtures/reflex.html), one call per run, 20 signals each, middle time from the signal being drawn to the click: a button with new text 202 ms, a number crossing a limit 214 ms, a box changing colour 238 ms, an `if` picking one of two buttons 238 ms. No stray or wrong clicks.
+- A rule is checked whole before anything is sent. A misspelt key, a loop in a loop or a limit out of range is refused.
+
 ## 0.5.3 (2026-12-15)
 
 **An allowed app is no longer painted over in its own screenshots.** Under an app allowlist (`only_apps`), pictures show the allowed apps and paint the others grey. The check for clicks and the check for pictures compared names in different ways, so some allowed apps took clicks but stayed grey in every picture. On a Mac this hit apps allowed by a display name such as "Brave Browser", and only the bundle id `com.brave.Browser` worked. On Windows it concerned Store apps, whose windows belong to a host program. Both checks now share one rule.

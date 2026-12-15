@@ -157,7 +157,10 @@ impl CallOpts {
                     .then(|| args.get("duration").and_then(Value::as_f64))
                     .flatten()
                     .unwrap_or(0.0);
-                (((wait_s.clamp(0.0, 115.0) + 5.0) * 1000.0) as u64).clamp(60_000, 120_000)
+                // a loop gets its own time too, and room for the steps around it
+                let loops = super::reflex::loop_seconds(args);
+                let need = (wait_s.clamp(0.0, 115.0) + 5.0).max(loops + 10.0);
+                ((need * 1000.0) as u64).clamp(60_000, 120_000)
             }
             Some(v) => v
                 .as_u64()
@@ -252,15 +255,21 @@ impl CallOpts {
 }
 
 /// `on_fail: "skip"`: carry on after this step fails instead of stopping the batch.
-fn on_fail_skips(step: &Args) -> bool {
+pub(super) fn on_fail_skips(step: &Args) -> bool {
     match step.get("on_fail") {
         Some(v) if truthy(v) => py_str(v).to_lowercase() == "skip",
         _ => false,
     }
 }
 
+/// F2: in File Explorer it opens a rename box.
+fn is_rename_key(step: &Args) -> bool {
+    step.get("action").and_then(Value::as_str) == Some("key")
+        && normalize_key_text(&super::args::text(step, "text")) == "f2"
+}
+
 /// A click of any kind, the steps that land behind a dialog nobody saw open.
-fn is_click(action: Option<&Value>) -> bool {
+pub(super) fn is_click(action: Option<&Value>) -> bool {
     action.and_then(Value::as_str).is_some_and(|a| {
         POINTER_ACTIONS.contains(&a) && !matches!(a, "mouse_move" | "scroll" | "left_mouse_up")
     })
@@ -281,6 +290,8 @@ const SCREEN_TEXT_ACTIONS: &[&str] = &[
     "folder",
     "right_click",
     "recipe",
+    "loop",
+    "if",
 ];
 
 /// Does the reply to `args` carry text taken from the screen? A call that runs one of
@@ -321,7 +332,7 @@ pub(crate) fn read_only_reason(action: &str, step: &Value) -> String {
     }
 }
 
-fn step_action_text(step: &Args) -> String {
+pub(super) fn step_action_text(step: &Args) -> String {
     match step.get("action") {
         None => "None".to_string(),
         Some(v) => py_str(v),
@@ -433,11 +444,69 @@ impl Ctx<'_> {
         Ok(())
     }
 
+    /// Let the screen catch up between two steps of one batch (or of one loop pass): what `step`
+    /// did decides how long. `next` is the step about to run, if there is one.
+    pub(super) fn between_steps(&self, step: &Args, next: Option<&Value>) -> StepResult<()> {
+        let raw_action = step.get("action").and_then(Value::as_str);
+        if !raw_action
+            .is_some_and(|a| POINTER_ACTIONS.contains(&a) || matches!(a, "key" | "type" | "window"))
+        {
+            return Ok(());
+        }
+        let text = super::args::text(step, "text");
+        let next_action = next.and_then(|n| n.get("action")).and_then(Value::as_str);
+        let next_is_pointer = next_action.is_some_and(|a| POINTER_ACTIONS.contains(&a));
+        let next_text = next
+            .and_then(|n| n.get("text"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        // Typing into the same box, then more typing or a plain key: the keys queue in
+        // order and nothing on screen has to move first, so no settle. Enter, Tab and
+        // shortcuts may submit or open something; those still wait. 2026-10-29: the
+        // settle cost 170-300 ms per step of a 5-line batch on the Mac.
+        let plain_key = |k: &str| {
+            let k = normalize_key_text(k);
+            !k.contains('+')
+                && !matches!(
+                    k.as_str(),
+                    "enter" | "return" | "tab" | "escape" | "esc" | "f2"
+                )
+        };
+        let keys_into_same_box = raw_action == Some("type")
+            && !text.ends_with(['\n', '\r', '\t'])
+            && match next_action {
+                Some("type") => true,
+                Some("key") => plain_key(next_text),
+                _ => false,
+            };
+        if keys_into_same_box {
+            // no settle: see above
+            Ok(())
+        } else if raw_action == Some("key") && next_is_pointer {
+            // a key that selects something, then a click: no redraw to wait for
+            self.sleep(0.08);
+            Ok(())
+        } else if is_rename_key(step) {
+            self.wait_rename_box()
+        } else if raw_action == Some("key") && is_opener(&normalize_key_text(&text)) {
+            // 2026-09-21 eval: ctrl+n then type in one batch saved an EMPTY file: the
+            // paste landed before Notepad's new tab (or the Save As dialog) had focus.
+            self.wait_focus_change(next_action == Some("file_dialog"))
+        } else {
+            // One calm read is enough here: the next step acts anyway (W4, 2026-10-08).
+            self.settle(Some(0.35), 0.0, 1).map(|_| ())
+        }
+    }
+
     /// The batch loop. Python `run_many` after the per-call options are set.
     /// A new, much smaller window of the same app that took the front since `before` was noted: a
     /// page alert or an app's own dialog. Named with its text, unless the next step clicks words
     /// the dialog itself shows (its OK button, say).
-    fn dialog_in_front(&self, before: crate::backend::WindowRef, next: &Args) -> Option<String> {
+    pub(super) fn dialog_in_front(
+        &self,
+        before: crate::backend::WindowRef,
+        next: &Args,
+    ) -> Option<String> {
         let now = self.be().foreground_window().ok().flatten()?;
         if now == before {
             return None;
@@ -634,6 +703,15 @@ impl Ctx<'_> {
                     "step {} must be an object with an action",
                     index + 1
                 )));
+            }
+        }
+        // a loop or if is checked whole before the first step of the call runs
+        for (index, step) in steps.iter().enumerate() {
+            if let Some(m) = step.as_object()
+                && super::reflex::is_reflex(&step_action_text(m))
+            {
+                super::reflex::check(m, own_args)
+                    .map_err(|e| StepError::value(format!("step {}: {e}", index + 1)))?;
             }
         }
         let requested_images = steps
@@ -937,7 +1015,9 @@ impl Ctx<'_> {
                         exc
                     ));
                     // a refusal the person could approve, raised before this step sent anything
+                    // (never a loop or if: one yes is for one press, see `reflex`)
                     if asking
+                        && !super::reflex::is_reflex(&step_action_text(step))
                         && self.be().input_events() == events_before_step
                         && let Some(need) = self.need_for(&exc)
                     {
@@ -1039,79 +1119,18 @@ impl Ctx<'_> {
                 });
                 break;
             }
-            if !has_img && i + 1 < steps.len() {
-                let raw_action = step.get("action").and_then(Value::as_str);
-                let pointer_or_input = raw_action.is_some_and(|a| {
-                    POINTER_ACTIONS.contains(&a) || matches!(a, "key" | "type" | "window")
-                });
-                if pointer_or_input {
-                    let text = super::args::text(step, "text");
-                    let next_is_pointer = steps[i + 1]
-                        .get("action")
-                        .and_then(Value::as_str)
-                        .is_some_and(|a| POINTER_ACTIONS.contains(&a));
-                    let next_action = steps[i + 1].get("action").and_then(Value::as_str);
-                    let next_text = steps[i + 1]
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    // Typing into the same box, then more typing or a plain key: the keys queue in
-                    // order and nothing on screen has to move first, so no settle. Enter, Tab and
-                    // shortcuts may submit or open something; those still wait. 2026-10-29: the
-                    // settle cost 170-300 ms per step of a 5-line batch on the Mac.
-                    let plain_key = |k: &str| {
-                        let k = normalize_key_text(k);
-                        !k.contains('+')
-                            && !matches!(
-                                k.as_str(),
-                                "enter" | "return" | "tab" | "escape" | "esc" | "f2"
-                            )
-                    };
-                    let keys_into_same_box = raw_action == Some("type")
-                        && !text.ends_with(['\n', '\r', '\t'])
-                        && match next_action {
-                            Some("type") => true,
-                            Some("key") => plain_key(next_text),
-                            _ => false,
-                        };
-                    if keys_into_same_box {
-                        // no settle: see above
-                    } else if raw_action == Some("key") && next_is_pointer {
-                        // a key that selects something, then a click: no redraw to wait for
-                        self.sleep(0.08);
-                    } else if raw_action == Some("key") && normalize_key_text(&text) == "f2" {
-                        if let Err(exc) = self.wait_rename_box() {
-                            notes.push(format!("step {} and later skipped: {exc}", i + 2));
-                            failure = Some(StepFailure {
-                                step: (i + 1) as u32,
-                                error: exc,
-                            });
-                            break;
-                        }
-                    } else if raw_action == Some("key") && is_opener(&normalize_key_text(&text)) {
-                        // 2026-09-21 eval: ctrl+n then type in one batch saved an EMPTY file: the
-                        // paste landed before Notepad's new tab (or the Save As dialog) had focus.
-                        let next_is_dialog = items.get(i + 1).is_some_and(|n| {
-                            n.step.get("action").and_then(Value::as_str) == Some("file_dialog")
-                        });
-                        if let Err(error) = self.wait_focus_change(next_is_dialog) {
-                            failure = Some(StepFailure {
-                                step: (i + 1) as u32,
-                                error,
-                            });
-                            break;
-                        }
-                    } else {
-                        // One calm read is enough here: the next step acts anyway (W4, 2026-10-08).
-                        if let Err(error) = self.settle(Some(0.35), 0.0, 1) {
-                            failure = Some(StepFailure {
-                                step: (i + 1) as u32,
-                                error,
-                            });
-                            break;
-                        }
-                    }
+            if !has_img
+                && i + 1 < steps.len()
+                && let Err(error) = self.between_steps(step, steps.get(i + 1))
+            {
+                if is_rename_key(step) {
+                    notes.push(format!("step {} and later skipped: {error}", i + 2));
                 }
+                failure = Some(StepFailure {
+                    step: (i + 1) as u32,
+                    error,
+                });
+                break;
             }
             if let Some((w, sig)) = land
                 && let Err(error) = self.wait_landed(w, sig, LAND_WAIT_S)
@@ -1307,7 +1326,7 @@ impl Ctx<'_> {
 
     /// The need behind a refusal: one the guard noted, or a destructive-action refusal read back
     /// from its text. `None` for anything the person cannot approve.
-    fn need_for(&self, exc: &StepError) -> Option<Need> {
+    pub(super) fn need_for(&self, exc: &StepError) -> Option<Need> {
         if let Some(need) = self.o.approval.take_noted(exc.message()) {
             return Some(need);
         }
@@ -2178,7 +2197,11 @@ impl Ctx<'_> {
         }
     }
 
-    fn waiting_for_target<T>(&self, step: &Args, run: impl Fn() -> StepResult<T>) -> StepResult<T> {
+    pub(super) fn waiting_for_target<T>(
+        &self,
+        step: &Args,
+        run: impl Fn() -> StepResult<T>,
+    ) -> StepResult<T> {
         let before = self.be().input_events();
         let first = run();
         match &first {

@@ -71,7 +71,6 @@ const RESERVED_STEP_KEYS: [&str; 7] = [
     "display",
     "shot_long",
 ];
-const WHEN_KEYS: [&str; 3] = ["text", "gone_text", "title"];
 
 /// The recipes that ship in the binary: file stem and JSON text.
 pub const BUNDLED: [(&str, &str); 6] = [
@@ -207,25 +206,10 @@ fn collect_placeholders(v: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Is `when` an object holding some of `text`, `gone_text`, `title`, each non-empty text? `where_`
-/// names the step in the error.
+/// Is `when` a condition a step may carry: some of `text`, `gone_text`, `title` (non-empty text), or a
+/// `number` with `above` or `below`? `where_` names the step in the error.
 pub fn check_when(when: &Value, where_: &str) -> Result<(), String> {
-    let ok = match when {
-        Value::Object(m) => {
-            !m.is_empty()
-                && m.keys().all(|k| WHEN_KEYS.contains(&k.as_str()))
-                && m.values()
-                    .all(|v| matches!(v, Value::String(s) if !s.is_empty()))
-        }
-        _ => false,
-    };
-    if ok {
-        Ok(())
-    } else {
-        Err(format!(
-            "{where_}: when must be an object with text, gone_text or title (non-empty text)"
-        ))
-    }
+    crate::orchestrate::reflex::parse_cond(when, where_, false).map(|_| ())
 }
 
 fn norm_params(raw: Option<&Value>) -> Result<Vec<(String, Param)>, String> {
@@ -332,6 +316,16 @@ fn recipe_action_names() -> Vec<&'static str> {
         .collect()
 }
 
+/// `v` with every param replaced by `1`, so that a limit or a count given as a param can be checked
+/// for shape when the recipe is saved. A placeholder without a param is reported later, by name.
+fn filled(v: &Value, params: &[(String, Param)]) -> Result<Value, String> {
+    let mut names = BTreeSet::new();
+    collect_placeholders(v, &mut names);
+    names.extend(params.iter().map(|(n, _)| n.clone()));
+    let ones: Vec<(String, String)> = names.into_iter().map(|n| (n, "1".into())).collect();
+    substitute(v, &ones)
+}
+
 fn check_step(i: usize, step: &Value, params: &[(String, Param)]) -> Result<(), String> {
     let where_ = format!("step {i}");
     let Value::Object(map) = step else {
@@ -371,8 +365,21 @@ fn check_step(i: usize, step: &Value, params: &[(String, Param)]) -> Result<(), 
     {
         return Err(format!("{where_}: on_fail must be \"stop\" or \"skip\""));
     }
-    if let Some(when) = map.get("when") {
-        check_when(when, &where_)?;
+    if crate::orchestrate::reflex::is_reflex(&action) {
+        // a loop or if: the rule as a whole, then every step it holds like a step of its own
+        let whole = filled(step, params)?;
+        if let Value::Object(m) = &whole {
+            crate::orchestrate::reflex::check(m, false).map_err(|e| format!("{where_}: {e}"))?;
+        }
+        for key in ["steps", "else"] {
+            if let Some(Value::Array(list)) = map.get(key) {
+                for (n, s) in list.iter().enumerate() {
+                    check_step(n + 1, s, params).map_err(|e| format!("{where_} {key}: {e}"))?;
+                }
+            }
+        }
+    } else if let Some(when) = map.get("when") {
+        check_when(&filled(when, params)?, &where_)?;
     }
     let mut seen = BTreeSet::new();
     collect_placeholders(step, &mut seen);

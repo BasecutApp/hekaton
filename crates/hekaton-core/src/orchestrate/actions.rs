@@ -47,11 +47,11 @@ fn click_button(name: &str) -> StepResult<MouseButton> {
 }
 
 /// Can this action put input events into the OS? Reads and waits cannot; `excel` and the recipe
-/// calls reach other things (a workbook; the steps a recipe expands to, each run through `run`).
+/// calls reach other things (a workbook; the steps a recipe, loop or if holds, each run through `run`).
 fn sends_input(action: &str) -> bool {
     is_action(action)
         && !is_passive(action)
-        && !matches!(action, "excel" | "recipe" | "recipe_save")
+        && !matches!(action, "excel" | "recipe" | "recipe_save" | "loop" | "if")
 }
 
 /// How long a `click_text` repeat waits for the page to change after a click (round 1c).
@@ -149,6 +149,9 @@ impl Ctx<'_> {
             "recipe_list" => return self.recipe_list(),
             "recipe_save" => return self.recipe_save(step),
             "recipe" => return self.recipe_direct(),
+            // a rule: its steps run through here one by one, with all of the checks below
+            "loop" => return self.run_loop(step),
+            "if" => return self.run_if(step),
             // Excel is reached through its own interface, not the screen: no person to wait for,
             // no window to bring back, no picture afterwards.
             "excel" => return self.run_excel(step).map(|note| (note, None)),

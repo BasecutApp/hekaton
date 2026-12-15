@@ -18,7 +18,7 @@ pub const POINTER_ACTIONS: [&str; 12] = [
 ];
 
 /// The rest of computer.py `ACTIONS` (everything that is not a pointer action).
-pub const OTHER_ACTIONS: [&str; 29] = [
+pub const OTHER_ACTIONS: [&str; 31] = [
     "press",
     "screenshot",
     "zoom",
@@ -48,6 +48,8 @@ pub const OTHER_ACTIONS: [&str; 29] = [
     "recipe_save",
     "status",
     "excel",
+    "loop",
+    "if",
 ];
 
 /// Actions that only read state or touch the OS clipboard, never a window. They skip the
@@ -117,7 +119,7 @@ pub const REPORTABLE_ACTIONS: [&str; 6] = ["click", "type", "key", "scroll", "dr
 
 /// Every action name in the order Python's `sorted(ACTIONS)` lists them (the "unknown action"
 /// message prints this).
-pub const ACTIONS_SORTED: [&str; 41] = [
+pub const ACTIONS_SORTED: [&str; 43] = [
     "click_text",
     "clipboard_get",
     "clipboard_set",
@@ -130,6 +132,7 @@ pub const ACTIONS_SORTED: [&str; 41] = [
     "folder",
     "goto",
     "hold_key",
+    "if",
     "key",
     "left_click",
     "left_click_drag",
@@ -137,6 +140,7 @@ pub const ACTIONS_SORTED: [&str; 41] = [
     "left_mouse_up",
     "list_files",
     "list_windows",
+    "loop",
     "middle_click",
     "mouse_move",
     "open_app",
@@ -192,29 +196,31 @@ pub fn mixed_call_error(args: &serde_json::Map<String, serde_json::Value>) -> Op
     })
 }
 
-/// `args` with the aliases of [`alias_of`] replaced by the real action names, in the call itself
-/// and in every batch step. Anything else is left exactly as it came.
+/// `args` with the aliases of [`alias_of`] replaced by the real action names, in the call itself, in
+/// every batch step and in the steps a loop or if holds. Anything else is left exactly as it came.
 pub fn resolve_aliases(args: &serde_json::Value) -> serde_json::Value {
-    let mut out = args.clone();
-    let fix = |v: &mut serde_json::Value| {
+    fn fix(v: &mut serde_json::Value, depth: u32) {
         let name = v.get("action").and_then(serde_json::Value::as_str);
         if let Some(full) = name.and_then(alias_of) {
             v["action"] = serde_json::Value::from(full);
         }
-    };
-    fix(&mut out);
-    if let Some(steps) = out
-        .get_mut("actions")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        for step in steps.iter_mut().filter(|s| s.is_object()) {
-            fix(step);
+        // a call, its actions, a loop's steps, an if's lists: nothing nests deeper
+        if depth < 3 {
+            for key in ["actions", "steps", "else"] {
+                if let Some(list) = v.get_mut(key).and_then(serde_json::Value::as_array_mut) {
+                    for step in list.iter_mut().filter(|s| s.is_object()) {
+                        fix(step, depth + 1);
+                    }
+                }
+            }
         }
     }
+    let mut out = args.clone();
+    fix(&mut out, 0);
     out
 }
 
-/// Is `action` one of the 41 actions the `computer` tool knows?
+/// Is `action` one of the 43 actions the `computer` tool knows?
 pub fn is_action(action: &str) -> bool {
     POINTER_ACTIONS.contains(&action) || OTHER_ACTIONS.contains(&action)
 }
@@ -259,7 +265,7 @@ mod tests {
 
     #[test]
     fn the_action_set_has_the_documented_size() {
-        assert_eq!(POINTER_ACTIONS.len() + OTHER_ACTIONS.len(), 41); // 2026-12-06: + fill; 2026-12-07: + goto
+        assert_eq!(POINTER_ACTIONS.len() + OTHER_ACTIONS.len(), 43); // 2026-12-06: + fill; 2026-12-07: + goto; 2026-12-15: + loop, if
         assert!(PASSIVE_ACTIONS.iter().all(|a| is_action(a)));
         assert!(NO_TRAILING_SHOT.iter().all(|a| is_action(a)));
         assert!(!is_action("nope"));

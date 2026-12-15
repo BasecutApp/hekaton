@@ -198,6 +198,26 @@ fn opt_obj(args: &Map<String, Value>, key: &str) -> Result<Option<Value>, ArgErr
 
 // ------------------------------------------------------------------------------ the payload
 
+/// A loop or if sent as the call itself, put inside `actions`. Its `when`, `else` and an `until` that
+/// is an object are no parameters of the tool, so the fixed list below would drop them without a word
+/// and the steps would run with no condition at all. Everything that is not an option of the whole
+/// call goes along, so a misspelt key is refused and not lost.
+fn lone_rule(args: &Map<String, Value>) -> Option<Map<String, Value>> {
+    use crate::orchestrate::reflex::{CALL_KEYS, is_reflex};
+    let action = args.get("action").and_then(Value::as_str)?;
+    if !is_reflex(action) {
+        return None;
+    }
+    let (call, step): (Map<_, _>, Map<_, _>) = args
+        .iter()
+        .filter(|(k, v)| !v.is_null() && *k != "actions")
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .partition(|(k, _)| CALL_KEYS.contains(&k.as_str()));
+    let mut out = call;
+    out.insert("actions".into(), Value::Array(vec![Value::Object(step)]));
+    Some(out)
+}
+
 /// The body of the Python `computer()` tool function: the request the daemon's `/computer` route
 /// gets for one MCP call.
 ///
@@ -215,6 +235,8 @@ pub fn build_payload(
     if let Some(e) = crate::actions::mixed_call_error(args) {
         return Err(ArgError(e));
     }
+    let rule = lone_rule(args);
+    let args = rule.as_ref().unwrap_or(args);
     let action = opt_str(args, "action")?.unwrap_or_else(|| "screenshot".to_string());
     let text = opt_str(args, "text")?.unwrap_or_default();
     let mut payload = Map::new();

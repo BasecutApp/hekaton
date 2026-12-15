@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>Reflex Check</title>
+<style>body{font:20px "Segoe UI";margin:30px;width:900px}button{font:24px "Segoe UI";padding:18px 30px;margin:8px}#slot{height:110px}#o{white-space:pre-wrap;font:16px Consolas}#box{width:300px;height:120px;background:#dde}</style>
+<h1>Reflex Check</h1><p>Some page text. The space below is for the buttons.</p>
+<div id="slot"></div><div id="o">Waiting</div>
+<script>
+// Signals at random moments. The clock starts at the first frame after the signal is drawn and stops
+// at the click, so it holds the whole reaction: seeing, deciding, moving, clicking.
+const Q=new URLSearchParams(location.search),N=+(Q.get("n")||20),MODE=Q.get("mode")||"cue",START=+(Q.get("start")||6000);
+const o=document.getElementById("o"),slot=document.getElementById("slot");
+let n=0,r=[],t=0,stray=0,wrong=0;
+document.addEventListener("click",e=>{if(e.target.tagName!=="BUTTON")stray++});
+const rand=(a,b)=>a+Math.random()*(b-a),word=()=>Math.random().toString(36).slice(2,6);
+const drawn=()=>requestAnimationFrame(()=>t=performance.now());
+const hit=()=>r.push(Math.round(performance.now()-t));
+const done=()=>{const s=[...r].sort((a,b)=>a-b);o.textContent="All done. n "+r.length+" | middle "+((s[(s.length-1)>>1]+s[s.length>>1])/2)+" ms | all "+r.join(" ")+" | stray "+stray+" | wrong "+wrong};
+const button=(label,f,x)=>{const b=document.createElement("button");b.textContent=label;if(x!=null)b.style.marginLeft=x+"px";b.onclick=f;slot.append(b);return b};
+const modes={
+ // a button with new text at a new place each time
+ cue(){if(n>=N)return done();setTimeout(()=>{n++;button("Cue "+n+" "+word(),()=>{hit();slot.innerHTML="";modes.cue()},rand(8,400));drawn()},rand(900,2400))},
+ // one fixed button; the number beside "Price" moves five times a second and goes above 50 N times
+ price(){slot.innerHTML='<span>Price</span> <span id="v">49.10</span> <button id="b">Act now</button>';const v=document.getElementById("v");let up=false,next=performance.now()+START+rand(900,2400);
+  document.getElementById("b").onclick=()=>{if(!up){wrong++;return}hit();up=false;n++;v.textContent=rand(45,49.9).toFixed(2);next=performance.now()+rand(900,2400);if(n>=N){clearInterval(i);done()}};
+  const i=setInterval(()=>{if(up)return;if(performance.now()>=next){up=true;v.textContent=rand(50.1,55).toFixed(2);drawn()}else v.textContent=rand(45,49.9).toFixed(2)},200)},
+ // a box without any text that changes colour, and one fixed button
+ box(){slot.innerHTML='<button id="b">Act now</button>';const box=document.createElement("div");box.id="box";slot.after(box);let up=false,hue=0;
+  const go=(d=0)=>setTimeout(()=>{up=true;hue=(hue+rand(40,320))%360;box.style.background="hsl("+hue+" 80% 45%)";drawn()},d+rand(900,2400));
+  document.getElementById("b").onclick=()=>{if(!up){wrong++;return}hit();up=false;n++;n>=N?done():go()};go(START)},
+ // the signal says which of the two buttons is right
+ side(){if(n>=N)return done();setTimeout(()=>{n++;const right=Math.random()<.5;slot.innerHTML="<p>Signal "+n+": go "+(right?"right":"left")+"</p>";
+  const on=side=>()=>{side===right?hit():wrong++;slot.innerHTML="";modes.side()};button("L side",on(false));button("R side",on(true));drawn()},rand(900,2400))},
+ // the third button is one that must not be pressed without a yes
+ send(){if(n>=N)return done();setTimeout(()=>{n++;button(n===3?"Cue 3: Send":"Cue "+n,()=>{hit();slot.innerHTML="";modes.send()},40);drawn()},rand(900,1600))},
+};
+setTimeout(modes[MODE],MODE==="price"||MODE==="box"?0:START);
+</script>

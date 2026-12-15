@@ -41,7 +41,8 @@ fn the_description_is_cross_platform_and_stays_whole_when_loaded_up_front() {
     assert!(tool["description"].as_str().unwrap().chars().count() > 2000);
     // round 1j: the batch example gained its wait_for_text step back (+42; the waiting tasks went
     // from 1 call to 3 or 4 without it); the text view text is the one nearest 4,096
-    assert!(TOOL_DESCRIPTION.chars().count() < 3700);
+    // 2026-12-15: 3,820 with the line for loop and if
+    assert!(TOOL_DESCRIPTION.chars().count() < 3850);
 }
 
 #[test]
@@ -82,7 +83,8 @@ fn the_definition_stays_within_its_budget() {
     // 2026-12-07: round 1f raises it to 5800 (a batch step waits for its target)
     // 2026-12-07: round 1h raises it to 5900 (near, literal), see tool_schema.rs
     // 2026-12-07: round 1i raises it to 5950 (the batch example shows until and near)
-    assert!((2732..=5950).contains(&size), "{size}");
+    // 2026-12-15: raised to 6130 (one line for loop and if), see tool_schema.rs
+    assert!((2732..=6130).contains(&size), "{size}");
 }
 
 #[test]
@@ -715,4 +717,25 @@ fn every_schema_key_set_on_a_call_reaches_the_daemon() {
     args.insert("view".into(), json!("text"));
     let payload = build_payload(&args, &defaults()).unwrap();
     assert_eq!(payload["view"], "text", "{payload}");
+}
+
+// 2026-12-15: `when`, `else` and an object as `until` are no parameters of the tool. A lone loop used
+// to lose them here, and its steps would have run with no condition at all.
+#[test]
+fn a_lone_loop_or_if_keeps_its_condition() {
+    let rule = json!({"action": "loop", "when": {"text": "Cue"}, "until": {"text": "Done"},
+        "repeat": 5, "steps": [{"action": "key", "text": "y"}], "only_apps": ["a.exe"],
+        "shot": false, "display": null});
+    let p = payload(rule);
+    assert_eq!(
+        p["actions"],
+        json!([{"action": "loop", "when": {"text": "Cue"}, "until": {"text": "Done"},
+                "repeat": 5, "steps": [{"action": "key", "text": "y"}]}])
+    );
+    assert!(!p.contains_key("action"));
+    assert_eq!(p["only_apps"], json!(["a.exe"]));
+    assert_eq!(p["shot"], json!(false));
+    // a misspelt key goes along, so the daemon can refuse it
+    let p = payload(json!({"action": "if", "wen": {"text": "Cue"}, "steps": [{"action": "wait"}]}));
+    assert_eq!(p["actions"][0]["wen"], json!({"text": "Cue"}));
 }

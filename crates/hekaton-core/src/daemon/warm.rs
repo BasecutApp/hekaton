@@ -19,7 +19,7 @@ pub const WARM_WAIT: Duration = Duration::from_secs(8);
 
 /// Actions that read the screen through OCR: what the gate holds back. Plain clicks, keys, windows and
 /// files never wait (`_OCR_ACTIONS`).
-pub const OCR_ACTIONS: [&str; 7] = [
+pub const OCR_ACTIONS: [&str; 9] = [
     "find_text",
     "click_text",
     "read_text",
@@ -27,6 +27,8 @@ pub const OCR_ACTIONS: [&str; 7] = [
     "wait_for_text",
     "read_field",
     "replace_word",
+    "loop",
+    "if",
 ];
 
 /// "Is the warm-up still running?", with a way to wait for the answer to become no. The default state

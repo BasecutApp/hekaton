@@ -21,6 +21,7 @@ These drive a running daemon over HTTP and were used for the numbers in [docs/RE
 | Script | What it does |
 |---|---|
 | `drive.py` | Sends `computer` calls (one, or a suite such as `suites/read-micro.json` or `suites/uia-ab.json`) to an installed daemon (`--target old`, port 47811) or a second daemon on port 47911 (`--target new`), and prints median and p95 time per call. |
+| `fixtures/reflex.html` | A page that gives a signal at a random moment, again and again, and times each click from the first frame that shows the signal. `?mode=cue` (a button with new text at a new place), `price` (a number crosses 50), `box` (a box changes colour), `side` (the signal says which of two buttons is right), `send` (the third button is a Send button); `&n=20` sets the count. Run one `loop` call against it; the page prints the middle time, stray clicks and wrong clicks. |
 | `l1_notepad.py` | Types Unicode text into Notepad, saves it through Save As and compares the file byte for byte. |
 | `l1_more.py` | Calculator, Explorer and window operations, each checked against real state. |
 | `l2_excel.py` | Builds a small Excel table with formulas through the window, saves it and checks every cell and formula in the file. |

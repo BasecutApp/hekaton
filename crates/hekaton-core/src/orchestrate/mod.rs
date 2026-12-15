@@ -38,6 +38,7 @@ mod open;
 mod owner_rules;
 mod privacy;
 mod recipe;
+pub(crate) mod reflex;
 mod refs;
 mod repeat;
 mod scope;
@@ -80,6 +81,8 @@ mod tests_open;
 mod tests_owner_rules;
 #[cfg(test)]
 mod tests_recipes;
+#[cfg(test)]
+mod tests_reflex;
 #[cfg(test)]
 mod tests_round1b_d;
 #[cfg(test)]

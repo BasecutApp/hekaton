@@ -163,6 +163,16 @@ pub(crate) struct RowItem {
     pub label: String,
 }
 
+/// What [`Ctx::page_elements`] read.
+pub(crate) struct PageElems {
+    /// The named elements.
+    pub elems: Vec<UiaElem>,
+    /// The read ran out of time or items: what is missing from it may still be there.
+    pub partial: bool,
+    /// A web page, and where it is shown (the browser's tabs and toolbar lie outside).
+    pub web: Option<Option<Rect>>,
+}
+
 fn keep(e: &Element, chrome: bool, out: &mut Vec<UiaElem>) {
     let name = e.name.trim();
     let Some(rect) = e.rect.filter(|r| !r.is_empty()) else {
@@ -425,6 +435,38 @@ impl Ctx<'_> {
             self.doc_text_uia(r).hash(&mut h);
         }
         h.finish()
+    }
+
+    /// The named elements of `window`'s page for a look that repeats (see `reflex`): the browser's own
+    /// tabs, toolbar and title left out, whether the read was cut short, and whether it is a web
+    /// page. `None` when the window did not answer or may not be read.
+    pub(crate) fn page_elements(&self, window: WindowRef) -> Option<PageElems> {
+        if !self.text_allowed(window) {
+            return None;
+        }
+        let limits = TreeLimits::named(secs(self.cfg().uia_time_box_s()));
+        let tree = self.be().element_tree(window, &limits).ok()?;
+        let mut out = Vec::new();
+        if tree.web_items.is_none() {
+            keep(&tree.root, false, &mut out);
+        }
+        let page = tree.web_items.unwrap_or(usize::MAX);
+        let mut web = None;
+        for e in tree.root.children.iter().take(page) {
+            // a page's own element carries its title, which is on the tab and not on the page
+            if tree.web_items.is_some() && e.role == Role::Document {
+                web = web.or(e.rect);
+                continue;
+            }
+            keep(e, false, &mut out);
+        }
+        Some(PageElems {
+            elems: out,
+            partial: tree.truncated,
+            web: tree
+                .web_items
+                .map(|_| web.or_else(|| self.info(window).map(|i| i.rect))),
+        })
     }
 
     /// [`Self::uia_elements`] and how many named elements were left out because the window belongs to
@@ -701,7 +743,7 @@ impl Ctx<'_> {
     }
 
     /// The OCR matches for `q` (lowercase, trimmed) on the whole display.
-    fn ocr_cands(&self, q: &str) -> Vec<Cand> {
+    pub(crate) fn ocr_cands(&self, q: &str) -> Vec<Cand> {
         if self.o.uia_only.load(std::sync::atomic::Ordering::Relaxed) {
             return Vec::new();
         }
@@ -903,7 +945,14 @@ impl Ctx<'_> {
         {
             fails.push(format!("text {} is still there", py_repr(t)));
         }
-        if title.is_none() && text.is_none() && gone.is_none() {
+        let number = map.contains_key("number");
+        if number {
+            match self.number_fails(expect) {
+                Ok(None) => {}
+                Ok(Some(why)) | Err(why) => fails.push(why),
+            }
+        }
+        if title.is_none() && text.is_none() && gone.is_none() && !number {
             return Ok(Some(
                 "expect needs at least one of text, gone_text, title".into(),
             ));

@@ -68,7 +68,7 @@ pub const REDACTED_KEYS: [&str; 6] = ["text", "code", "old", "new", "until", "ne
 pub const EXCEL_MASKED_KEYS: [&str; 4] = ["rows", "columns", "sum_field", "title"];
 
 /// Keys whose value is a list of steps, each redacted in turn.
-pub const NESTED_KEYS: [&str; 2] = ["actions", "steps"];
+pub const NESTED_KEYS: [&str; 3] = ["actions", "steps", "else"];
 
 /// `<7 chars 9f86d081ee>`: the length in characters and the first ten hex characters of the SHA-256
 /// of `v` (a string as it is, anything else as `json.dumps` writes it).
@@ -80,6 +80,18 @@ fn mask(v: &Value) -> String {
     let digest = Sha256::digest(text.as_bytes());
     let hex: String = digest.iter().take(5).map(|b| format!("{b:02x}")).collect();
     format!("<{} chars {hex}>", text.chars().count())
+}
+
+/// The condition of a step, a loop or an if: every text in it is screen text the model names, like
+/// `until`. Limits and boxes stay readable.
+const CONDITION_KEYS: [&str; 2] = ["when", "until"];
+
+fn mask_texts(v: &Value) -> Value {
+    match v {
+        Value::String(_) => Value::String(mask(v)),
+        Value::Object(m) => m.iter().map(|(k, v)| (k.clone(), mask_texts(v))).collect(),
+        other => other.clone(),
+    }
 }
 
 /// Keep what is needed to see WHAT happened, not the content: length and a short hash of typed
@@ -116,6 +128,14 @@ pub fn redact_args(args: &Value) -> Value {
             .map(|(k, v)| (k.clone(), Value::String(mask(v))))
             .collect();
         out.insert("params".to_string(), Value::Object(masked));
+    }
+    for key in CONDITION_KEYS {
+        // `until` as plain text was masked above
+        if let Some(v @ Value::Object(_)) = map.get(key) {
+            out.insert(key.to_string(), mask_texts(v));
+        } else if let Some(v @ Value::String(_)) = map.get(key) {
+            out.insert(key.to_string(), Value::String(mask(v)));
+        }
     }
     for key in NESTED_KEYS {
         if let Some(Value::Array(steps)) = out.get(key) {
