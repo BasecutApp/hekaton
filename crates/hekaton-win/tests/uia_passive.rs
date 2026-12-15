@@ -252,6 +252,39 @@ fn the_element_under_the_pointer() {
     assert!(t.elapsed() < Duration::from_millis(900));
 }
 
+/// 2026-12-15: on a PC that had been up for days `ElementFromPoint` named the desktop ("Desktop 1")
+/// for every point of every window, and the check for Send, Buy and Delete buttons saw no button.
+#[test]
+#[ignore = "needs a desktop session"]
+fn a_point_on_a_window_never_names_the_desktop_behind_it() {
+    let b = backend();
+    let mut looked = 0;
+    for w in b.list_windows(false).expect("windows") {
+        let p = w.rect.center();
+        if b.window_at_point(p).expect("window at point") != Some(w.window) {
+            continue; // covered by another window, or off the screen
+        }
+        let t = Instant::now();
+        let hit = b
+            .element_at(p, 0, Duration::from_millis(500))
+            .expect("element_at");
+        println!(
+            "{:?} in {}",
+            hit.as_ref().map(|h| &h.element.native_role),
+            ms(t.elapsed())
+        );
+        if let Some(h) = hit {
+            assert!(
+                !h.element.name.starts_with("Desktop "),
+                "the desktop, not {}",
+                w.app
+            );
+            looked += 1;
+        }
+    }
+    assert!(looked > 0, "no window on the screen to look at");
+}
+
 #[test]
 #[ignore = "needs a desktop session"]
 fn the_focused_element() {

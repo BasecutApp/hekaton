@@ -12,13 +12,14 @@ use hekaton_core::backend::{
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
-    IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
-    IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
-    IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Children,
-    TreeScope_Descendants, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId,
-    UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId, UIA_SelectionItemPatternId,
-    UIA_TogglePatternId, UIA_ValuePatternId,
+    AccessibleObjectFromPoint, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
+    IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
+    IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
+    TreeScope_Children, TreeScope_Descendants, UIA_ControlTypePropertyId,
+    UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId,
+    UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
 };
+use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 use windows::core::BSTR;
 
 use crate::model::{self, ct};
@@ -58,6 +59,48 @@ pub(crate) fn element_window(id: &ElementId) -> BackendResult<WindowRef> {
     })?
 }
 
+/// The element UI Automation finds at a point, or, where it names only the desktop behind a window,
+/// the one the older accessibility interface finds there.
+///
+/// 2026-12-15: after days without a restart, `ElementFromPoint` answered "Desktop 1" for every point
+/// of every window, in every program on the PC, while reads of whole windows stayed right. Clicks
+/// still landed, but the check that refuses Send, Buy and Delete buttons asks for the name at the
+/// point and got the desktop's, so it refused nothing.
+fn under_point(u: &Uia, p: Point) -> Option<IUIAutomationElement> {
+    // SAFETY: a hit test with the shared cache request; an empty spot is an error, not a crash.
+    let hit = unsafe { u.auto.ElementFromPointBuildCache(win_point(p), &u.cache) }.ok();
+    // SAFETY: plain query; a handle is compared, never used.
+    let desktop = unsafe { GetDesktopWindow() };
+    let is_desktop = |el: &IUIAutomationElement| {
+        // SAFETY: reads one property of a live element.
+        unsafe { el.CurrentNativeWindowHandle() }.is_ok_and(|h| h == desktop)
+    };
+    if hit.as_ref().is_some_and(|el| !is_desktop(el)) {
+        return hit;
+    }
+    let Some(window) = wnd::window_at_point(p.x, p.y) else {
+        return hit;
+    };
+    let mut acc = None;
+    let mut child = VARIANT::default();
+    // SAFETY: both out-pointers live on this stack for the whole call.
+    let found = unsafe { AccessibleObjectFromPoint(win_point(p), &mut acc, &mut child) };
+    let older = found.ok().and(acc).and_then(|acc| {
+        let id = i32::try_from(&child).unwrap_or(0); // 0 = the object itself
+        // SAFETY: turns a live accessible object into an element, with the shared cache request.
+        unsafe { u.auto.ElementFromIAccessibleBuildCache(&acc, id, &u.cache) }.ok()
+    });
+    older
+        .filter(|el| !is_desktop(el))
+        // a window that names nothing inside it (a remote desktop, a game): the window itself
+        .or_else(|| {
+            let h = hwnd_of(window);
+            // SAFETY: asks for the element of a window, with the shared cache request.
+            unsafe { u.auto.ElementFromHandleBuildCache(h, &u.cache) }.ok()
+        })
+        .or(hit)
+}
+
 /// The element at a screen point and up to `max_ancestors` parents, within `budget`.
 pub(crate) fn element_at(
     p: Point,
@@ -66,8 +109,7 @@ pub(crate) fn element_at(
 ) -> BackendResult<Option<ElementHit>> {
     let run = uia::with_deadline(budget, move || -> BackendResult<Option<ElementHit>> {
         let u = uia()?;
-        // SAFETY: a hit test with the shared cache request; an empty spot is an error, not a crash.
-        let Ok(el) = (unsafe { u.auto.ElementFromPointBuildCache(win_point(p), &u.cache) }) else {
+        let Some(el) = under_point(u, p) else {
             return Ok(None);
         };
         let fallback = wnd::window_at_point(p.x, p.y).map(hwnd_of);
