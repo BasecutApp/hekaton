@@ -39,6 +39,7 @@ The program is not code-signed yet. The Windows installer no longer removes the 
 
 | Version | `hekaton-windows-x64.zip` SHA-256 | `hekaton-macos.zip` SHA-256 |
 | --- | --- | --- |
+| v0.6.0 | `4c0aeafeebf558822928acddaaee7e2cc3316e2876ef5c9145e25a7206676d2d` | `c6e0345540ad918c49eed5c3388e51641c92fd40539bc35a1d3fb069e3d84dcd` |
 | v0.5.3 | `c1e0acf984b3207b1d06471d443c6f0581ce72494584cdd5a9438f97136ca8c8` | `5ddf2077763b39a983a438725fa70034b796559e76bfbcc5aba887117371a914` |
 | v0.5.2 | `08bdfd9cd6cc25629a607477145418bc0730c7a7b60740d3c0d14e9a3fb92c22` | `8c8bdf80ef43db5e9b4290f31a119488fe2ca1f5fde018b722368225ac60fca8` |
 | v0.5.1 | `32fb2b4c2bb300d770ddf4e608bd5c9a5812f7c1bd55f1d1928f49a1c74fc1fc` | `9d35a559aaef595a0761b440d225b2d77739effd9873ebfa0ae946a40915d87c` |
