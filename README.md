@@ -181,6 +181,7 @@ The method, the scripts and the results of every measured run are in [bench/](be
 | Doc | What it covers |
 |---|---|
 | [SECURITY.md](SECURITY.md) | The token, allowed apps, the stop key, remote mode, reporting a problem |
+| [talk/README.md](talk/README.md) | Hekaton Talk: tell your computer what to do by voice, and change your mind halfway (Windows) |
 | [docs/SIMPLE-MODE.md](docs/SIMPLE-MODE.md) | The nine small tools for small models |
 | [docs/PARALLEL.md](docs/PARALLEL.md) | Running several tasks at once, one virtual machine each |
 | [docs/INSTALL-mac.md](docs/INSTALL-mac.md) | Building and installing the Mac app from source |

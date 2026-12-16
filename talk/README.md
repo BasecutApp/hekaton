@@ -1,0 +1,58 @@
+# Hekaton Talk
+
+Say what you want done, and Hekaton does it on your screen while you are still talking. Windows 10 and 11. This is a first version.
+
+You can change your mind halfway. Speak up while it works and the newest words win: "No, wait, put a tornado in it."
+
+## Start
+
+1. Install Hekaton 0.6.0 or later and run `hekaton acknowledge` once. See the [main page](../README.md#install).
+2. Install Python 3.11 or later from python.org.
+3. Pick the AI. Claude works through [Claude Code](https://code.claude.com), signed in with your own plan. A model on your own PC works through any server that speaks the OpenAI chat format, such as llama.cpp, LM Studio or Ollama.
+4. Open `Start-Talking.cmd`. The first start sets up its Python packages and downloads the speech reader: about 1.6 GB for a graphics card, about 150 MB for the processor.
+
+A small bar opens. Ctrl+Shift+Space shows and hides it. Talk, or type in the bar.
+
+| Say | What happens |
+| --- | --- |
+| anything | it starts, often before you finish the sentence |
+| something new while it works | it changes course |
+| "stop" | the mouse and keyboard stop at once, without asking the model |
+| "go on" | it may act again |
+| "yes" or "no" | answers a question on the bar |
+| "where is ...? Show me." | it draws a ring around the spot on your screen |
+
+Shift+Esc stops it too. It also waits while you use the mouse or keyboard yourself.
+
+## What it may touch
+
+It starts with browsers only: Edge, Chrome, Brave and Firefox. The menu on the bar changes the list of programs, or open it like this:
+
+```bat
+Start-Talking.cmd --apps mspaint.exe,msedge.exe
+```
+
+All of Hekaton's own checks stay on. When Hekaton needs your approval, the bar shows the question, and silence means no. On top of that, the bar waits 3 seconds before it presses Send, Buy or Delete, so that you can say "no". Silence means yes to that one.
+
+## Use a model on your own PC
+
+Start the model server, then:
+
+```bat
+Start-Talking.cmd --brain local --local-url http://127.0.0.1:8080/v1
+```
+
+The model needs tool calls, and pictures help. Tested with Qwen4 35B on an RTX 3090: "Find the most overdue bill, and open it" was done about 5 seconds after the last word, in an accounting app. Longer jobs are less sure. The same model twice failed to reach the 256 tile in 2048, and once said it had.
+
+## Where your words go
+
+Your voice is turned into words on your PC and is never saved. The words, and pictures of your screen, go to the AI you picked. With a model on your own PC, nothing leaves it.
+
+## Limits
+
+- Windows only for now.
+- Long jobs still take minutes. Three supplier invoices took 95 seconds.
+- Speech is tested in English only.
+- In a loud room it can hear words you did not mean for it. Mute it with the microphone button.
+
+Tests, with no model and no microphone: `python test_parts.py`.
