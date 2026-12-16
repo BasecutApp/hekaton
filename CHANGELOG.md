@@ -17,10 +17,13 @@
 
 - `loop` runs `steps` each time `when` turns true. It fires once per change: the condition must have been false before it fires again. Without `when` the passes follow each other. It ends when `until` holds, after `repeat` passes (default 20, at most 100) or after `timeout` seconds (default 30, at most 110), and answers once: how often it fired, the reaction time of each pass, and why it stopped.
 - `if` runs `steps` when `when` holds and `else` when it does not, on its own or inside a loop.
+- A cue that is still there 3 s after its pass ends the loop at once, and the reply says why. Before, the loop waited in silence until its time ran out.
 - Conditions: `text`, `gone_text`, `title`, a number next to a label (`"number": "Price", "above": 50`, also `below`), and in a loop `changed`, a box of the last picture whose colours change. `number` also works in `when` and `expect` of any other step. Only what the watched app shows counts, not other windows, the browser's tabs or hidden elements. A number that cannot be read is an error, never a no, and text must be missing at two looks in a row before it counts as gone.
 - Every step of every pass goes through the same checks as a single step: `only_apps`, the check for Send, Buy and Delete buttons, the pause while a person uses the mouse or keyboard, the stop key, and the wait until the screen is calm. One approval never covers a loop: a step that needs one ends it. A loop watches only the app that was in front when it started; while another app is in front it waits.
 - Measured on one Windows PC with [bench/fixtures/reflex.html](bench/fixtures/reflex.html), one call per run, 20 signals each, middle time from the signal being drawn to the click: a button with new text 202 ms, a number crossing a limit 214 ms, a box changing colour 238 ms, an `if` picking one of two buttons 238 ms. No stray or wrong clicks.
 - A rule is checked whole before anything is sent. A misspelt key, a loop in a loop or a limit out of range is refused.
+
+**The tool text says that no pause is needed after a step.** In a 44-task race a model ended 171 of its 186 calls with a pause of 0.6 to 1 s, 152 s in all, although every call already waits for the screen to settle.
 
 **A failed call stops the rest of that reply.** A model may send several calls in one reply, written before it sees how any of them ended. When one failed, the rest still ran on a screen the model did not expect. Now an acting call that arrives within 250 ms of a failed one does nothing and says so. Looking still works, and scripts that name no session are not affected.
 

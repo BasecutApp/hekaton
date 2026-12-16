@@ -191,12 +191,43 @@ fn a_cue_that_stays_fires_once_and_the_reply_says_why() {
         .run(batch(with(click_cue(), "timeout", json!(4))))
         .unwrap();
     assert_eq!(clicks(&kit).len(), 1, "{}", r.text);
-    assert!(r.text.contains("stopped: time cap, 4 s"), "{}", r.text);
-    assert!(
-        r.text.contains("fires again only once it has been false"),
-        "{}",
-        r.text
-    );
+    for want in [
+        "stopped: nothing left to fire",
+        "fires again only once it has been false",
+        "leave out when",
+    ] {
+        assert!(r.text.contains(want), "{want}: {}", r.text);
+    }
+}
+
+#[test]
+fn a_cue_that_never_goes_away_does_not_cost_the_whole_timeout() {
+    let (kit, w) = board();
+    page(&kit.fake, w, &[button("cue", "Cue 1", 60)]);
+    let t = kit.clock.now();
+    let r = kit
+        .run(batch(with(click_cue(), "timeout", json!(60))))
+        .unwrap();
+    let took = (kit.clock.now() - t).as_secs_f64();
+    assert!((3.0..6.0).contains(&took), "{took}: {}", r.text);
+    assert_eq!(r.failure, None, "{}", r.text);
+}
+
+#[test]
+fn a_cue_that_stays_a_while_after_the_click_still_fires_when_it_comes_back() {
+    let (kit, w) = board();
+    page(&kit.fake, w, &[button("cue", "Cue 1", 60)]);
+    // the click does not remove the cue: it stays for 50 more looks, goes, and comes back
+    kit.fake.set_click_hook(move |f, _| {
+        f.set_tree_hook(50, move |f| {
+            page(f, w, &[]);
+            f.set_tree_hook(5, move |f| page(f, w, &[button("cue", "Cue 1", 60)]));
+        });
+    });
+    let rule = with(click_cue(), "repeat", json!(3));
+    let r = kit.run(batch(rule)).unwrap();
+    assert_eq!(clicks(&kit).len(), 3, "{}", r.text);
+    assert!(r.text.contains("3 times reached"), "{}", r.text);
 }
 
 #[test]

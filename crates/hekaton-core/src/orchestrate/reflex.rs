@@ -49,6 +49,8 @@ const LIST_LIMIT: usize = 10;
 const LOOK_GAP_S: f64 = 0.02;
 /// How long a number may stay unreadable (a page still loading) before that is an error.
 const NUMBER_WAIT_S: f64 = 2.0;
+/// A cue that is still there this long after its pass ends the loop: it will not fire again soon.
+const STILL_HELD_S: f64 = 3.0;
 /// Pixels (of a region shown at most 480 x 270) that must differ for `changed`: about one digit.
 const CHANGED_PIXELS: usize = 12;
 
@@ -1167,7 +1169,7 @@ impl Ctx<'_> {
             && run.still_true
         {
             out.push_str(&format!(
-                "; {} still held after the last pass and fires again only once it has been false",
+                "; {} still held after the last pass and fires again only once it has been false (leave out when to run the steps every pass)",
                 w.cond.words()
             ));
         }
@@ -1208,6 +1210,7 @@ impl Ctx<'_> {
         let mut armed = true;
         let mut quiet_since = self.now();
         let mut unread_since: Option<f64> = None;
+        let mut held_since: Option<f64> = None;
         let mut clicked_from = None;
         let moves = steps.iter().any(|s| {
             matches!(
@@ -1239,11 +1242,18 @@ impl Ctx<'_> {
                     Some(true) => {
                         unread_since = None;
                         run.still_true = !armed;
+                        // a cue that never goes away would cost the whole timeout in silence
+                        if !armed
+                            && looked_at - *held_since.get_or_insert(looked_at) >= STILL_HELD_S
+                        {
+                            return Ok("nothing left to fire".to_string());
+                        }
                         armed
                     }
                     Some(false) => {
                         unread_since = None;
                         run.still_true = false;
+                        held_since = None;
                         armed = true;
                         quiet_since = looked_at;
                         false
@@ -1314,6 +1324,7 @@ impl Ctx<'_> {
                 watch.pid = i.pid;
             }
             armed = false;
+            held_since = None;
             if let Some(w) = when.as_mut() {
                 w.base = None; // compare with the screen this pass left behind
             }
