@@ -1,15 +1,15 @@
-## 0.5.2
+## 0.5.3
 
-A fix for Windows. If you use Hekaton on Windows with an app allowlist, please update. macOS works as in 0.5.1.
+Two fixes, mostly for the Mac.
 
-- **What went wrong:** under an app allowlist (`only_apps`), Hekaton refuses a click on a button that cannot be undone, such as Send, Buy or Delete, unless the call says it may. To do that it asks Windows for the name of what lies at the click. On one PC that had been up for days, Windows answered "Desktop 1" for every point of every window. Clicks still landed, but the check saw no button name and so refused nothing.
-- **What changed:** where Windows names only the desktop, Hekaton now asks the older accessibility interface for the button.
-- **Who is affected:** version 0.5.1 on Windows, in the `strict`, `normal` and `hackathon` profiles. The `open` profile has this check off. Other protections did not depend on this lookup.
-- **What stays the same:** a window that names nothing inside it, such as a remote desktop or a game, has no button names to check.
+- **An allowed app is no longer painted over in its own screenshots.** Under an app allowlist (`only_apps`), pictures show the allowed apps and paint the others grey. On a Mac, an app allowed by a display name such as "Brave Browser" took clicks but stayed grey in every picture. Only its bundle id, `com.brave.Browser`, worked. Now any name that allows clicks also shows the app. The same rule now covers Windows Store apps, such as Calculator.
+- **A Mac is told the right stop key.** The safety notice told everyone to press Shift+Esc, which works on Windows only. **On a Mac, press Control+Option+Shift+F12 to stop Hekaton.** The same key resumes it.
 
-Why Windows gets into this state is not known. Nothing else changed since [0.5.1](https://github.com/BasecutApp/hekaton/releases/tag/v0.5.1).
+Version [0.5.2](https://github.com/BasecutApp/hekaton/releases/tag/v0.5.2) fixed the check for Send, Buy and Delete buttons on Windows. That fix is included here.
 
 To update, run the install line for your system again. On Windows, first close Claude Code or any other client that uses Hekaton, so that the program file is not in use.
+
+On a Mac, an update turns off Hekaton's two permissions, because the program is not code-signed yet. Switch Hekaton on again under Accessibility and under Screen & System Audio Recording.
 
 The program is not code-signed yet, so Windows and macOS may warn the first time you start it.
 
