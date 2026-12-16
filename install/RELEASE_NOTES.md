@@ -1,11 +1,14 @@
-## 0.5.3
+## 0.6.0
 
-Two fixes, mostly for the Mac.
+Fewer waits for the AI model, one new safety rule, and a fix for the Mac.
 
-- **An allowed app is no longer painted over in its own screenshots.** Under an app allowlist (`only_apps`), pictures show the allowed apps and paint the others grey. On a Mac, an app allowed by a display name such as "Brave Browser" took clicks but stayed grey in every picture. Only its bundle id, `com.brave.Browser`, worked. Now any name that allows clicks also shows the app. The same rule now covers Windows Store apps, such as Calculator.
-- **A Mac is told the right stop key.** The safety notice told everyone to press Shift+Esc, which works on Windows only. **On a Mac, press Control+Option+Shift+F12 to stop Hekaton.** The same key resumes it.
+- **Rules that run without the model.** An AI model can now hand Hekaton a rule such as "when this text shows, click that, up to 20 times, stop when the page says done". Hekaton runs it without asking the model at each step. On one Windows PC it clicked about 0.2 seconds after the signal appeared. The two new actions are `loop` and `if`. The [change log](https://github.com/BasecutApp/hekaton/blob/v0.6.0/CHANGELOG.md) shows an example.
+- **Same safety checks on every step of a rule.** That covers the app allowlist, the check for Send, Buy and Delete buttons, the pause while you use the mouse or keyboard, and the stop key. One approval never covers a whole loop.
+- **No needless pauses.** Hekaton already waits for the screen to settle after each step, but models did not know and added pauses of their own. The tool text now says so. In two runs of a 44-task test, one before and one after, the pauses at the end of calls fell from 152 to 25 seconds.
+- **A failed call stops the rest of that reply.** If a model sends several steps at once and one fails, the others no longer act on a screen the model did not expect.
+- **Mac: a click after typed text no longer carries Shift.** After typing text that ends in a capital letter or a symbol, the next clicks could act as Shift-clicks, which open new windows in a browser.
 
-Version [0.5.2](https://github.com/BasecutApp/hekaton/releases/tag/v0.5.2) fixed the check for Send, Buy and Delete buttons on Windows. That fix is included here.
+The new rules were tried by hand on Windows only. On the Mac they have passed the automated tests.
 
 To update, run the install line for your system again. On Windows, first close Claude Code or any other client that uses Hekaton, so that the program file is not in use.
 
