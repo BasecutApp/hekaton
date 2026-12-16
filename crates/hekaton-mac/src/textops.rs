@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use hekaton_core::backend::{MouseButton, Point, ScrollDirection};
 
-use crate::keymap::ascii_key;
+use crate::keymap::{FLAG_SHIFT, ascii_key};
 use crate::ocrgeom::collapse_ws;
 
 /// Most UTF-16 units sent in one synthetic key event. Some apps drop longer unicode strings.
@@ -115,6 +115,24 @@ fn flush(steps: &mut Vec<TypeStep>, run: &mut Vec<u16>) {
     if !run.is_empty() {
         steps.push(TypeStep::Units(std::mem::take(run)));
     }
+}
+
+/// Modifier flags a typed ASCII key event carries: what is deliberately held (`held`), plus Shift
+/// when the character needs it. The Shift bit belongs to that one key event only.
+pub(crate) fn typed_key_flags(held: u64, shift: bool) -> u64 {
+    if shift { held | FLAG_SHIFT } else { held }
+}
+
+/// Flags the closing event carries after `steps` were typed, or `None` when no step set Shift and
+/// there is nothing to settle. The answer is only what is deliberately held (`held`, from
+/// `key_down`), so a Shift that came from a shifted character never outlives the typing. Without
+/// this event the next mouse event could inherit the leftover Shift (a shift-click on a link opens
+/// a new window).
+pub(crate) fn flags_after_typing(steps: &[TypeStep], held: u64) -> Option<u64> {
+    steps
+        .iter()
+        .any(|s| matches!(s, TypeStep::Key { shift: true, .. }))
+        .then_some(held)
 }
 
 /// Length in UTF-16 units.
@@ -601,6 +619,45 @@ mod tests {
             plan_typing("\n\n", 20),
             [TypeStep::Return, TypeStep::Return]
         );
+    }
+
+    #[test]
+    fn a_shifted_string_ends_with_shift_cleared() {
+        use crate::keymap::{FLAG_COMMAND, FLAG_SHIFT};
+        // The race text: every letter and the underscore need Shift, and it ends on a shifted key.
+        let steps = plan_typing("HOPPY_CROSSING", 20);
+        let shifted = steps
+            .iter()
+            .filter(|s| matches!(s, TypeStep::Key { shift: true, .. }))
+            .count();
+        assert_eq!(shifted, 14);
+        // Each shifted key carries Shift...
+        assert_eq!(typed_key_flags(0, true), FLAG_SHIFT);
+        // ...and the event that ends the typing carries none.
+        assert_eq!(flags_after_typing(&steps, 0), Some(0));
+        // A modifier the caller holds on purpose stays held, Shift from a character does not.
+        assert_eq!(
+            typed_key_flags(FLAG_COMMAND, true),
+            FLAG_COMMAND | FLAG_SHIFT
+        );
+        assert_eq!(flags_after_typing(&steps, FLAG_COMMAND), Some(FLAG_COMMAND));
+        // Shift held on purpose with `key_down` is not cleared either.
+        assert_eq!(flags_after_typing(&steps, FLAG_SHIFT), Some(FLAG_SHIFT));
+    }
+
+    #[test]
+    fn text_without_a_shifted_key_needs_no_closing_event() {
+        use crate::keymap::FLAG_SHIFT;
+        assert_eq!(typed_key_flags(0, false), 0);
+        assert_eq!(typed_key_flags(FLAG_SHIFT, false), FLAG_SHIFT);
+        // Lowercase, digits, newline, tab and a unicode run never set Shift on their own.
+        assert_eq!(
+            flags_after_typing(&plan_typing("hoppy 42\n\tcafé", 20), 0),
+            None
+        );
+        assert_eq!(flags_after_typing(&[], 0), None);
+        // One shifted character in the middle is enough.
+        assert_eq!(flags_after_typing(&plan_typing("ab+cd", 20), 0), Some(0));
     }
 
     #[test]

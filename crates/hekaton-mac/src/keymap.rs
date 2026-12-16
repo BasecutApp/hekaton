@@ -26,6 +26,8 @@ pub(crate) const VK_TAB: u16 = 0x30;
 pub(crate) const VK_V: u16 = 0x09;
 /// `kVK_Command`.
 pub(crate) const VK_COMMAND: u16 = 0x37;
+/// `kVK_Shift` (the left Shift key).
+pub(crate) const VK_SHIFT: u16 = 0x38;
 
 /// The `CGEventFlags` bit a modifier key sets while it is held; `None` for any other key.
 pub(crate) fn modifier_flag(key: Key) -> Option<u64> {
@@ -60,7 +62,7 @@ pub(crate) fn keycode(key: Key) -> Option<u16> {
     Some(match key {
         Key::Ctrl => 0x3B,
         Key::Alt => 0x3A,
-        Key::Shift => 0x38,
+        Key::Shift => VK_SHIFT,
         Key::Meta => VK_COMMAND,
         Key::Backspace => 0x33,
         Key::Tab => VK_TAB,

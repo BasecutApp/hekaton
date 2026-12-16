@@ -14,7 +14,7 @@ use hekaton_core::backend::{
     BackendError, BackendResult, InputGuard, MouseButton, Point, ScrollDirection,
 };
 use hekaton_core::keys::Key;
-use objc2_core_foundation::CGPoint;
+use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
     CGEventType, CGMouseButton, CGScrollEventUnit,
@@ -22,12 +22,12 @@ use objc2_core_graphics::{
 
 use crate::cf::Shared;
 use crate::keymap::{
-    FLAG_CAPS_LOCK, FLAG_SHIFT, VK_RETURN, VK_TAB, implied_flags, keycode, modifier_flag,
+    FLAG_CAPS_LOCK, VK_RETURN, VK_SHIFT, VK_TAB, implied_flags, keycode, modifier_flag,
 };
 use crate::perm;
 use crate::textops::{
     ClickChain, DRAG_DWELL, DRAG_PRESS_SETTLE, DRAG_STEP_GAP, TYPE_CHUNK_UNITS, TypeStep,
-    drag_path, plan_typing, scroll_step,
+    drag_path, flags_after_typing, plan_typing, scroll_step, typed_key_flags,
 };
 
 /// Pause between the parts of a click so apps see distinct events.
@@ -107,6 +107,17 @@ fn os(msg: &str) -> BackendError {
     BackendError::Os(msg.to_string())
 }
 
+/// Set an event's modifier flags to exactly `flags`, zero included.
+///
+/// An event made from a `HIDSystemState` source starts from the system's current modifier state,
+/// not from nothing. Skipping the call when `flags` was 0 let a Shift left over from typing a
+/// capital letter ride along on every later click and scroll, and a shift-click on a link opens a
+/// new window in Brave. Every event this module posts goes through here (or `key_event`), so the
+/// flags on it are the ones the backend means and nothing else.
+fn stamp_flags(ev: &CGEvent, flags: u64) {
+    CGEvent::set_flags(Some(ev), CGEventFlags(flags));
+}
+
 impl Input {
     pub(crate) fn new() -> Self {
         Self {
@@ -141,6 +152,26 @@ impl Input {
         self.events.load(Ordering::Relaxed)
     }
 
+    fn build_mouse_event(
+        &self,
+        kind: CGEventType,
+        at: Point,
+        button: MouseButton,
+        click_state: Option<i64>,
+        flags: u64,
+    ) -> BackendResult<CFRetained<CGEvent>> {
+        let ev = CGEvent::new_mouse_event(self.src(), kind, cg_point(at), cg_button(button))
+            .ok_or_else(|| os("could not create a mouse event"))?;
+        stamp_flags(&ev, flags);
+        if let Some(n) = click_state {
+            CGEvent::set_integer_value_field(Some(&ev), CGEventField::MouseEventClickState, n);
+        }
+        if button == MouseButton::Middle {
+            CGEvent::set_integer_value_field(Some(&ev), CGEventField::MouseEventButtonNumber, 2);
+        }
+        Ok(ev)
+    }
+
     fn mouse_event(
         &self,
         kind: CGEventType,
@@ -149,19 +180,37 @@ impl Input {
         click_state: Option<i64>,
         flags: u64,
     ) -> BackendResult<()> {
-        let ev = CGEvent::new_mouse_event(self.src(), kind, cg_point(at), cg_button(button))
-            .ok_or_else(|| os("could not create a mouse event"))?;
-        if flags != 0 {
-            CGEvent::set_flags(Some(&ev), CGEventFlags(flags));
-        }
-        if let Some(n) = click_state {
-            CGEvent::set_integer_value_field(Some(&ev), CGEventField::MouseEventClickState, n);
-        }
-        if button == MouseButton::Middle {
-            CGEvent::set_integer_value_field(Some(&ev), CGEventField::MouseEventButtonNumber, 2);
-        }
+        let ev = self.build_mouse_event(kind, at, button, click_state, flags)?;
         self.post(&ev);
         Ok(())
+    }
+
+    fn build_scroll_event(
+        &self,
+        dy: i32,
+        dx: i32,
+        flags: u64,
+    ) -> BackendResult<CFRetained<CGEvent>> {
+        let ev =
+            CGEvent::new_scroll_wheel_event2(self.src(), CGScrollEventUnit::Pixel, 2, dy, dx, 0)
+                .ok_or_else(|| os("could not create a scroll event"))?;
+        stamp_flags(&ev, flags);
+        Ok(ev)
+    }
+
+    /// A modifier-state change carrying `flags` and the left Shift keycode, the event real
+    /// hardware sends when a modifier is let go. Posted after typing so the system's modifier
+    /// state matches what the backend holds, whatever the typed key events left behind.
+    fn build_flags_changed_event(&self, flags: u64) -> BackendResult<CFRetained<CGEvent>> {
+        let ev = CGEvent::new(self.src()).ok_or_else(|| os("could not create a flags event"))?;
+        CGEvent::set_type(Some(&ev), CGEventType::FlagsChanged);
+        CGEvent::set_integer_value_field(
+            Some(&ev),
+            CGEventField::KeyboardEventKeycode,
+            i64::from(VK_SHIFT),
+        );
+        stamp_flags(&ev, flags);
+        Ok(ev)
     }
 
     /// Where the pointer is.
@@ -270,19 +319,8 @@ impl Input {
         let (dy, dx) = scroll_step(direction);
         for _ in 0..notches.max(1) {
             guard()?;
-            let ev = CGEvent::new_scroll_wheel_event2(
-                self.src(),
-                CGScrollEventUnit::Pixel,
-                2,
-                dy,
-                dx,
-                0,
-            )
-            .ok_or_else(|| os("could not create a scroll event"))?;
             let flags = self.state().flags;
-            if flags != 0 {
-                CGEvent::set_flags(Some(&ev), CGEventFlags(flags));
-            }
+            let ev = self.build_scroll_event(dy, dx, flags)?;
             self.post(&ev);
             sleep(SCROLL_GAP);
         }
@@ -349,7 +387,7 @@ impl Input {
     fn key_event(&self, code: u16, down: bool, flags: u64) -> BackendResult<()> {
         let ev = CGEvent::new_keyboard_event(self.src(), code, down)
             .ok_or_else(|| os("could not create a key event"))?;
-        CGEvent::set_flags(Some(&ev), CGEventFlags(flags));
+        stamp_flags(&ev, flags);
         self.post(&ev);
         Ok(())
     }
@@ -392,11 +430,26 @@ impl Input {
         self.key_event(code, down, flags)
     }
 
-    /// Type text as unicode key events, newline and tab as real keys.
+    /// Type text as unicode key events, newline and tab as real keys. When a character needed Shift,
+    /// a modifier-state event follows (even if typing stopped early) so the Shift does not stay on
+    /// in the system and reach the next click.
     pub(crate) fn type_text(&self, text: &str, guard: InputGuard<'_>) -> BackendResult<()> {
         perm::require_post_events("type")?;
         perm::check_secure_typing()?;
-        for step in plan_typing(text, TYPE_CHUNK_UNITS) {
+        let steps = plan_typing(text, TYPE_CHUNK_UNITS);
+        let typed = self.type_steps(&steps, guard);
+        let held = self.state().flags;
+        let settled = match flags_after_typing(&steps, held) {
+            Some(flags) => self
+                .build_flags_changed_event(flags)
+                .map(|ev| self.post(&ev)),
+            None => Ok(()),
+        };
+        typed.and(settled)
+    }
+
+    fn type_steps(&self, steps: &[TypeStep], guard: InputGuard<'_>) -> BackendResult<()> {
+        for step in steps {
             guard()?;
             let flags = self.state().flags;
             match step {
@@ -409,14 +462,14 @@ impl Input {
                     self.key_event(VK_TAB, false, flags)?;
                 }
                 TypeStep::Key { code, shift, unit } => {
-                    let flags = if shift { flags | FLAG_SHIFT } else { flags };
+                    let flags = typed_key_flags(flags, *shift);
                     for down in [true, false] {
-                        let ev = CGEvent::new_keyboard_event(self.src(), code, down)
+                        let ev = CGEvent::new_keyboard_event(self.src(), *code, down)
                             .ok_or_else(|| os("could not create a key event"))?;
-                        CGEvent::set_flags(Some(&ev), CGEventFlags(flags));
+                        stamp_flags(&ev, flags);
                         // SAFETY: `unit` outlives the call and the length passed is 1.
                         unsafe {
-                            CGEvent::keyboard_set_unicode_string(Some(&ev), 1, &unit);
+                            CGEvent::keyboard_set_unicode_string(Some(&ev), 1, unit);
                         }
                         self.post(&ev);
                     }
@@ -425,7 +478,7 @@ impl Input {
                     for down in [true, false] {
                         let ev = CGEvent::new_keyboard_event(self.src(), 0, down)
                             .ok_or_else(|| os("could not create a key event"))?;
-                        CGEvent::set_flags(Some(&ev), CGEventFlags(flags));
+                        stamp_flags(&ev, flags);
                         // SAFETY: `units` outlives the call and the length passed is its length.
                         unsafe {
                             CGEvent::keyboard_set_unicode_string(
@@ -464,5 +517,107 @@ mod idle_tests {
         assert_eq!(idle_from_secs(-1.0), Duration::from_secs(3600));
         assert_eq!(idle_from_secs(f64::INFINITY), Duration::from_secs(3600));
         assert_eq!(idle_from_secs(0.25), Duration::from_millis(250));
+    }
+}
+
+/// These build events and read their flags back. Nothing is posted, so no input reaches the desktop
+/// and no permission is needed.
+#[cfg(test)]
+mod flag_tests {
+    use super::*;
+    use crate::keymap::{FLAG_COMMAND, FLAG_SHIFT};
+
+    fn flags_of(ev: &CGEvent) -> u64 {
+        CGEvent::flags(Some(ev)).0
+    }
+
+    fn at() -> Point {
+        Point { x: 100, y: 100 }
+    }
+
+    #[test]
+    fn stamping_zero_clears_a_flag_the_event_already_had() {
+        // The bug: a new event can start with the system's leftover Shift, and only setting
+        // non-zero flags left it there.
+        let ev = CGEvent::new_mouse_event(
+            None,
+            CGEventType::LeftMouseDown,
+            cg_point(at()),
+            cg_button(MouseButton::Left),
+        )
+        .expect("a mouse event");
+        CGEvent::set_flags(Some(&ev), CGEventFlags(FLAG_SHIFT));
+        assert_eq!(flags_of(&ev), FLAG_SHIFT);
+        stamp_flags(&ev, 0);
+        assert_eq!(flags_of(&ev), 0);
+    }
+
+    #[test]
+    fn mouse_events_with_no_modifiers_carry_no_flags() {
+        let input = Input::new();
+        for kind in [
+            CGEventType::MouseMoved,
+            CGEventType::LeftMouseDown,
+            CGEventType::LeftMouseUp,
+            CGEventType::LeftMouseDragged,
+        ] {
+            let ev = input
+                .build_mouse_event(kind, at(), MouseButton::Left, Some(1), 0)
+                .expect("a mouse event");
+            assert_eq!(flags_of(&ev), 0, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_modifier_click_keeps_its_modifier() {
+        let input = Input::new();
+        let ev = input
+            .build_mouse_event(
+                CGEventType::LeftMouseDown,
+                at(),
+                MouseButton::Left,
+                Some(1),
+                FLAG_COMMAND,
+            )
+            .expect("a mouse event");
+        assert_eq!(flags_of(&ev), FLAG_COMMAND);
+        let ev = input
+            .build_mouse_event(
+                CGEventType::LeftMouseUp,
+                at(),
+                MouseButton::Left,
+                Some(1),
+                FLAG_COMMAND | FLAG_SHIFT,
+            )
+            .expect("a mouse event");
+        assert_eq!(flags_of(&ev), FLAG_COMMAND | FLAG_SHIFT);
+    }
+
+    #[test]
+    fn scroll_events_set_their_flags_too() {
+        let input = Input::new();
+        let plain = input.build_scroll_event(-60, 0, 0).expect("a scroll event");
+        assert_eq!(flags_of(&plain), 0);
+        let held = input
+            .build_scroll_event(-60, 0, FLAG_COMMAND)
+            .expect("a scroll event");
+        assert_eq!(flags_of(&held), FLAG_COMMAND);
+    }
+
+    #[test]
+    fn the_event_after_typing_is_a_shift_release_with_nothing_held() {
+        let input = Input::new();
+        let ev = input.build_flags_changed_event(0).expect("a flags event");
+        assert_eq!(CGEvent::r#type(Some(&ev)), CGEventType::FlagsChanged);
+        assert_eq!(flags_of(&ev), 0);
+        assert_eq!(
+            CGEvent::integer_value_field(Some(&ev), CGEventField::KeyboardEventKeycode),
+            i64::from(VK_SHIFT)
+        );
+        // A modifier the caller holds on purpose is still reported as held.
+        let ev = input
+            .build_flags_changed_event(FLAG_COMMAND)
+            .expect("a flags event");
+        assert_eq!(flags_of(&ev), FLAG_COMMAND);
     }
 }
