@@ -16,11 +16,11 @@ use hekaton_core::backend::{
 use hekaton_core::keys::{Key, windows_vk};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS,
-    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
-    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput,
-    VIRTUAL_KEY,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC_EX,
+    MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
+    MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
 };
 
 use crate::display;
@@ -131,7 +131,19 @@ fn vk_input(vk: u16, up: bool) -> INPUT {
     if is_extended_vk(vk) {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
-    key_input(vk, 0, flags)
+    key_input(vk, scan_code(vk), flags)
+}
+
+/// Where the key sits on the keyboard. Web pages that read `event.code` and games that read scan
+/// codes ignore a press sent without it. 0 when the key is an extended one that
+/// [`is_extended_vk`] does not flag (the Windows keys), since the plain code would name another key.
+fn scan_code(vk: u16) -> u16 {
+    // SAFETY: a plain lookup by value.
+    let code = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) };
+    if code > 0xFF && !is_extended_vk(vk) {
+        return 0;
+    }
+    u16::try_from(code & 0xFF).unwrap_or(0)
 }
 
 fn unicode_input(unit: u16, up: bool) -> INPUT {
@@ -451,6 +463,22 @@ mod tests {
         assert_eq!((d.wVk.0, d.dwFlags.0), (0x41, 0));
         assert_eq!(u.wVk.0, 0x25);
         assert_eq!(u.dwFlags, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY);
+    }
+
+    #[test]
+    fn key_events_carry_the_place_of_the_key() {
+        let scan = |vk| {
+            let down = vk_input(vk, false);
+            // SAFETY: built as a keyboard event, so the `ki` arm of the union is the live one.
+            unsafe { down.Anonymous.ki }.wScan
+        };
+        // left, up, right, down, enter, space: the same place on every layout
+        assert_eq!(
+            [0x25, 0x26, 0x27, 0x28, 0x0D, 0x20].map(scan),
+            [0x4B, 0x48, 0x4D, 0x50, 0x1C, 0x39]
+        );
+        // the Windows key is an extended key we do not flag, so it names no place at all
+        assert_eq!(scan(0x5B), 0);
     }
 
     #[test]

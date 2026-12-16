@@ -29,6 +29,8 @@
 
 **Mac: a click after typed text no longer carries Shift.** After typing text that ends in a shifted character, such as `HOPPY_CROSSING`, the next clicks and scrolls could act as if Shift were held. In a browser, a Shift-click on a link opens a new window. Every mouse and scroll event now carries only the modifier keys that are held on purpose.
 
+**Windows: a key press now says where the key sits on the keyboard.** Presses were sent without a scan code, so a web page that reads `event.code`, and a game that reads scan codes, ignored them. The arrow keys did nothing on play2048.co, for example. They work there now.
+
 ## 0.5.3 (2026-12-15)
 
 **An allowed app is no longer painted over in its own screenshots.** Under an app allowlist (`only_apps`), pictures show the allowed apps and paint the others grey. The check for clicks and the check for pictures compared names in different ways, so some allowed apps took clicks but stayed grey in every picture. On a Mac this hit apps allowed by a display name such as "Brave Browser", and only the bundle id `com.brave.Browser` worked. On Windows it concerned Store apps, whose windows belong to a host program. Both checks now share one rule.
