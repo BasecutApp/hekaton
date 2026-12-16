@@ -19,6 +19,13 @@ pub(crate) const FAIL_FAST_WINDOW: Duration = Duration::from_secs(2);
 /// so a run of waits cannot keep the window open.
 pub(crate) const FAIL_FAST_PREFIX: &str = "the previous call failed (";
 
+/// Calls of one model reply follow each other at once. A new reply takes any model longer than this,
+/// so a call that arrives sooner was written before the model could know the last one failed.
+pub(crate) const SAME_REPLY_GAP: Duration = Duration::from_millis(250);
+/// What the reply of such a call starts with. It keeps the note alive, so the rest of the reply is
+/// refused too, however many calls it holds.
+pub(crate) const SIBLING_PREFIX: &str = "not run: the call before it failed (";
+
 /// The last failed call of a session.
 #[derive(Debug, Clone)]
 pub(crate) struct LastFailure {
@@ -103,6 +110,12 @@ impl Ctx<'_> {
         let mut mem = self.c.mem();
         match error {
             Some(e) if e.message().starts_with(FAIL_FAST_PREFIX) => {}
+            Some(e) if e.message().starts_with(SIBLING_PREFIX) => {
+                let now = self.clock().now();
+                if let Some(last) = &mut mem.last_failure {
+                    last.at = now;
+                }
+            }
             Some(e) => {
                 mem.last_failure = Some(LastFailure {
                     at: self.clock().now(),
@@ -112,6 +125,35 @@ impl Ctx<'_> {
             }
             None => mem.last_failure = None,
         }
+    }
+
+    /// Called before the steps of a call run. A model may send several calls in one reply: the first
+    /// starts while it still writes the others, which is the fastest way to work, but it has not seen
+    /// how any of them ended. When one fails, the rest were meant for a screen that is not there, so
+    /// they do nothing and say why. Looking is always allowed, and a script that names no session is
+    /// left alone.
+    pub(crate) fn refuse_after_failed_sibling(&self, args: &Args) -> StepResult<()> {
+        if !args.contains_key("session_id") {
+            return Ok(());
+        }
+        let acts = |step: &Value| {
+            let name = step.get("action").and_then(Value::as_str).unwrap_or("");
+            !crate::actions::is_passive(name) && name != "read_text"
+        };
+        let acting = match args.get("actions").and_then(Value::as_array) {
+            Some(steps) => steps.iter().any(acts),
+            None => acts(&Value::Object(args.clone())),
+        };
+        let Some(last) = self.c.mem().last_failure.clone() else {
+            return Ok(());
+        };
+        if !acting || self.clock().now().saturating_sub(last.at) > SAME_REPLY_GAP {
+            return Ok(());
+        }
+        Err(StepError::target(format!(
+            "{SIBLING_PREFIX}{}); look first, then go on",
+            last.reason
+        )))
     }
 
     /// Is the page this task works in still the blank one? Under an allowlist that is any window it

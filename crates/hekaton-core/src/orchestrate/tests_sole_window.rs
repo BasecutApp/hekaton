@@ -426,6 +426,49 @@ fn a_fail_fast_reply_does_not_keep_the_window_open() {
     assert!(took.as_secs_f64() >= 15.0);
 }
 
+/// One call of a named session that types into the page, the way a reply with several calls sends it.
+fn sibling(kit: &Kit, text: &str) -> String {
+    said(kit.run(
+        json!({"action": "type", "text": text, "only_apps": ["msedge.exe"],
+                        "shot": false, "session_id": "a"}),
+    ))
+}
+
+#[test]
+fn the_rest_of_a_reply_does_not_run_after_a_failed_call() {
+    let kit = two_pages("Shop - Edge", "Cart - Edge");
+    open_page(&kit); // fails: two windows, so the call must name one
+    let sent = kit.fake.events().len();
+    for text in ["one", "two", "three", "four"] {
+        // each comes 100 ms after the last reply: the fourth is 400 ms after the failure itself
+        kit.clock.advance(std::time::Duration::from_millis(100));
+        let out = sibling(&kit, text);
+        assert!(out.contains("not run: the call before it failed"), "{out}");
+    }
+    assert_eq!(kit.fake.events().len(), sent, "nothing reached the desktop");
+}
+
+#[test]
+fn a_new_reply_runs_after_a_failed_call() {
+    let kit = two_pages("Shop - Edge", "Cart - Edge");
+    open_page(&kit);
+    kit.clock.advance(std::time::Duration::from_millis(400));
+    let out = sibling(&kit, "one");
+    assert!(!out.contains("not run"), "{out}");
+}
+
+#[test]
+fn looking_and_scripts_go_on_after_a_failed_call() {
+    let kit = two_pages("Shop - Edge", "Cart - Edge");
+    open_page(&kit);
+    let look = said(kit.run(json!({"action": "list_windows", "session_id": "a"})));
+    assert!(!look.contains("not run"), "{look}");
+    open_page(&kit);
+    // no session named: a shell script that chose to go on
+    let script = open_page(&kit);
+    assert!(!script.contains("not run"), "{script}");
+}
+
 #[test]
 fn the_note_is_per_session() {
     let kit = two_pages("Shop - Edge", "Cart - Edge");

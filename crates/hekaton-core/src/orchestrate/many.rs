@@ -1416,7 +1416,10 @@ impl Computer {
             ctx.remember_target();
         }
         // after `only_apps`, because the window goes through the same allowlist check
-        let mut out = ctx.run_steps(args);
+        let mut out = match ctx.refuse_after_failed_sibling(args) {
+            Ok(()) => ctx.run_steps(args),
+            Err(e) => Err(e),
+        };
         ctx.note_call_outcome(args, &out);
         let ok = out.as_ref().is_ok_and(|r| r.failure.is_none());
         if let Some(tip) = ctx.click_streak_tip(args, ok)
