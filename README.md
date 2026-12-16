@@ -39,6 +39,7 @@ The program is not code-signed yet. The Windows installer no longer removes the 
 
 | Version | `hekaton-windows-x64.zip` SHA-256 | `hekaton-macos.zip` SHA-256 |
 | --- | --- | --- |
+| v0.5.2 | `08bdfd9cd6cc25629a607477145418bc0730c7a7b60740d3c0d14e9a3fb92c22` | `8c8bdf80ef43db5e9b4290f31a119488fe2ca1f5fde018b722368225ac60fca8` |
 | v0.5.1 | `32fb2b4c2bb300d770ddf4e608bd5c9a5812f7c1bd55f1d1928f49a1c74fc1fc` | `9d35a559aaef595a0761b440d225b2d77739effd9873ebfa0ae946a40915d87c` |
 
 Last step, once on each computer: read and accept the safety notice. Right after, it asks which apps Hekaton may use. The list you give is a ceiling: a call can narrow it, never widen it. Press Enter to allow every app; `hekaton doctor` keeps warning until a list is set.
