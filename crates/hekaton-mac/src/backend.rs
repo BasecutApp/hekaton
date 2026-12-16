@@ -34,8 +34,8 @@ pub struct MacBackend {
     /// The last few `window_info` answers. One key press asks for the same window's details six
     /// times over in its safety checks, ~2 ms each from the window server (2026-10-29 profile).
     info_cache: std::sync::Mutex<Vec<(std::time::Instant, WindowRef, WindowInfo)>>,
-    /// Bundle ids of on-screen surfaces by (pid, owner name), for [`Backend::screen_layers`].
-    layer_bundles: std::sync::Mutex<std::collections::HashMap<(i32, String), String>>,
+    /// The apps behind on-screen surfaces, for [`Backend::screen_layers`].
+    layer_apps: std::sync::Mutex<winlist::AppsSeen>,
 }
 
 /// How long a cached `window_info` answer stays good. Short enough that a window the user drags or
@@ -72,7 +72,7 @@ impl MacBackend {
             procs: Procs::default(),
             hotkeys: Hotkeys::default(),
             info_cache: std::sync::Mutex::default(),
-            layer_bundles: std::sync::Mutex::default(),
+            layer_apps: std::sync::Mutex::default(),
         }
     }
 
@@ -253,7 +253,7 @@ impl Backend for MacBackend {
         banners: bool,
     ) -> BackendResult<Vec<hekaton_core::backend::ScreenLayer>> {
         Ok(winlist::screen_layers(
-            &self.layer_bundles,
+            &self.layer_apps,
             &self.display_rects(),
             banners,
         ))

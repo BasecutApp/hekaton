@@ -582,6 +582,51 @@ fn pictures_hide_apps_outside_only_apps_and_password_managers_always() {
     assert_eq!(px(&shot, 305, 5), grey, "mail outside notepad");
 }
 
+// 2026-12-15, race on a Mac: "Brave Browser" took clicks while every screenshot showed it painted over,
+// because the picture check knew only the bundle id. Whatever name lets a click in shows the window.
+#[test]
+fn a_window_the_allowlist_lets_in_by_any_name_is_shown_in_pictures() {
+    let grey = [48, 48, 48, 255];
+    let shown = |kit: &Kit, only: &str| {
+        let all = kit.fake.virtual_screen().unwrap();
+        let img = kit.ctx(json!({"only_apps": [only]})).grab(all).unwrap();
+        let o = img.origin();
+        let i = (((20 - o.y) as usize) * img.width() as usize + (20 - o.x) as usize) * 4;
+        img.rgba()[i..i + 4] != grey
+    };
+    let check = |kit: &Kit, w: WindowRef, only: &str, want: bool| {
+        assert_eq!(allowed_by(&[only], kit, w).is_ok(), want, "click, {only}");
+        assert_eq!(shown(kit, only), want, "picture, {only}");
+    };
+    // a Mac app: bundle id, and a display name of two words
+    let kit = Kit::new();
+    let brave = kit.front("Race course", "com.brave.Browser", 21);
+    kit.fake.set_app_names(brave, &["Brave Browser"]);
+    for only in [
+        "Brave Browser",
+        "brave browser",
+        "com.brave.Browser",
+        "Brave Browser:race",
+    ] {
+        check(&kit, brave, only, true);
+    }
+    for only in [
+        "Brave",
+        "Brave Browser Helper",
+        "Safari",
+        "Brave Browser:mail",
+    ] {
+        check(&kit, brave, only, false);
+    }
+    // a Windows Store app: its window belongs to a host program
+    let kit = Kit::new();
+    let calc = kit.front("Calculator", "ApplicationFrameHost.exe", 22);
+    kit.fake.set_hosted_app(calc, "CalculatorApp.exe");
+    check(&kit, calc, "calculatorapp.exe", true);
+    check(&kit, calc, "applicationframehost.exe", false);
+    check(&kit, calc, "notepad.exe", false);
+}
+
 // ---- 2026-11-09: an allowlist entry equals ANY identifier of the app (display name, process name
 // with or without .exe, bundle id); equality only.
 

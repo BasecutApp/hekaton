@@ -187,6 +187,8 @@ pub trait Backend: Send + Sync {
             .map(|w| ScreenLayer {
                 rect: w.rect,
                 app: w.app,
+                hosted: self.hosted_app(w.window).ok().flatten(),
+                names: self.app_names(w.window).unwrap_or_default(),
                 title: w.title,
             })
             .collect())

@@ -344,6 +344,8 @@ pub(crate) fn screen_layers() -> Vec<ScreenLayer> {
         out.push(ScreenLayer {
             rect,
             app,
+            hosted: None,
+            names: Vec::new(),
             title: String::new(),
         });
     }
@@ -354,6 +356,8 @@ pub(crate) fn screen_layers() -> Vec<ScreenLayer> {
             .map(|w| ScreenLayer {
                 rect: w.rect,
                 app: w.app,
+                hosted: hosted_app(w.window).ok().flatten(),
+                names: Vec::new(),
                 title: w.title,
             }),
     );

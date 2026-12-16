@@ -21,8 +21,22 @@ use crate::paths::Paths;
 /// What the owner types to accept. Compared case-insensitively.
 pub const ACK_PHRASE: &str = "I understand";
 
-/// Printed before the owner is asked to accept (cli.py `ACK_WARNING`).
-pub const ACK_WARNING: &str = "hekaton: read this before you accept it.
+/// The notice's lines on stopping. The stop key while driving is Windows only; a Mac has one key for
+/// stop and resume. 2026-12-15: the notice gave Mac users the Windows keys.
+const fn stop_lines(mac: bool) -> &'static str {
+    if mac {
+        "  * To stop it while it acts, press Control+Option+Shift+F12. The same key resumes it. `hekaton
+    pause` and `hekaton resume` in a terminal do the same. It also waits while you are using the
+    mouse or keyboard. None of these is a security boundary."
+    } else {
+        "  * To stop it while it acts, press Shift+Esc. Ctrl+Alt+Shift+F12 also stops it, and is the key
+    that resumes it (hekaton status prints both). It also waits while you are using the mouse or
+    keyboard. None of these is a security boundary."
+    }
+}
+
+/// Printed before the owner is asked to accept (cli.py `ACK_WARNING`); `{stop}` is [`stop_lines`].
+const ACK_WARNING: &str = "hekaton: read this before you accept it.
 
   * It controls your real mouse, keyboard and windows, as administrator. Anything you can do at
     this machine, it can do: click buttons, type into any app, open programs, drag files.
@@ -30,9 +44,7 @@ pub const ACK_WARNING: &str = "hekaton: read this before you accept it.
     you did not point it at.
   * Any program running as you on this machine can read its token file and get the same power.
     That includes anything you install, and anything that talks to a program you installed.
-  * To stop it while it acts, press Shift+Esc. Ctrl+Alt+Shift+F12 also stops it, and is the key
-    that resumes it (hekaton status prints both). It also waits while you are using the mouse or
-    keyboard. None of these is a security boundary.
+{stop}
 
 To remove it later: run uninstall.ps1 from an elevated prompt (it removes the scheduled task),
 then delete this folder and %LOCALAPPDATA%\\hekaton.
@@ -183,7 +195,8 @@ pub fn run_acknowledge(
     read_answer: &mut dyn FnMut() -> Option<String>,
     out: &mut dyn Write,
 ) -> io::Result<i32> {
-    writeln!(out, "{ACK_WARNING}")?;
+    let stop = stop_lines(cfg!(target_os = "macos"));
+    writeln!(out, "{}", ACK_WARNING.replace("{stop}", stop))?;
     if cfg.acknowledged() {
         writeln!(
             out,
@@ -443,6 +456,14 @@ mod tests {
         let code =
             run_acknowledge(cfg, &info(), true, &mut || queue.pop_front(), &mut out).unwrap();
         (code, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn the_notice_names_the_stop_key_of_this_system() {
+        let (mac, other) = (super::stop_lines(true), super::stop_lines(false));
+        assert!(mac.contains("Control+Option+Shift+F12") && !mac.contains("Esc"));
+        assert!(other.contains("Shift+Esc") && other.contains("Ctrl+Alt+Shift+F12"));
+        assert_eq!(super::ACK_WARNING.matches("{stop}").count(), 1);
     }
 
     #[test]

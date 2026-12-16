@@ -142,17 +142,20 @@ pub(crate) fn foreground_id(on_screen: &[RawWindow]) -> Option<(i32, u32)> {
     frontmost_app_window(on_screen, pid).map(|r| (r.pid, r.id))
 }
 
+/// Bundle id and display name of an app, by pid and window owner name.
+pub(crate) type AppsSeen = HashMap<(i32, String), (String, String)>;
+
 /// The on-screen windows, front to back.
 /// Every visible surface, topmost first, with its app's bundle id: windows, menus, the menu bar,
-/// notification banners. `bundles` caches bundle ids by pid and owner name between calls (a lookup
-/// is an NSRunningApplication query; a picture asks for this on every capture). The owner name is
-/// part of the key so a pid reused by another app is looked up again.
+/// notification banners. `apps_seen` caches bundle ids and display names by pid and owner name
+/// between calls (a lookup is an NSRunningApplication query; a picture asks for this on every
+/// capture). The owner name is part of the key so a pid reused by another app is looked up again.
 ///
 /// Surfaces above the app layer that fill a whole display are skipped: Notification Center and
 /// the Dock each keep a transparent full-screen overlay (2026-10-29: hiding Notification Center
 /// painted the entire screen grey). A real banner or Dock is a smaller surface of its own.
 pub(crate) fn screen_layers(
-    bundles: &std::sync::Mutex<HashMap<(i32, String), String>>,
+    apps_seen: &std::sync::Mutex<AppsSeen>,
     displays: &[Rect],
     want_banners: bool,
 ) -> Vec<hekaton_core::backend::ScreenLayer> {
@@ -166,7 +169,8 @@ pub(crate) fn screen_layers(
             })
     };
     let raws = copy_list(ON_SCREEN, 0);
-    let Ok(mut cache) = bundles.lock() else {
+    let look_up = |pid: i32| (apps::bundle_id(pid), apps::name(pid));
+    let Ok(mut cache) = apps_seen.lock() else {
         return Vec::new();
     };
     if cache.len() > 512 {
@@ -176,9 +180,9 @@ pub(crate) fn screen_layers(
     // where each one is.
     let mut banners: Vec<hekaton_core::backend::ScreenLayer> = Vec::new();
     for r in raws.iter().filter(|r| r.alpha > 0.01 && overlay(r)) {
-        let bundle = cache
+        let (bundle, name) = cache
             .entry((r.pid, r.owner_name.clone()))
-            .or_insert_with(|| apps::bundle_id(r.pid))
+            .or_insert_with(|| look_up(r.pid))
             .clone();
         if !want_banners || bundle != "com.apple.notificationcenterui" || !ax::trusted() {
             continue;
@@ -209,6 +213,8 @@ pub(crate) fn screen_layers(
                         banners.push(hekaton_core::backend::ScreenLayer {
                             rect: b,
                             app: bundle.clone(),
+                            hosted: None,
+                            names: vec![name.clone()],
                             title: String::new(),
                         })
                     }
@@ -233,11 +239,14 @@ pub(crate) fn screen_layers(
         .filter(|r| r.alpha > 0.01 && !r.bounds.is_empty() && !overlay(r))
         .collect();
     banners.extend(rest.into_iter().map(|r| {
+        let (app, name) = cache
+            .entry((r.pid, r.owner_name.clone()))
+            .or_insert_with(|| look_up(r.pid))
+            .clone();
         hekaton_core::backend::ScreenLayer {
-            app: cache
-                .entry((r.pid, r.owner_name.clone()))
-                .or_insert_with(|| apps::bundle_id(r.pid))
-                .clone(),
+            app,
+            hosted: None,
+            names: vec![name],
             title: r.title.unwrap_or_default(),
             rect: r.bounds,
         }

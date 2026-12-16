@@ -447,6 +447,36 @@ impl Ctx<'_> {
         self.o.only_apps.iter().any(|a| ids.contains(a))
     }
 
+    /// Does the allowlist name this app, by one of its identifiers or by an entry whose title part fits
+    /// `title`? `name` is the lowercased app, `ids` every form of every name it goes by. Clicks
+    /// ([`Self::check_allowed`]) and pictures ([`Self::hidden_in_pictures`]) both ask this. 2026-12-15:
+    /// each had its own copy, the picture's did not know display names, and an allowed "Brave Browser"
+    /// took clicks while every screenshot showed it painted over.
+    ///
+    /// "msedge.exe:inprivate" allows that app only when its window title contains the part after ':',
+    /// in any case (so an eval can use a private Edge window but never the owner's own Edge profile);
+    /// after "re:" it is a regex.
+    pub(crate) fn entry_allows(&self, name: &str, ids: &[String], title: &str) -> bool {
+        if self.entry_equals_any(ids) || self.allows_bundle_name(name) {
+            return true;
+        }
+        let title = title.to_lowercase();
+        self.o
+            .only_apps
+            .iter()
+            .filter_map(|a| a.split_once(':'))
+            .filter(|(proc_part, _)| {
+                entry_names_app(proc_part, name) || ids.iter().any(|i| i == proc_part)
+            })
+            .any(|(_, part)| {
+                if part.starts_with("re:") {
+                    scope_matches(part, &title, true)
+                } else {
+                    title.contains(&part.to_lowercase())
+                }
+            })
+    }
+
     /// Display names the backend knows for the app owning `w`, in the forms [`name_forms`] gives.
     fn extra_app_names(&self, w: WindowRef) -> Vec<String> {
         self.be()
@@ -676,7 +706,8 @@ impl Ctx<'_> {
         if name == self.app_of(w).unwrap_or_default() {
             ids.extend(self.extra_app_names(w));
         }
-        if name.is_empty() || self.entry_equals_any(&ids) || self.allows_bundle_name(&name) {
+        let title = info.as_ref().map(|i| i.title.as_str()).unwrap_or_default();
+        if name.is_empty() || self.entry_allows(&name, &ids, title) {
             return Ok(());
         }
         let file_manager = info.as_ref().is_some_and(is_file_manager);
@@ -684,35 +715,6 @@ impl Ctx<'_> {
             // taskbar, desktop, Start: but a File Explorer window (the owner's own folders) needs
             // allowing
             return Ok(());
-        }
-        // "msedge.exe:inprivate" allows that app only when its lowercased window title contains the
-        // part after ':' (so an eval can use a private Edge window but never the owner's own Edge
-        // profile). 2026-10-29: the part used to need writing in lower case, so
-        // "com.apple.TextEdit:Untitled" refused its own window; any case matches now (re: as before).
-        let parts: Vec<&str> = self
-            .o
-            .only_apps
-            .iter()
-            .filter_map(|a| a.split_once(':'))
-            .filter(|(proc_part, _)| {
-                entry_names_app(proc_part, &name) || ids.iter().any(|i| i == proc_part)
-            })
-            .map(|(_, rest)| rest)
-            .collect();
-        if !parts.is_empty() {
-            let title = info
-                .as_ref()
-                .map(|i| i.title.to_lowercase())
-                .unwrap_or_default();
-            if parts.iter().any(|p| {
-                if p.starts_with("re:") {
-                    scope_matches(p, &title, true)
-                } else {
-                    title.contains(&p.to_lowercase())
-                }
-            }) {
-                return Ok(());
-            }
         }
         if depth < 8
             && let Ok(chain) = self.be().owner_chain(w)

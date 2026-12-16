@@ -99,9 +99,12 @@ pub(crate) fn paint_hidden(img: Image, layers: &[(Rect, bool)]) -> (Image, usize
 }
 
 impl Ctx<'_> {
-    /// Whether a surface of `app` titled `title` stays out of this call's pictures.
-    pub(crate) fn hidden_in_pictures(&self, app: &str, title: &str) -> bool {
-        let name = app.to_lowercase();
+    /// Whether this surface stays out of this call's pictures.
+    pub(crate) fn hidden_in_pictures(&self, layer: &ScreenLayer) -> bool {
+        // a hosted app goes by its own name only, as for a click
+        let hosted = layer.hosted.as_ref().map(|h| h.to_lowercase());
+        let names: &[String] = if hosted.is_some() { &[] } else { &layer.names };
+        let name = hosted.unwrap_or_else(|| layer.app.to_lowercase());
         if ALWAYS_HIDDEN.contains(&name.as_str()) {
             return true;
         }
@@ -110,25 +113,11 @@ impl Ctx<'_> {
         }
         // The taskbar, Start menu and other shell surfaces are hidden too unless the allowlist names
         // them (defect 3, 2026-12-06): the taskbar lists every open app and its notifications.
-        if self.entry_equals_any(&super::guard::name_forms(&name)) || self.allows_bundle_name(&name)
-        {
-            return false;
+        let mut ids = super::guard::name_forms(&name);
+        for other in names {
+            ids.extend(super::guard::name_forms(&other.to_lowercase()));
         }
-        // a title-scoped entry ("com.apple.textedit:untitled") shows only the windows it names
-        let title = title.to_lowercase();
-        !self
-            .o
-            .only_apps
-            .iter()
-            .filter_map(|a| a.split_once(':'))
-            .filter(|(proc_part, _)| super::guard::entry_names_app(proc_part, &name))
-            .any(|(_, part)| {
-                if let Some(pattern) = part.strip_prefix("re:") {
-                    regex::Regex::new(&format!("(?i){pattern}")).is_ok_and(|re| re.is_match(&title))
-                } else {
-                    title.contains(&part.to_lowercase())
-                }
-            })
+        !self.entry_allows(&name, &ids, &layer.title)
     }
 
     /// A line for a masked picture when an app the task may use is partly or wholly under a surface
@@ -142,10 +131,7 @@ impl Ctx<'_> {
         }
         let layers = self.be().screen_layers(false).ok()?;
 
-        let hide: Vec<bool> = layers
-            .iter()
-            .map(|l| self.hidden_in_pictures(&l.app, &l.title))
-            .collect();
+        let hide: Vec<bool> = layers.iter().map(|l| self.hidden_in_pictures(l)).collect();
         let view = self.display_rect();
         const GRID: i32 = 16;
         let mut worst: Option<(u32, &ScreenLayer)> = None;
@@ -223,8 +209,7 @@ impl Ctx<'_> {
         let marks: Vec<(Rect, bool)> = layers
             .iter()
             .map(|l| {
-                let hide = self.hidden_in_pictures(&l.app, &l.title)
-                    || protected.contains(&l.app.to_lowercase());
+                let hide = self.hidden_in_pictures(l) || protected.contains(&l.app.to_lowercase());
                 (l.rect, hide)
             })
             .collect();

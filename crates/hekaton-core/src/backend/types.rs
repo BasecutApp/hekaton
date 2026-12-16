@@ -245,6 +245,14 @@ pub struct ScreenLayer {
     pub rect: Rect,
     /// The owning application, as in [`WindowInfo::app`] ("" when the OS does not say).
     pub app: String,
+    /// The app inside, when the owner only hosts it, as Windows does for Store apps
+    /// ([`super::Backend::hosted_app`]).
+    #[serde(default)]
+    pub hosted: Option<String>,
+    /// Other names the app goes by ([`super::Backend::app_names`]), so a picture accepts every name a
+    /// click does.
+    #[serde(default)]
+    pub names: Vec<String>,
     /// Its title, "" when it has none.
     pub title: String,
 }

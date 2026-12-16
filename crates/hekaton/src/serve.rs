@@ -492,7 +492,8 @@ pub fn run_daemon(backend: Arc<dyn Backend>, cfg: Arc<Config>, opts: &DaemonOpti
     if !opts.no_hotkey {
         match daemon.install_kill_hotkey() {
             Some(name) => opts.err(&format!("hekaton: stop and resume key registered: {name}")),
-            None => opts.err("hekaton: no stop and resume key could be registered; the driving stop key (Shift+Esc by default) still stops it, and hekaton resume resumes it"),
+            None if cfg!(windows) => opts.err("hekaton: no stop and resume key could be registered; the driving stop key (Shift+Esc by default) still stops it, and hekaton resume resumes it"),
+            None => opts.err("hekaton: no stop and resume key could be registered; hekaton pause and hekaton resume in a terminal do the same"),
         }
     }
     // 0.5.1: the "AI is driving" sign and the simple stop, independent of --no-hotkey (a benchmark
