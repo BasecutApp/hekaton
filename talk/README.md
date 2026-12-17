@@ -2,7 +2,7 @@
 
 Say what you want done, and Hekaton does it on your screen while you are still talking. Windows 10 and 11. This is a first version.
 
-You can change your mind halfway. Speak up while it works and the newest words win: "No, wait, put a tornado in it."
+You can change your mind halfway. Speak up while it works and the newest words win: "No, wait. Make it Denver."
 
 ## Start
 
@@ -21,7 +21,11 @@ A small bar opens. Ctrl+Shift+Space shows and hides it. Talk, or type in the bar
 | "stop" | the mouse and keyboard stop at once, without asking the model |
 | "go on" | it may act again |
 | "yes" or "no" | answers a question on the bar |
-| "where is ...? Show me." | it draws a ring around the spot on your screen |
+| "where is ...? Show me." | it marks the exact button or word on your screen |
+| "plan my weekend in Chicago: a flight, a hotel, the weather" | it opens a window for each part and works on all of them at the same time |
+| "the second this says click, click it, five times" | it waits for your whole sentence, then reacts by itself in about a tenth of a second |
+
+With several windows at work, what you say goes to all of them. "Make it Denver" changes every one.
 
 Shift+Esc stops it too. It also waits while you use the mouse or keyboard yourself.
 
@@ -33,7 +37,17 @@ It starts with browsers only: Edge, Chrome, Brave and Firefox. The menu on the b
 Start-Talking.cmd --apps mspaint.exe,msedge.exe
 ```
 
-All of Hekaton's own checks stay on. When Hekaton needs your approval, the bar shows the question, and silence means no. On top of that, the bar waits 3 seconds before it presses a button named Send, Buy, Delete or the like, so that you can say "no". Silence means yes to that one. A click on a spot in the picture, without the button's name, does not start this wait.
+All of Hekaton's own checks stay on. When Hekaton needs your approval, the bar shows the question, and silence means no. On top of that, the bar waits 3 seconds before it presses a button named Send, Buy, Delete or the like, so that you can say "no". Silence means yes to that one. When it clicks a spot in the picture, it reads the name of what is there first. Some programs tell nothing about their buttons, and then there is no wait.
+
+## Which Claude
+
+The menu picks between a quick model and a strong one. The quick one, Sonnet, is the default and right for browsing and clicking. Pick Opus for making things: asked for a city in Blender, Sonnet made grey boxes in half a minute, and Opus made a lit skyline in a bit over a minute.
+
+```bat
+Start-Talking.cmd --brain opus --apps blender.exe
+```
+
+Several windows at once uses one Claude session per window, so it uses up your plan faster.
 
 ## Use a model on your own PC
 
@@ -55,7 +69,8 @@ On your PC, the words and the steps it took are kept in `%LOCALAPPDATA%\hekaton-
 
 - Windows only for now.
 - Long jobs still take minutes. Three supplier invoices took 95 seconds.
-- Tested so far with recorded speech, in English only. If your microphone gives you trouble, please open an issue.
+- A timed rule, such as clicking the moment something turns green, stops by itself after 110 seconds at most.
+- Tested so far with recordings of one person's voice, in English only. If your microphone gives you trouble, please open an issue.
 - It does not know whose voice it hears. In a loud room, or with a video playing, it can act on words that are not yours, and that includes a "yes" to a question on the bar. Mute it with the microphone button.
 
 Tests, with no model and no microphone: `python test_parts.py`.
