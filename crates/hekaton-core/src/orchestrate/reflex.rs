@@ -4,6 +4,8 @@
 //! * `{"action":"loop","when":{..},"steps":[..],"until":{..},"repeat":N,"timeout":s}` runs `steps` each
 //!   time `when` turns true. Without `when` the passes follow each other.
 //! * `{"action":"if","when":{..},"steps":[..],"else":[..]}` runs one of two lists, also inside a loop.
+//!   After a step that acted, `when` gets a moment ([`IF_WAIT_S`], or `timeout`) to turn true before
+//!   `else` runs.
 //!
 //! 2026-12-15: measured on the trading page, 77 to 86% of a run was waiting for the model, and a
 //! faster hand changed nothing. So the aim is fewer replies, not faster clicks.
@@ -47,6 +49,12 @@ const OVERRUN_S: f64 = 2.0;
 const LIST_LIMIT: usize = 10;
 /// Between two looks. A look itself costs about 30 ms in a browser window.
 const LOOK_GAP_S: f64 = 0.02;
+/// How long the `when` of an `if` may take to turn true after a step of the same call acted: a page
+/// needs a moment to say "Saved" or "Sold out". 2026-12-17: it was asked about 60 ms after the click,
+/// so a list planned ahead ran the wrong side on every page slower than that.
+const IF_WAIT_S: f64 = 1.0;
+/// The longest `timeout` of an `if`.
+const IF_WAIT_MAX_S: f64 = 15.0;
 /// How long a number may stay unreadable (a page still loading) before that is an error.
 const NUMBER_WAIT_S: f64 = 2.0;
 /// A cue that is still there this long after its pass ends the loop: it will not fire again soon.
@@ -55,7 +63,7 @@ const STILL_HELD_S: f64 = 3.0;
 const CHANGED_PIXELS: usize = 12;
 
 const LOOP_KEYS: [&str; 5] = ["when", "steps", "until", "repeat", "timeout"];
-const IF_KEYS: [&str; 3] = ["when", "steps", "else"];
+const IF_KEYS: [&str; 4] = ["when", "steps", "else", "timeout"];
 /// Keys any step may carry.
 const STEP_KEYS: [&str; 3] = ["action", "on_fail", "allow_irreversible"];
 /// Keys of the whole call. They may sit next to a lone loop or if, never on one inside `actions`,
@@ -283,7 +291,7 @@ fn check_in(step: &Args, lone: bool, inside: bool) -> Result<(), String> {
         }
         return Err(match k {
             "else" => "loop has no else; put an if with an else in its steps".into(),
-            "until" | "repeat" | "timeout" => {
+            "until" | "repeat" => {
                 format!("if runs once and has no {k}; put it in the steps of a loop")
             }
             k if CALL_KEYS.contains(&k) => {
@@ -314,14 +322,30 @@ fn check_in(step: &Args, lone: bool, inside: bool) -> Result<(), String> {
             );
         }
     }
-    check_list(step.get("steps"), &format!("{action} steps"), true)?;
+    let looped = is_loop || inside;
+    check_list(step.get("steps"), &format!("{action} steps"), true, looped)?;
     if !is_loop {
-        check_list(step.get("else"), "if else", false)?;
+        check_list(step.get("else"), "if else", false, looped)?;
+        patience(step)?;
     }
     Ok(())
 }
 
-fn check_list(v: Option<&Value>, name: &str, needed: bool) -> Result<(), String> {
+/// `timeout` of an `if`: seconds its `when` may take to turn true, 0 to [`IF_WAIT_MAX_S`].
+fn patience(step: &Args) -> Result<Option<f64>, String> {
+    let Some(v) = step.get("timeout").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let s = to_float(v).map_err(|e| format!("if timeout: {e}"))?;
+    if !(0.0..=IF_WAIT_MAX_S).contains(&s) {
+        return Err(format!(
+            "if timeout must be 0 to {IF_WAIT_MAX_S:.0} seconds"
+        ));
+    }
+    Ok(Some(s))
+}
+
+fn check_list(v: Option<&Value>, name: &str, needed: bool, looped: bool) -> Result<(), String> {
     let list = match v {
         None | Some(Value::Null) if !needed => return Ok(()),
         Some(Value::Array(l)) if !l.is_empty() || !needed => l,
@@ -349,7 +373,14 @@ fn check_list(v: Option<&Value>, name: &str, needed: bool) -> Result<(), String>
                 }
             ));
         }
-        if !BODY_ACTIONS.contains(&action.as_str()) {
+        if action == "copy_text" {
+            // the value of the pass before may still be on the page, and it would be typed again
+            if looped {
+                return Err(format!(
+                    "{at}: copy_text cannot run inside a loop; it runs in a list or in an if"
+                ));
+            }
+        } else if !BODY_ACTIONS.contains(&action.as_str()) {
             return Err(format!(
                 "{at}: {} cannot run inside a loop or if; it takes {}",
                 py_repr(&action),
@@ -1016,7 +1047,10 @@ impl Ctx<'_> {
                 .types_next
                 .store(next_action.as_deref() == Some("type"), Relaxed);
             let ran = if action == "if" {
-                self.run_branch(step, watch, pass).map(|on| (on, None))
+                // inside a loop a "no" is the common case and the next pass looks again
+                let wait = patience(step).map_err(StepError::value)?.unwrap_or(0.0);
+                self.run_branch(step, watch, pass, wait)
+                    .map(|on| (on, None))
             } else {
                 let skip = self.skip_reason(step)?;
                 if !skip.is_empty() {
@@ -1063,15 +1097,22 @@ impl Ctx<'_> {
     }
 
     /// An `if`: look, pick a list, run it. A look that cannot tell is tried again for a moment and is
-    /// then an error, never a quiet "else".
-    fn run_branch(&self, step: &Args, watch: &mut Watch, pass: &mut Pass) -> StepResult<bool> {
+    /// then an error, never a quiet "else". `wait`: seconds `when` may take to turn true.
+    fn run_branch(
+        &self,
+        step: &Args,
+        watch: &mut Watch,
+        pass: &mut Pass,
+        wait: f64,
+    ) -> StepResult<bool> {
         let when = step.get("when").unwrap_or(&Value::Null);
         let mut live = Live {
             cond: parse_cond(when, "if when", false).map_err(StepError::value)?,
             rect: None,
             base: None,
         };
-        let give_up = self.now() + NUMBER_WAIT_S;
+        let start = self.now();
+        let give_up = start + NUMBER_WAIT_S.max(wait);
         let yes = loop {
             self.be().driving();
             self.check_cancelled()?;
@@ -1079,10 +1120,12 @@ impl Ctx<'_> {
                 Some(look) => self.holds(watch, &look, &mut live, true)?,
                 None => None,
             };
-            if let Some(v) = verdict {
+            if let Some(v) = verdict
+                && (v || self.now() >= start + wait)
+            {
                 break v;
             }
-            if self.now() >= give_up {
+            if verdict.is_none() && self.now() >= give_up {
                 return Err(cannot_tell(&live.cond));
             }
             self.sleep_checked(LOOK_GAP_S)?;
@@ -1107,7 +1150,11 @@ impl Ctx<'_> {
         check(step, true).map_err(StepError::value)?;
         let (mut watch, note) = self.start_watch()?;
         let mut pass = Pass::new(f64::INFINITY, None);
-        self.run_branch(step, &mut watch, &mut pass)?;
+        let acted = self.o.acted.load(std::sync::atomic::Ordering::Relaxed);
+        let wait = patience(step)
+            .map_err(StepError::value)?
+            .unwrap_or(if acted { IF_WAIT_S } else { 0.0 });
+        self.run_branch(step, &mut watch, &mut pass, wait)?;
         Ok((format!("{note}{}", pass.notes.join("; ")), None))
     }
 

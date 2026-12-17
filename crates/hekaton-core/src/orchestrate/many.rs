@@ -199,6 +199,7 @@ impl CallOpts {
             private_output: Default::default(),
             input_follows: Default::default(),
             types_next: Default::default(),
+            acted: Default::default(),
             uia_only: Default::default(),
             copied_text: Default::default(),
             text_before: Default::default(),
@@ -235,6 +236,7 @@ impl CallOpts {
             private_output: Default::default(),
             input_follows: Default::default(),
             types_next: Default::default(),
+            acted: Default::default(),
             uia_only: Default::default(),
             copied_text: Default::default(),
             text_before: Default::default(),
@@ -1101,6 +1103,9 @@ impl Ctx<'_> {
             completed_steps += 1;
             last_executed = Some(step_action.clone());
             if is_action(&step_action) && !is_passive(&step_action) {
+                self.o
+                    .acted
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
                 acted_in_call = true;
             }
             // 2026-10-11: shot=false means text only, but find_text still attached a crop (~300

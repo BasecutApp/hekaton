@@ -485,6 +485,8 @@ pub(crate) struct CallOpts {
     /// The next step in the batch is `type`: a text-targeted click before it is meant to put the
     /// caret in a field, so a text field is what it should find (2026-11-09).
     pub types_next: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// A step of this call has acted, so the page may still be on its way to an answer (see `reflex`).
+    pub acted: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Round 1h (S1): a repeated click_text in a batch looks in the accessibility tree only while
     /// it waits for its target (a list re-rendering under "Load more"); OCR only at the end.
     pub uia_only: std::sync::Arc<std::sync::atomic::AtomicBool>,

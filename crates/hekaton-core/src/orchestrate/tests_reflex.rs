@@ -1109,6 +1109,91 @@ fn an_if_that_cannot_read_its_number_is_an_error_and_not_an_else() {
     assert!(keys(&kit).is_empty());
 }
 
+// 2026-12-17: a list planned to the end asks "Saved or not?" right after the click, and the page answers
+// a few hundred ms later. Asked once, every such list went down the wrong side.
+#[test]
+fn an_if_after_a_click_gives_the_page_a_moment_to_answer() {
+    let go = |extra: Value, after: Option<u32>| {
+        let (kit, w) = board();
+        kit.fake.set_click_hook(move |f, _| {
+            if let Some(looks) = after {
+                f.set_tree_hook(looks, move |f| page(f, w, &[text("s", "Saved", 20, 60)]));
+            }
+        });
+        let mut rule = choose(json!({"text": "Saved"}));
+        for (k, v) in extra.as_object().unwrap() {
+            rule[k] = v.clone();
+        }
+        let t = kit.clock.now();
+        let r = kit
+            .run(json!({"actions": [{"action": "left_click", "coordinate": [60, 70]}, rule]}))
+            .unwrap();
+        (r.text, (kit.clock.now() - t).as_secs_f64())
+    };
+    // it shows up some looks later: the right side runs, and no longer than needed
+    let (said, quick) = go(json!({}), Some(8));
+    assert!(said.contains("'Saved' holds, ran steps"), "{said}");
+    // it never shows up: the other side, after about a second
+    let (said, slow) = go(json!({}), None);
+    assert!(said.contains("'Saved' does not hold, ran else"), "{said}");
+    assert!(slow > quick && (1.0..2.5).contains(&slow), "{quick} {slow}");
+    // timeout sets the wait, and 0 asks once
+    let (said, at_once) = go(json!({"timeout": 0}), Some(8));
+    assert!(said.contains("ran else"), "{said}");
+    assert!(at_once < slow - 0.8, "{at_once} {slow}");
+    let (_, long) = go(json!({"timeout": 4}), None);
+    assert!(long > slow + 2.5, "{long} {slow}");
+}
+
+// The worked example every model reads must itself be a list this tool runs.
+#[test]
+fn the_example_in_the_server_instructions_runs() {
+    let text = crate::tool_schema::SERVER_INSTRUCTIONS;
+    assert!(text.chars().count() <= 2048, "Claude Code cuts it there");
+    let at = text.rfind("actions=").unwrap() + "actions=".len();
+    let steps: Vec<Value> = serde_json::from_str(&text[at..]).unwrap();
+    for s in &steps {
+        let s = s.as_object().unwrap();
+        let action = s["action"].as_str().unwrap();
+        assert!(crate::actions::is_action(action), "{action}");
+        if action == "if" {
+            super::reflex::check(s, false).unwrap();
+        }
+    }
+    assert_eq!(steps.len(), 6);
+}
+
+#[test]
+fn an_if_that_comes_first_asks_once() {
+    let (kit, _) = board();
+    let t = kit.clock.now();
+    let r = kit.run(batch(choose(json!({"text": "Saved"})))).unwrap();
+    assert!(r.text.contains("ran else"), "{}", r.text);
+    let took = (kit.clock.now() - t).as_secs_f64();
+    assert!(took < 0.9, "{took}");
+}
+
+#[test]
+fn an_if_may_copy_a_value_and_a_loop_may_not() {
+    let copy = json!({"action": "copy_text", "text": "code", "into": "Code"});
+    let pick = json!({"action": "if", "when": {"text": "Signals"}, "steps": [copy]});
+    let (kit, _) = board();
+    let r = kit.run(batch(pick.clone())).unwrap();
+    // it ran, and says itself what it did not find
+    assert!(r.text.contains("ran steps") || r.text.contains("copy_text"));
+    assert!(!r.text.contains("cannot run inside"), "{}", r.text);
+    for rule in [
+        json!({"action": "loop", "repeat": 2, "steps": [copy]}),
+        json!({"action": "loop", "repeat": 2, "steps": [pick]}),
+    ] {
+        let e = kit
+            .run(batch(rule))
+            .map(|r| r.text)
+            .unwrap_or_else(|e| e.to_string());
+        assert!(e.contains("copy_text cannot run inside a loop"), "{e}");
+    }
+}
+
 #[test]
 fn an_if_inside_a_loop_picks_a_side_on_every_pass() {
     let (kit, w) = board();
