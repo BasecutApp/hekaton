@@ -37,7 +37,7 @@ It starts with browsers only: Edge, Chrome, Brave and Firefox. The menu on the b
 Start-Talking.cmd --apps mspaint.exe,msedge.exe
 ```
 
-All of Hekaton's own checks stay on. When Hekaton needs your approval, the bar shows the question, and silence means no. On top of that, the bar waits 3 seconds before it presses a button named Send, Buy, Delete or the like, so that you can say "no". Silence means yes to that one. When it clicks a spot in the picture, it reads the name of what is there first. Some programs tell nothing about their buttons, and then there is no wait.
+All of Hekaton's own checks stay on. When Hekaton needs your approval, the bar shows the question, and silence means no. On top of that, the bar waits 3 seconds before it presses a button named Send, Buy, Delete, Enroll, Drop, Confirm or the like, so that you can say "no". Silence means yes to that one. When it clicks a spot in the picture, it reads the name of what is there first. Some programs tell nothing about their buttons, and then there is no wait.
 
 ## Which Claude
 

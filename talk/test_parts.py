@@ -55,6 +55,10 @@ app = new(); r, t = asked(app, {"ask": "Press Delete?"}); out, _ = play([[(.5, .
 app = new(); app.cfg["countdown"] = False; assert app.asked({"hold": "Send"}) == {}
 app = new(); app.asked({"remember": "the truck is a Tacoma"}); assert "Tacoma" in app.cfg["memory"]; app.asked({"paused": True}); assert app.stopped
 assert [bool(bridge.risky(x)) for x in ({"action": "click_text", "text": "Send"}, {"actions": [{"action": "type", "text": "send it"}, {"action": "click_text", "text": "Delete forever"}]}, {"target": "Buy now"}, {"action": "type", "text": "Send"}, {"action": "click_text", "text": "Sender list"}, {"action": "click_text", "text": "Payments"})] == [True, True, True, False, False, False]
+# signing up for a class and leaving one cannot simply be undone either: every button of such a page waits, its plain links and lists do not
+for word in ("Enroll", "enrol", "Finish Enrolling", "Finish", "Register", "Drop Classes", "Drop Selected Classes", "Swap", "Swap Classes", "Withdraw", "Confirm", "Yes, drop it", "OK, confirm", "Unenroll", "Complete purchase", "Purchase", "Send now", "Place your order"): assert bridge.risky({"action": "click_text", "text": word}), word
+for word in ("Class Search", "Enrollment Dates", "Enrolled Classes", "My Class Schedule", "Dropbox", "Drop-down menu", "Dropdown", "Registrar", "Confirmation number", "Finished", "Yes", "OK", "Withdrawal policy", "Shopping Cart", "Validate"): assert not bridge.risky({"action": "click_text", "text": word}), word
+assert bridge.risky({"actions": [{"action": "if", "when": "Cart", "steps": [], "else": [{"action": "loop", "steps": [{"action": "click_text", "text": "Drop Classes"}]}]}]}) == "Drop Classes", "also deep inside a rule"
 assert talk.plain([{"action": "screenshot"}, {"action": "click_text", "text": "Orders"}]) == "Clicking Orders"
 
 # the bridge, with a small program in Hekaton's place that asks the person a question when told to click "Wipe"
