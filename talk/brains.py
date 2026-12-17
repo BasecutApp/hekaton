@@ -45,6 +45,13 @@ def extra(cfg):
     return s
 
 
+def tie(p, made=[]):
+    """A model's process ends when Talk does, even if Talk crashes or is killed. What that process started itself is let go and ends by itself."""
+    import ctypes; K = ctypes.windll.kernel32; K.CreateJobObjectW.restype = ctypes.c_void_p
+    if not made: made.append(K.CreateJobObjectW(None, None)); info = (ctypes.c_uint32 * 36)(); info[4] = 0x2000 | 0x1000; K.SetInformationJobObject(ctypes.c_void_p(made[0]), 9, info, 144)  # kill when closed, children break away
+    return bool(K.AssignProcessToJobObject(ctypes.c_void_p(made[0]), ctypes.c_void_p(int(p._handle))))
+
+
 class Claude:
     """One Claude Code session that stays open, so nothing is started per sentence."""
     live = True
@@ -62,7 +69,7 @@ class Claude:
             [claude_code(), "-p", "--model", MODELS[cfg["brain"]], "--effort", "low", "--tools", "", "--allowedTools", tools, "--restricted", "--strict-mcp-config", "--mcp-config", str(work / "mcp.json"),
              "--disable-slash-commands", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", *([] if hand else ["--include-partial-messages"]), "--system-prompt", (HAND if hand else SYSTEM + HANDS) + f"\n\nToday is {time.strftime('%A, %B %d, %Y')}." + extra(cfg)],
             cwd=work, env=clean, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(work / "err.txt", "w"), text=True, encoding="utf-8", creationflags=QUIET)
-        threading.Thread(target=self._read, daemon=True).start()
+        tie(self.p); threading.Thread(target=self._read, daemon=True).start()
         self.tell("[finished] " + hand["task"] if hand else "Take one screenshot now so you know the screen, then reply with a single dot and wait for me to talk." if self.real or hands else ".")
 
     def _read(self):

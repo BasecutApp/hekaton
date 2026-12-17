@@ -12,7 +12,7 @@ You can change your mind halfway. Speak up while it works and the newest words w
 4. Get this folder: on the [main page](https://github.com/BasecutApp/hekaton) choose Code > Download ZIP and unzip it. It is not part of the release download.
 5. Open `talk\Start-Talking.cmd`. The first start sets up its Python packages and downloads the speech reader: about 1.6 GB for a graphics card, about 150 MB for the processor.
 
-A small bar opens. Ctrl+Shift+Space shows and hides it. Talk, or type in the bar.
+A small bar rises at the bottom of the screen, with a Hekaton button on the taskbar. That button, or Ctrl+Shift+Space, shows and hides it. Talk, or type in the bar. To end it, right-click the taskbar button and close it, or use Quit in its menu.
 
 | Say | What happens |
 | --- | --- |

@@ -136,4 +136,4 @@ class Crew:
         self.hands and wave and self.app.put("wave", 0)
     def away(self):
         """Send every hand home. Their windows stay."""
-        old, self.hands, self.out = list(self.hands.values()), {}, False; old and self.app.put("hands", []); [threading.Thread(target=h.brain.close, daemon=True).start() for h in old if h.brain]
+        old, self.hands, self.out = list(self.hands.values()), {}, False; old and self.app.put("hands", []); t = [threading.Thread(target=h.brain.close, daemon=True) for h in old if h.brain]; [x.start() for x in t]; return t

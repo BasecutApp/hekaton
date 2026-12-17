@@ -1,18 +1,18 @@
-"""The windows Hekaton Talk puts on the screen: two sheets of glass that only draw and let every click through, and one small real window to type and press buttons in. Windows 10 2004 or later."""
+"""The windows Hekaton Talk puts on the screen: two sheets of glass that only draw and let every click through, and one small real window with a taskbar button, to type and press buttons in. Windows 10 2004 or later."""
 import ctypes, json, os, queue, threading, time
 from ctypes import wintypes as w
 from pathlib import Path
 os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "0"); os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.*=false")
 import numpy as np
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QSurfaceFormat
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QImage, QPainter, QSurfaceFormat
 from PySide6.QtOpenGL import QOpenGLWindow
 from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QPushButton, QWidget
 from look import Painter
 from scene import Scene
 
 U = ctypes.windll.user32
-for f, a, r in ((U.SetWindowDisplayAffinity, [w.HWND, w.DWORD], w.BOOL), (U.SetForegroundWindow, [w.HWND], w.BOOL), (U.GetForegroundWindow, [], w.HWND), (U.SetWindowPos, [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT], w.BOOL)): f.argtypes, f.restype = a, r
+for f, a, r in ((U.SetWindowDisplayAffinity, [w.HWND, w.DWORD], w.BOOL), (U.SetForegroundWindow, [w.HWND], w.BOOL), (U.GetForegroundWindow, [], w.HWND), (U.ShowWindow, [w.HWND, ctypes.c_int], w.BOOL), (U.IsIconic, [w.HWND], w.BOOL), (U.SetPropW, [w.HWND, w.LPCWSTR, w.HANDLE], w.BOOL), (U.GetPropW, [w.HWND, w.LPCWSTR], w.HANDLE), (U.SetWindowPos, [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT], w.BOOL)): f.argtypes, f.restype = a, r
 F = Qt.WindowType; QSS = """QLineEdit { background: rgba(255, 244, 223, 16); border: 1px solid rgba(255, 214, 150, 46); border-radius: %(r)dpx; color: #fff4df; padding: 0 %(p)dpx; font: 500 %(f)dpx 'Segoe UI Variable Text'; selection-background-color: #b9772a; }
 QLineEdit:focus { border: 1px solid rgba(240, 185, 90, 190); background: rgba(255, 244, 223, 24); }
 QPushButton { background: transparent; border: none; border-radius: %(b)dpx; color: rgba(255, 244, 223, 185); font: %(i)dpx 'Segoe Fluent Icons', 'Segoe MDL2 Assets'; } QPushButton:hover { background: rgba(255, 214, 150, 34); color: #ffd98f; } QPushButton:pressed { background: rgba(255, 214, 150, 60); }
@@ -21,12 +21,26 @@ MENU = "QMenu { background: #16120f; color: #fff4df; border: 1px solid #57452c; 
 DIALOG = "QWidget { background: #16120f; color: #fff4df; font: 500 14px 'Segoe UI Variable Text'; } QLineEdit, QPlainTextEdit { background: #211b15; border: 1px solid #57452c; border-radius: 8px; padding: 7px; } QPushButton { background: #33281a; border: none; border-radius: 8px; padding: 8px 22px; } QPushButton:default { background: #efb350; color: #20140a; }"
 
 
+MINE = "HekatonTalk"
+
+
+def first():
+    """Only one Talk at a time, or two would listen and act. A second start brings the first one up and is over."""
+    K = ctypes.windll.kernel32; K.CreateMutexW(None, False, "Local\\" + MINE)
+    if K.GetLastError() != 183: return True
+    def each(h, _):
+        if U.GetPropW(h, MINE): U.IsIconic(h) and U.ShowWindow(h, 4); U.SetForegroundWindow(h)
+        return True
+    U.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, w.HWND, w.LPARAM)(each), 0); return False
+
+
 class Pane(QOpenGLWindow):
     """A sheet of glass. Nothing can be clicked on it, and Hekaton's own pictures leave it out."""
     def __init__(self, bar, rect, draw, film):
         super().__init__(); f = QSurfaceFormat(); f.setVersion(3, 3); f.setProfile(QSurfaceFormat.OpenGLContextProfile.CoreProfile); f.setAlphaBufferSize(8); f.setSwapInterval(0); self.setFormat(f); self.bar, self.paint, self.P, self.film = bar, draw, None, film
         self.setFlags(F.FramelessWindowHint | F.WindowStaysOnTopHint | F.Tool | F.WindowTransparentForInput | F.WindowDoesNotAcceptFocus | F.NoDropShadowWindowHint); self.setTitle("Hekaton glass"); self.setGeometry(*map(int, rect)); self.hidden = None if film else U.SetWindowDisplayAffinity(int(self.winId()), 0x11)
 
+    def closeEvent(self, e): self.bar.leave(e)
     def initializeGL(self): self.P = Painter()
     def paintGL(self):
         if self.P: self.P.start(self.width(), self.height(), at=(self.x(), self.y())); self.paint(self.P)
@@ -35,16 +49,22 @@ class Pane(QOpenGLWindow):
 class Touch(QWidget):
     """The part of the bar that takes clicks and typing. It draws nothing but its own field and buttons."""
     def __init__(self, bar, film):
-        super().__init__(None, F.FramelessWindowHint | F.WindowStaysOnTopHint | F.Tool | F.NoDropShadowWindowHint); self.bar, self.grip, self.back, self.over = bar, None, None, False; s = bar.s; px = lambda n: round(n * s); self.setWindowTitle("Hekaton"); self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground); self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating); self.setCursor(Qt.CursorShape.PointingHandCursor)
+        super().__init__(None, F.Window | F.FramelessWindowHint | F.WindowStaysOnTopHint | F.WindowMinimizeButtonHint | F.NoDropShadowWindowHint); self.bar, self.grip, self.back, self.over = bar, None, None, False; s = bar.s; px = lambda n: round(n * s); self.setWindowTitle("Hekaton"); self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground); self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating); self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setStyleSheet(QSS % {"r": px(19), "p": px(15), "f": px(16), "b": px(16), "i": px(15)}); self.field = QLineEdit(self); self.field.setPlaceholderText("Type here, or just talk"); self.field.setAccessibleName("Tell Hekaton what to do"); self.field.returnPressed.connect(self.enter); self.field.installEventFilter(self); self.b = {}
         for name, glyph, tip, do in (("mic", "\ue720", "Microphone on or off", bar.app.toggle_mic), ("stop", "\ue71a", "Stop (or say stop)", bar.app.stop), ("gear", "\ue713", "Settings", bar.menu), ("hide", "\ue70d", "Hide", bar.app.toggle), ("yes", "Yes", "", lambda: bar.app.answer(True)), ("no", "No", "", lambda: bar.app.answer(False))):
             q = self.b[name] = QPushButton(glyph, self); q.setObjectName(name); q.setToolTip(tip); q.setAccessibleName(tip or glyph); q.setFocusPolicy(Qt.FocusPolicy.NoFocus); q.clicked.connect(lambda _=False, f=do: f())
-        self.hidden = None if film else U.SetWindowDisplayAffinity(int(self.winId()), 0x11)
+        self.hidden = None if film else U.SetWindowDisplayAffinity(int(self.winId()), 0x11); U.SetPropW(int(self.winId()), MINE, 1)
+
+    def closeEvent(self, e): self.bar.leave(e)
+    def put_away(self, away): U.ShowWindow(int(self.winId()), 7 if away else 4)  # minimised, so its taskbar button stays; neither takes the keyboard
+    def changeEvent(self, e):
+        """The taskbar button shows and hides the bar, like the key does."""
+        if e.type() == QEvent.Type.WindowStateChange and hasattr(self.bar, "touch") and self.isMinimized() == self.bar.shown: self.bar.app.toggle()
 
     def fit(self):
         """Follow the bar: where it will be when it stops moving."""
         c, s = self.bar.scene, self.bar.s; x, y, W, H = (round(v) for v in c.rect()); px = lambda n: round(n * s); tall, work = bool(c.typing or c.question), c.state == "working"; key = (x, y, W, H, c.typing, bool(c.question), work, self.over, c.question and c.question.get("yes"))
-        if key == getattr(self, "key", None): return
+        if key == getattr(self, "key", None) or self.isMinimized(): return
         self.key = key; self.setGeometry(x, y, W, H); low = H - px(57)
         for n in ("mic", "gear", "hide"): self.b[n].setVisible(tall and not c.question)
         self.b["stop"].setVisible((tall or work and self.over) and not c.question); self.field.setVisible(bool(c.typing and not c.question)); self.field.setGeometry(px(82), low, W - px(104), px(40))
@@ -101,8 +121,8 @@ def fit(image, s):
 class Bar:
     """Everything here runs on the main thread. Other threads only use `put`."""
     def __init__(self, app, film=False, at=None, record=None):
-        self.app, self.events, self.busy, self.ended = app, queue.Queue(), False, False; self.q = QApplication.instance() or QApplication([]); self.q.setQuitOnLastWindowClosed(False); self.q.setStyle("Fusion")
-        screen = QGuiApplication.primaryScreen(); g, a = screen.geometry(), screen.availableGeometry(); self.s = s = at[2] if at else U.GetDpiForSystem() / 96; self.area = (a.x(), a.y(), a.width(), a.height()); self.start = time.time(); self.scene = Scene(self.area, s, at and tuple(at[:2])); self.grab = screen
+        self.app, self.events, self.busy, self.ended = app, queue.Queue(), False, False; ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Hekaton.Talk"); self.q = QApplication.instance() or QApplication([]); self.q.setWindowIcon(QIcon(str(Path(__file__).with_name("look") / "hekaton.ico"))); self.q.setQuitOnLastWindowClosed(False); self.q.setStyle("Fusion")
+        screen = QGuiApplication.primaryScreen(); g, a = screen.geometry(), screen.availableGeometry(); self.s = s = at[2] if at else U.GetDpiForSystem() / 96; self.area = (a.x(), a.y(), a.width(), a.height()); self.start = time.time(); self.scene = Scene(self.area, s, at and tuple(at[:2])); self.grab = screen; self.scene.away.v = 1  # it rises from the edge of the screen
         self.file = open(record, "w", encoding="utf-8", buffering=1) if record else None; self.file and self.note(0, "head", {"screen": [g.width(), g.height()], "area": self.area, "scale": s, "home": self.scene.home, "start": self.start})
         self.wide = Pane(self, (g.x(), g.y(), g.width(), g.height() - 1), self.scene.draw_wide, film); self.low = Pane(self, self.strip(), self.scene.draw_bar, film); self.touch = Touch(self, film); self.low.show(); self.touch.fit(); self.touch.show()
         self.timer = QTimer(); self.timer.setTimerType(Qt.TimerType.PreciseTimer); self.timer.timeout.connect(self.tick); self.timer.start(8); self.last = self.turned = 0; self.down = False
@@ -113,13 +133,17 @@ class Bar:
     def move(self, x, y): self.scene.home = (x, y); self.low.setGeometry(*map(int, self.strip())); self.touch.fit(); self.file and self.note(self.now(), "home", [x, y])
     def run(self): self.q.exec()
     def put(self, kind, value): self.events.put((kind, value))
+    def leave(self, e):
+        """Windows or the person closes the bar: everything ends, like Quit in the menu."""
+        if self.ended: return
+        self.ended = True; e.ignore(); self.app.quit()
     def note(self, t, kind, v): self.file.write(json.dumps([round(t, 4), kind, v]) + "\n")
 
     def tick(self):
         try:
             while True:
                 e = self.events.get_nowait()
-                if e[0] == "quit": self.timer.stop(); self.wide.close(); self.low.close(); self.touch.close(); self.q.quit(); return
+                if e[0] == "quit": self.ended = True; self.timer.stop(); self.wide.close(); self.low.close(); self.touch.close(); self.q.quit(); return
                 self.handle(*e)
         except queue.Empty: pass
         t = self.now(); c = self.scene; hand = next((h for h in c.hands.values() if h.acting), None)
@@ -138,9 +162,9 @@ class Bar:
         if kind == "mark":
             v, back = v; v = [self.found(m) for m in v]; back.put([i for i, m in enumerate(v) if not m]); v = [m for m in v if m]
             if not v: return
-        if kind == "question" and v: v = {k: x for k, x in v.items() if k != "until"} | ({"left": v["until"] - time.time()} if v.get("until") else {}); self.touch.setVisible(True)
+        if kind == "question" and v: v = {k: x for k, x in v.items() if k != "until"} | ({"left": v["until"] - time.time()} if v.get("until") else {}); self.shown or (self.handle("shown", True))
         t = self.now(); self.file and self.note(t, kind, v); self.scene.handle(kind, v, t)
-        if kind == "shown": self.touch.setVisible(v); (self.low.raise_(), self.touch.raise_()) if v else None
+        if kind == "shown": self.touch.put_away(not v); (self.low.raise_(), self.touch.raise_()) if v else None
         if kind == "state": m = v == "muted"; self.touch.b["mic"].setText("\uf781" if m else "\ue720"); self.touch.b["mic"].setStyleSheet("color: #ff7a5c" if m else "")
 
     def found(self, m):

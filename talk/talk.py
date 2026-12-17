@@ -189,7 +189,7 @@ class App:
                     except OSError: pass
                     finally: me and app.crew.turns.give(me); app.put("hand", {"name": q["turn"], "acting": False})
                 else: self.wfile.write((json.dumps(app.asked(q)) + "\n").encode())
-        self.acts = self.marked = 0; self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Asked); self.server.daemon_threads = True; threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.acts = self.marked = self.jobs = 0; self.acted = self.over = False; threading.Thread(target=self.beat, daemon=True).start(); self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Asked); self.server.daemon_threads = True; threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     live = property(lambda s: bool(s.brain and s.brain.live))
     working = property(lambda s: bool(s.brain and s.brain.busy) or s.crew.busy)
@@ -210,7 +210,7 @@ class App:
         threading.Thread(target=home, daemon=True).start()
 
     def show(self, kind, v):
-        if kind == "acts": self.acts += 1
+        if kind == "acts": self.acts += 1; self.acted = True
         if kind == "says": v = re.sub(r"[*`]+|^#+ ", "", v)  # the bar shows plain words, not Markdown
         if kind not in ("loud", "partial", "idle", "writing"): self.log(kind, plain(v) if kind == "acts" else v)
         b = self.bar
@@ -264,15 +264,27 @@ class App:
         """A correction while it works: cut off the reply being written and the steps being run, so nothing old still happens."""
         if not (self.working and not self.stopped and not self.question and TURN.match(" ".join(words))): return False
         self.log("TURN", " ".join(words)); self.turning = time.time() + 3
-        def hands(): [subprocess.run([str(HEKATON), x], capture_output=True, creationflags=QUIET) for x in ("pause", "resume")] if not self.a.hands else None
+        def hands(): [self.hekaton(x) for x in ("pause", "resume")]; self.job(True)  # the pointer and the frame stay up
         threading.Thread(target=hands, daemon=True).start(); self.brain.interrupt(); self.crew.interrupt(); self.put("clear", 0); return True
 
     def stop(self):
-        self.stopped = True; self.answer(False) if self.question else None; subprocess.run([str(HEKATON), "pause"], capture_output=True, creationflags=QUIET) if not self.a.hands else None
+        self.stopped = True; self.answer(False) if self.question else None; self.hekaton("pause")
         if self.brain: self.brain.interrupt()
         self.crew.interrupt(False); self.log("STOP", "hands stopped"); self.bar and self.bar.put("clear", 0); self.show("note", 'Stopped. Say "go on", or type.')
 
-    def go(self): self.stopped = False; subprocess.run([str(HEKATON), "resume"], capture_output=True, creationflags=QUIET) if not self.a.hands else None; self.log("note", "Hekaton may act again"); self.mood()
+    def hekaton(self, *words): return None if self.a.hands else subprocess.run([str(HEKATON), *words], capture_output=True, creationflags=QUIET)
+    def job(self, on):
+        """Tell Hekaton that a job runs, so its frame and its pointer stay up between two steps. Hekaton 0.6.0 does not know the word."""
+        if self.jobs is None or not on and not self.jobs: return
+        self.jobs = time.time() if on else 0; r = self.hekaton("job", "start" if on else "end")
+        if r and r.returncode == 2: self.jobs = None
+    def beat(self):
+        while not self.over:
+            time.sleep(.2); on = self.acted and self.working and not self.stopped
+            if self.jobs is not None and (on and time.time() - self.jobs > 20 or self.jobs and not self.working): self.job(on)
+            if not self.working: self.acted = False
+
+    def go(self): self.stopped = False; self.hekaton("resume"); self.log("note", "Hekaton may act again"); self.mood()
 
     def said(self, text):
         """A finished request from the voice."""
@@ -303,7 +315,10 @@ class App:
     def change(self, key, value): self.cfg[key] = value; self.save(); self.restart() if key != "countdown" else None
     def forget(self): self.change("memory", "")
     def restart(self): threading.Thread(target=self.begin, daemon=True).start()
-    def quit(self): self.crew.away(); self.brain and self.brain.close(); self.bar and self.bar.put("quit", 0)
+    def quit(self): self.bar.put("quit", 0) if self.bar else self.end()
+    def end(self):
+        """The bar is gone already; the models get a moment to finish, then they are ended."""
+        self.over = True; self.answer(False) if self.question else None; left = self.crew.away(); self.brain and self.brain.close(); [t.join(4) for t in left]; self.job(False)
 
     def begin(self):
         old, self.brain = self.brain, None; self.crew.away()
@@ -327,7 +342,8 @@ def main():
     if sys.stdout is None: sys.stdout = sys.stderr = open(HOME / "talk.log", "w", encoding="utf-8", buffering=1)
     log = lambda k, s: print(f"{time.time() - t0:7.2f}  {k:6} {s}", flush=True); app = App(a, log); name = None
     if not a.no_bar:
-        from bar import Bar, hotkey
+        from bar import Bar, first, hotkey
+        if not a.fresh and not first(): return
         app.bar = Bar(app, a.film, a.at and [float(v) for v in a.at.split(",")], a.record); name = hotkey(app.toggle); log("note", f"bar open, key: {name}")
     def work():
         app.begin()
@@ -338,7 +354,7 @@ def main():
         if app.bar: app.bar.run()
         else: th.join()
     except KeyboardInterrupt: pass
-    finally: app.crew.away(); app.brain and app.brain.close(); time.sleep(.3)
+    finally: app.end()
 
 
 if __name__ == "__main__": main()

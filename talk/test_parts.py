@@ -46,6 +46,14 @@ app = new(); out, _ = play([[(.8, .1)], [(.5, 0)], [(1, .1), (1.7, 0)]], ["No wa
 time.sleep(.1); assert ran[:2] == ["pause", "resume"], ran; app.asked({"paused": True}); assert not app.stopped, "its own short pause is not a stop"
 app = new(); app.brain.busy = False; play([[(.8, .1)], [(1.7, 0)]], ["No wait use that"], app); assert app.brain.cut == 0
 app = new(); play([[(.8, .1)], [(1.7, 0)]], ["And use the second one"], app); assert app.brain.cut == 0, "an addition does not stop the work"
+# a job is announced when the first step is taken and is over when nobody works any more; a Hekaton that does not know the word is asked once
+class Says:
+    def __init__(s, code): s.returncode = code
+for code, want in ((0, ["start", "end"]), (2, ["start"])):
+    a = new(); a.brain.busy = True; talk.subprocess.run = lambda c, **k: ran.append(c[-1]) or Says(code); time.sleep(.5); assert not ran, ran
+    a.show("acts", [{"action": "left_click"}]); time.sleep(.5); a.brain.busy = False; time.sleep(.5); assert ran == want, ran; a.over = True
+talk.subprocess.run = lambda c, **k: ran.append(c[-1])
+
 # questions: silence means go for the countdown, and no for an approval; a spoken word or a button answers
 def asked(app, q): r = []; t = threading.Thread(target=lambda: r.append(app.asked(q))); t.start(); time.sleep(.1); return r, t
 app = new(); r, t = asked(app, {"hold": "Send"}); t.join(2); assert r == [{"no": False}], r
