@@ -171,7 +171,7 @@ def listen(a, app, show, hear):
 class App:
     """What the bar's buttons, the voice and the model all talk to."""
     def __init__(self, a, log):
-        self.crew, self.words = Crew(self), ""; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.reply, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, queue.Queue(), secrets.token_hex(16)
+        self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.reply, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, queue.Queue(), secrets.token_hex(16)
         self.file = HOME / "settings.json"; self.t0 = time.time()
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
@@ -287,7 +287,9 @@ class App:
     def tell(self, text):
         if self.bar: self.bar.put("clear", 5)  # a mark made while this was still being said stays
         if self.crew.hands: self.crew.tell(text); text += " (Your hands heard this too.)"
+        if self.brain and self.brain.gone: self.later = text; return self.restart()  # its session ended: start a new one and give it these words
         if self.brain: self.brain.tell(text)
+        else: self.later = text
     def glance(self): self.brain and not self.crew.busy and self.brain.glance()
     def toggle_mic(self): self.muted = not self.muted; self.show("note", "Microphone off. Typing still works." if self.muted else "Listening")
     def toggle(self):
@@ -303,10 +305,12 @@ class App:
         old, self.brain = self.brain, None; self.crew.away()
         if old: old.close()
         self.show("note", "Getting ready..."); hands = self.hands_spec; env = self.env()
-        try: b = (brains.Local if self.cfg["brain"] == "local" else brains.Claude)(self.cfg, self.show, Path(self.a.work), env, hands); b.ready.wait(60)
+        try: b = (brains.Local if self.cfg["brain"] == "local" else brains.Claude)(self.cfg, self.show, Path(self.a.work).resolve(), env, hands); b.ready.wait(60)
         except Exception as e: return self.show("note", f"Could not start the model: {str(e)[:80]}")
-        self.brain = b
-        if not b.gone: self.show("note", "Listening" if not self.muted else "Ready"); self.log("note", f"ready. May touch: {self.cfg['apps'] or 'any app'}")
+        self.brain = b; text, self.later = self.later, None
+        if b.gone: why = (Path(self.a.work) / "err.txt").read_text(encoding="utf-8", errors="replace").strip().splitlines(); return self.show("note", f"The model did not start. {why[-1][:90] if why else 'Try Start over in the menu.'}")
+        if text: return b.tell(text)
+        self.show("note", "Listening" if not self.muted else "Ready"); self.log("note", f"ready. May touch: {self.cfg['apps'] or 'any app'}")
 
 
 def main():

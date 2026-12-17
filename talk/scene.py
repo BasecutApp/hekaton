@@ -5,6 +5,8 @@ from look import GOLD, PALE, SOFT, QColor, QFont, QFontMetricsF, QImage, QPainte
 W5, W6 = QFont.Weight.Medium, QFont.Weight.DemiBold
 
 
+GAP = 2.5  # between two words; each word's picture already carries a little air
+
 class Soft:
     """A number that glides to where it should be, the same at any frame rate."""
     def __init__(self, v, speed=11): self.v = self.to = v; self.speed = speed
@@ -23,7 +25,7 @@ def inside(a, b, gap=0): return a[0] < b[0] + b[2] + gap and b[0] < a[0] + a[2] 
 
 class Scene:
     def __init__(self, area, scale, home=None):
-        self.area, self.s, self.t = area, scale, 0.0; x, y, w, h = area; self.home = home or (x + w / 2, y + h - 58 * scale); self.state, self.loud, self.heat, self.hurt = "ready", Soft(0, 16), Soft(0, 4), Soft(0, 6)
+        self.area, self.s, self.t = area, scale, 0.0; x, y, w, h = area; self.home = home or (x + w / 2, y + h - 58 * scale); self.over = False; self.state, self.loud, self.heat, self.hurt = "ready", Soft(0, 16), Soft(0, 4), Soft(0, 6)
         self.words, self.sub, self.at, self.typing, self.question, self.shown = [], "", -99.0, False, None, True; s = scale; self.w, self.h, self.size, self.away = Soft(64 * s, 13), Soft(64 * s, 13), Soft(.62, 9), Soft(0, 12); self.hands, self.marks, self.wave, self.taps = {}, [], -99.0, []
 
     # ---- what happens
@@ -75,7 +77,7 @@ class Scene:
         dt = min(.05, max(0, t - self.t)); self.t = t; s = self.s; up = self.open(); self.loud.to = 0; self.loud.step(dt); self.heat.to = 1 if self.state == "working" else .12 if self.state == "listening" else 0; self.heat.step(dt); self.hurt.to = 1 if self.state in ("stopped", "muted") else 0; self.hurt.step(dt); self.away.to = 0 if self.shown else 1; self.away.step(dt)
         full = 64 * s
         if up:
-            self.lines = self.fit(); text = max([sum(x[1] for x in l) + 7 * s * (len(l) - 1) for l in self.lines] or [0]); sub = words(self.sub, 15 * s, SOFT, W5, True)[0][0] if self.sub else 0; full = max(230 * s, max(text, sub) + 118 * s )
+            self.lines = self.fit(); text = max([sum(x[1] for x in l) + GAP * s * (len(l) - 1) for l in self.lines] or [0]); sub = words(self.sub, 15 * s, SOFT, W5, True)[0][0] if self.sub else 0; full = max(230 * s, max(text, sub) + (118 + 34 * (self.over and self.state == "working")) * s)
             if self.typing: full = 660 * s
             if self.question: full = max(full, 420 * s)
         two = up and len(self.lines) > 1; self.w.to, self.h.to = full, ((150 if two else 126) if up and (self.typing or self.question) else 100 if two else 72 if up else 64) * s; self.w.step(dt); self.h.step(dt); self.size.to = 1 if up else .62; self.size.step(dt)
@@ -93,7 +95,7 @@ class Scene:
             for w, born in self.words:
                 n = words(w, px)[0][0]
                 if got[-1] and used + n > most: got.append([]); used = 0
-                got[-1].append((w, n, born)); used += n + 7 * s
+                got[-1].append((w, n, born)); used += n + GAP * s
             if len(got) < 3 or self.typing: break
         return [l for l in (got[-2:] if self.state == "listening" and self.fresh else got[:2]) if l]
 
@@ -155,7 +157,7 @@ class Scene:
             lines = getattr(self, "lines", []); two = len(lines) > 1; sub = self.sub and not q and not two; fade = k * min(1, (show - .5) * 2); base = bottom - h + (50 if two else 36) * s if h > 118 * s else bottom - h / 2; y0 = base - (10 * s if sub else 0)
             for j, l in enumerate(lines):
                 x, y = left, y0 + ((j - .5) * 28 * s if two else 0)
-                for word, n, born in l: a = ease((t - born) / .24); (tw, th), mk = words(word, self.px); P.picture(f"b{self.px:.0f}{word}", mk, x - 2, y - th / 2 + (1 - a) * 7 * s, a * fade); x += n + 7 * s
+                for word, n, born in l: a = ease((t - born) / .24); (tw, th), mk = words(word, self.px); P.picture(f"b{self.px:.0f}{word}", mk, x - 2, y - th / 2 + (1 - a) * 7 * s, a * fade); x += n + GAP * s
             if sub: (tw, th), mk = words(self.sub, 15 * s, SOFT, W5, True); P.picture("s" + self.sub, mk, left - 2, base + 18 * s - th / 2, fade)
             if not self.words and self.typing: (tw, th), mk = words("What should I do?", 23 * s); P.picture("ask", mk, left - 2, base - th / 2, fade)
         if q and q["end"]: f = min(1, max(0, (q["end"] - t) / max(.1, q["end"] - q["born"]))); r = 45 * s; P.picture(f"left{round(f * 60)}", lambda: clock(f, r, s), ex - r - 4, ey - r - 4, k)

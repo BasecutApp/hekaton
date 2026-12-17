@@ -56,8 +56,8 @@ class Touch(QWidget):
 
     def paintEvent(self, e):  # nearly clear, so the bar can be pressed and moved but is drawn by the glass below
         p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing); p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(0, 0, 0, 2)); r = round(36 * self.bar.s); p.drawRoundedRect(self.rect(), r, r); p.end()
-    def enterEvent(self, e): self.over = True
-    def leaveEvent(self, e): self.over = False
+    def enterEvent(self, e): self.over = self.bar.scene.over = True
+    def leaveEvent(self, e): self.over = self.bar.scene.over = False
     def mousePressEvent(self, e): self.grip = (e.globalPosition().toPoint(), self.bar.scene.home, False)
     def mouseMoveEvent(self, e):
         if self.grip:
