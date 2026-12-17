@@ -47,13 +47,15 @@ The model needs tool calls, and pictures help. Tested with Qwen4 35B on an RTX 3
 
 ## Where your words go
 
-Your voice is turned into words on your PC and is never saved. The words, and pictures of your screen, go to the AI you picked. With a model on your own PC, nothing leaves it.
+Your voice is turned into words on your PC, and the sound is never saved. The words, and pictures of your screen, go to the AI you picked. With a model on your own PC, nothing leaves it.
+
+On your PC, the words and the steps it took are kept in `%LOCALAPPDATA%\hekaton-talk\talk.log` until the next start. Your settings, and anything you asked it to remember, are in `settings.json` in the same folder.
 
 ## Limits
 
 - Windows only for now.
 - Long jobs still take minutes. Three supplier invoices took 95 seconds.
 - Tested so far with recorded speech, in English only. If your microphone gives you trouble, please open an issue.
-- In a loud room it can hear words you did not mean for it. Mute it with the microphone button.
+- It does not know whose voice it hears. In a loud room, or with a video playing, it can act on words that are not yours, and that includes a "yes" to a question on the bar. Mute it with the microphone button.
 
 Tests, with no model and no microphone: `python test_parts.py`.
