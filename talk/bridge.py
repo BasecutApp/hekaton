@@ -68,14 +68,32 @@ def on_screen(frame, xy, hwnd=0):
     r = W.RECT(); ctypes.windll.dwmapi.DwmGetWindowAttribute(W.HWND(hwnd), 9, ctypes.byref(r), ctypes.sizeof(r)); return [round(r.left + xy[0] * (r.right - r.left)), round(r.top + xy[1] * (r.bottom - r.top))]
 
 
+ACTS = {"left_click", "double_click", "right_click", "triple_click", "middle_click", "click_text", "press", "type", "key", "scroll", "left_click_drag", "goto", "fill", "open_app"}
+SEEN = "Nothing new: the picture in the answer just before this one is the screen as it is now. A click, a key and typing always bring it."
+JOIN = "Faster: this step belongs in the actions list of the call before it, like actions=[{the click},{this step}]. One call per reply."
+
+
+def brings_picture(a):
+    """Does Hekaton answer this call with a picture of how the screen looks after it?"""
+    s = a.get("actions") or [a]; return isinstance(s[-1], dict) and s[-1].get("action") in ACTS and a.get("shot") is not False and not a.get("compact") and a.get("view") != "text"
+
+
+def only_looks(a):
+    s = a.get("actions") or [a]; return len(s) == 1 and isinstance(s[0], dict) and s[0].get("action") == "screenshot" and not any(k in s[0] or k in a for k in ("save_to", "region", "scope", "display"))
+
+
 def main(session, server):
     ctypes.windll.shcore.SetProcessDpiAwareness(2); hekaton = server[0]; hand, hwnd, held, dead = os.environ.get("TALK_HAND", ""), os.environ.get("TALK_HWND"), {}, set(); labels, own, waiting, old, legacy = {}, {}, {}, None, None  # labels: what the numbers of the last list of controls stand for. own: what this Hekaton can do by itself
+    going, ended, loose, told, prev = {}, {}, set(), 0, None  # going: every call to `computer`, each tells whether its answer had a picture. ended: when that answer came. loose: sent next to another call instead of in its list
+    shows = set()  # calls whose answer should bring a picture
     p = subprocess.Popen(server, stdin=subprocess.PIPE, stdout=subprocess.PIPE); lock, inlock, lists = threading.Lock(), threading.Lock(), set()
     def out(m):
         with lock: sys.stdout.buffer.write(json.dumps(m).encode() + b"\n"); sys.stdout.buffer.flush()
     def down(m):
         with inlock: p.stdin.write(json.dumps(m).encode() + b"\n"); p.stdin.flush()
-    text = lambda i, t, bad=False: out({"jsonrpc": "2.0", "id": i, "result": {"content": [{"type": "text", "text": t}], "isError": bad}})
+    def came(i, picture):
+        if i in going and i not in ended: ended[i] = time.time(); going[i].put(picture)
+    def text(i, t, bad=False): came(i, False); out({"jsonrpc": "2.0", "id": i, "result": {"content": [{"type": "text", "text": t}], "isError": bad}})
 
     def look(**a):
         """One question of our own to the same Hekaton session: its text, and where its picture is on the screen."""
@@ -85,6 +103,7 @@ def main(session, server):
         return "\n".join(str(c.get("text") or "") for c in r.get("content", [])), (r.get("_meta") or {}).get("hekaton/frame")
 
     def from_hekaton():
+        nonlocal told
         for line in p.stdout:
             try: m = json.loads(line)
             except ValueError: continue
@@ -102,15 +121,19 @@ def main(session, server):
                 lists.discard(m["id"]); m["result"]["tools"] += [] if hand else ([SHOW, HANDS] if any(t["name"] == "computer" for t in m["result"]["tools"]) else []) + [REMEMBER]
             listed = re.findall(r"^(\d+) [A-Z]\w+ \"([^\"\n]{1,60})\"", "\n".join(str(c.get("text", "")) for c in m["result"].get("content", [])), re.M) if isinstance(m.get("result"), dict) else []; listed and (labels.clear(), labels.update(listed))
             if "method" not in m and m.get("id") in held: held.pop(m["id"]).give()
+            if "method" not in m and m.get("id") in loose:  # said at the first few, a session is long
+                loose.discard(m["id"]); told += 1
+                if told <= 3 and isinstance((m.get("result") or {}).get("content"), list): m["result"]["content"].append({"type": "text", "text": JOIN})
+            if "method" not in m and m.get("id") in going: r = m.get("result") or {}; came(m["id"], m["id"] in shows and not r.get("isError") and any(c.get("type") == "image" for c in r.get("content", [])))
             if "method" not in m and m.get("result", {}).get("content"): trace("BACK", m["id"], " | ".join(str(c.get("text") or "[picture]") for c in m["result"]["content"])[:1500])
             if m.get("result", {}).get("isError") and "paused" in json.dumps(m["result"].get("content", ""))[:400].lower(): ask_app(paused=True)
             out(m)
     threading.Thread(target=from_hekaton, daemon=True).start()
 
-    def call(m):
+    def call(m, before):
         nonlocal old, legacy
         if not own.get("askFirst") and not old: import legacy; old = legacy.Place(hekaton, session, hwnd)
-        a, name, i = unquote(m["params"].setdefault("arguments", {})), m["params"]["name"], m["id"]
+        a, name, i = m["params"]["arguments"], m["params"]["name"], m["id"]
         try:
             if name == "remember": ask_app(remember=str(a["text"])[:300]); return text(i, "kept")
             if name == "show":
@@ -127,6 +150,10 @@ def main(session, server):
             if hit and ask_app(hold=hit).get("no"): return text(i, f"not run: the person said stop before \"{hit}\" was pressed", True)
         except Exception as e: return text(i, f"failed: {e}", True)
         if name == "computer":
+            if only_looks(a) and before:  # sent in the same breath as a click: the model has not seen yet that the click brings the picture
+                try:
+                    if before.get(timeout=20): loose.discard(i); return text(i, SEEN)
+                except queue.Empty: pass
             a["session_id"] = session
             if not hand: a["shot_long"] = 1440  # every picture the same size, so the model never mixes two scales
             if hwnd:
@@ -144,10 +171,16 @@ def main(session, server):
         except ValueError: continue
         if m.get("method") == "initialize" and os.environ.get("TALK_PORT"): m["params"].setdefault("capabilities", {})["elicitation"] = {}
         if m.get("method") == "notifications/cancelled":  # the person changed their mind, and no answer will come for this one
-            i = m["params"].get("requestId"); dead.add(i); down(m); t = held.pop(i, None); t and t.give(); continue
+            i = m["params"].get("requestId"); dead.add(i); came(i, False); down(m); t = held.pop(i, None); t and t.give(); continue
         if m.get("method") == "tools/list": lists.add(m["id"])
         if m.get("method") == "tools/call": trace("CALL", m["id"], json.dumps(m["params"].get("arguments"), ensure_ascii=False)[:3000])
-        if m.get("method") == "tools/call": threading.Thread(target=call, args=(m,), daemon=True).start()
+        if m.get("method") == "tools/call":
+            a = unquote(m["params"].setdefault("arguments", {})); before = going.get(prev) if time.time() - ended.get(prev, 1e12) < .25 else None  # no model reads an answer this fast: both were sent in one reply, and Claude Code runs them one after the other
+            if m["params"].get("name") == "computer":
+                if before: loose.add(m["id"])
+                going[m["id"]], prev = queue.Queue(), m["id"]
+                if brings_picture(a): shows.add(m["id"])
+            threading.Thread(target=call, args=(m, before), daemon=True).start()
         else: down(m)
     if held: [subprocess.run([hekaton, x], capture_output=True) for x in ("pause", "resume")]  # closed in the middle of something: a rule must not go on clicking, and Hekaton 0.6.0 does not listen to a cancel
     p.stdin.close()

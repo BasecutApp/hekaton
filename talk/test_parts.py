@@ -104,6 +104,7 @@ for line in sys.stdin:
     elif k == "tools/call":
         a = m["params"]["arguments"]; meta = {"_meta": {"hekaton/frame": {"left": -100, "top": 50, "width": 2880, "height": 1800, "scale": .5}}} if "_meta" in m["params"] else {}
         if len(a.get("actions") or []) == 7: hold = m["id"]; say({"jsonrpc": "2.0", "id": "q", "method": "elicitation/create", "params": {"message": "Click \\"Enroll\\" in msedge.exe", "requestedSchema": {"properties": {"decision": {"enum": ["Allow", "Deny"]}}}, "_meta": {"hekaton/press": {"kind": "irreversible-button", "name": "Enroll", "rect": [300, 400, 380, 430]}}}}); continue
+        if a.get("text") == "Next": import time; time.sleep(.3); say({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": "clicked"}, {"type": "image", "data": "x"}]}}); continue
         said = "'Cart' @[40, 60]" if a.get("actions") else "cursor at [1, 1]" if a.get("action") == "cursor_position" else "did"
         say({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": said}], **meta}})
     elif m.get("id") == "q": say({"jsonrpc": "2.0", "id": hold, "result": {"content": [{"type": "text", "text": m["result"]["action"] + " " + str(m["result"].get("content"))}]}})
@@ -116,6 +117,11 @@ rpc(2, "tools/call", name="computer", arguments={"actions": seven}); time.sleep(
 rpc(3, "tools/call", name="computer", arguments={"actions": seven}); assert got() == "accept {'decision': 'Allow'}", "nobody says no: it goes ahead"
 rpc(4, "tools/call", name="show", arguments={"marks": [{"kind": "ring", "coordinate": [38, 58], "text": "Cart"}, {"kind": "arrow", "coordinate": [100, 100], "to": [200, 100]}]}); assert got() == "drawn"
 assert [(m["a"], m["b"]) for m in marks] == [([-20, 170], [-20, 170]), ([100, 250], [300, 250])], marks
+# a look sent in the same breath as a click does nothing: the click's answer has that picture. After that answer, or after a step without a picture, a look is a look
+look = dict(name="computer", arguments={"action": "screenshot"}); click = dict(name="computer", arguments={"action": "click_text", "text": "Next"})
+rpc(5, "tools/call", **click); rpc(6, "tools/call", **look); assert (got(), got()) == ("clicked", bridge.SEEN)
+rpc(7, "tools/call", **look); assert got() == "did"
+rpc(8, "tools/call", **click); rpc(9, "tools/call", name="computer", arguments={"action": "wait_for_text", "text": "Done"}); rpc(10, "tools/call", **look); assert sorted(got() for _ in range(3)) == ["clicked", "did", "did"]
 p.stdin.close(); p.wait(5)
 from scene import Scene
 c = Scene((0, 0, 1920, 1040), 1); c.handle("question", {"text": "x", "spot": [300, 400, 380, 430]}, 1.0); assert c.marks[0]["rect"] == [300, 400, 80, 30] and not c.marks[0]["gone"]; c.handle("question", None, 2.0); assert c.marks[0]["gone"] == 2.0
