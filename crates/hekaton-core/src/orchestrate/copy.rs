@@ -238,12 +238,13 @@ impl Ctx<'_> {
             .window_refs()
             .resolve((!source.is_empty()).then_some(source.as_str()))?;
         self.input_guard()?;
-        for w in [Some(self.root_of(source)), self.fg_root()] {
-            if let Some(root) = w {
-                self.check_not_protected(root)?;
-                self.refuse_host(root)?;
-                self.check_allowed(root)?;
-            }
+        for root in [Some(self.root_of(source)), self.fg_root()]
+            .into_iter()
+            .flatten()
+        {
+            self.check_not_protected(root)?;
+            self.refuse_host(root)?;
+            self.check_allowed(root)?;
         }
         let target = self
             .fg_root()

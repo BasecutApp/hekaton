@@ -460,6 +460,9 @@ impl Drop for Computer {
     }
 }
 
+/// A window and the text lines it showed at one moment.
+pub(crate) type WindowLines = (crate::backend::WindowRef, Vec<String>);
+
 /// The options one call carries: this call's own arguments layered on the configured defaults.
 /// Built fresh by every `run_many`; nothing here survives into the next call.
 #[derive(Debug, Clone)]
@@ -491,8 +494,7 @@ pub(crate) struct CallOpts {
     pub copied_text: std::sync::Arc<std::sync::Mutex<Option<(crate::backend::WindowRef, String)>>>,
     /// The text lines of the window when this call began, for a `copy_text` that follows a step which
     /// may have changed them (see `copy`).
-    pub text_before:
-        std::sync::Arc<std::sync::Mutex<Option<(crate::backend::WindowRef, Vec<String>)>>>,
+    pub text_before: std::sync::Arc<std::sync::Mutex<Option<WindowLines>>>,
     /// Absolute deadline on the injected clock.
     pub deadline: Option<Duration>,
     /// Refuse any operation that can mutate desktop or clipboard state.
