@@ -6,7 +6,7 @@ from pathlib import Path
 import brains
 
 U, D = ctypes.windll.user32, ctypes.windll.dwmapi; U.SetWindowPos.argtypes = [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT]; U.ShowWindow.argtypes = [w.HWND, ctypes.c_int]; U.GetWindow.argtypes, U.GetWindow.restype = [w.HWND, w.UINT], w.HWND; D.DwmGetWindowAttribute.argtypes = [w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD]
-SHORT = "When you have it, reply with only the answer, at most 7 words, no list, no sentence."
+SHORT = "When you have it, reply with only the answer: your one best pick, at most 7 words, no list, no sentence."
 EACH = ctypes.WINFUNCTYPE(ctypes.c_bool, w.HWND, w.LPARAM); MOST = 8
 
 
@@ -52,12 +52,17 @@ def browser():
 
 
 class Hand:
-    def __init__(self, name): self.name, self.hwnd, self.brain, self.said, self.note, self.job = name, None, None, "", "", ""
+    def __init__(self, name): self.name, self.hwnd, self.brain, self.said, self.note, self.missed = name, None, None, "", "", []
+
+
+def plate(s, most=46):
+    """An answer as it fits on its window: the first thing said, cut between words."""
+    s = re.split(r"[;\n]|\. ", s)[0].strip(); return s if len(s) <= most else s[:most].rsplit(" ", 1)[0].rstrip(",:") + "..."
 
 
 class Crew:
     def __init__(self, app): self.app, self.hands, self.turns, self.lock, self.out, self.news = app, {}, Turns(), threading.Lock(), False, False; self.t0 = 0
-    busy = property(lambda s: s.out and any(not h.brain or h.brain.busy for h in s.hands.values()))
+    busy = property(lambda s: s.out and any(not h.brain or h.brain.busy for h in list(s.hands.values())))
 
     def send(self, jobs):
         """New names get a window and a session, known names get their new job. Comes back at once."""
@@ -76,7 +81,7 @@ class Crew:
 
     def open(self, jobs):
         with self.lock:
-            place = dict(zip(self.hands, self.boxes(len(self.hands)))); seen = []
+            place = dict(zip(list(self.hands), self.boxes(len(self.hands)))); seen = []
             for h in list(self.hands.values()):
                 if h.hwnd: seen.append({"name": h.name, "rect": put(h.hwnd, *place[h.name])})
             seen and self.app.put("hands", seen)
@@ -106,16 +111,17 @@ class Crew:
         def show(kind, v):
             if h.name not in self.hands: return
             if kind == "acts": h.note = "acted"; h.said and self.app.put("hand", {"name": h.name, "said": ""}); h.said = ""; self.app.log("hand", f"{h.name}: {self.app.plain(v)}")
-            elif kind == "says" and h.brain: self.news = True; h.said = re.sub(r"[*`\n]+", " ", v).strip(" ."); self.app.put("hand", {"name": h.name, "said": h.said}); self.app.log("DONE", f"{h.name}: {h.said}"); self.check()
-            elif kind == "idle" and h.brain: self.app.put("hand", {"name": h.name, "said": h.said}) if h.said else None; self.check()
+            elif kind == "says" and h.brain: self.news = True; h.said = re.sub(r"[*`\n]+", " ", v).strip(" ."); self.app.put("hand", {"name": h.name, "said": plate(h.said)}); self.app.log("DONE", f"{h.name}: {h.said}"); self.check()
+            elif kind == "idle" and h.brain: self.app.put("hand", {"name": h.name, "said": plate(h.said)}) if h.said else None; self.check()
             elif kind == "gone": h.said = "stopped working"; self.app.put("hand", {"name": h.name, "said": h.said})
         try: h.brain = brains.Claude(self.app.cfg, show, Path(self.app.a.work) / f"hand-{re.sub(r'[^a-z0-9]', '', h.name.lower())}", self.app.env(), self.app.hands_spec, hand={"name": h.name, "hwnd": h.hwnd, "task": f'The person said: "{self.wish}" Your part: {task} Never ask back, decide yourself. {SHORT}'})
-        except Exception as e: self.app.show("note", f"{h.name}: {str(e)[:80]}")
+        except Exception as e: self.app.show("note", f"{h.name}: {str(e)[:80]}"); return
+        while h.missed: h.brain.tell(h.missed.pop(0))  # what was said while it was starting
 
     def check(self):
         """All done: the main model gets every answer and sums them up for the person."""
         with self.turns.c:
-            if not self.out or self.busy or not all(h.said for h in self.hands.values()): return
+            if not self.out or self.busy or not all(h.said for h in list(self.hands.values())): return
             self.out = False; news, self.news = self.news, False
         if not news: return self.app.mood()  # those words were not for them
         self.app.log("note", f"all {len(self.hands)} hands done in {time.time() - self.t0:.1f} s"); self.app.summed("[hands] Tell the person the outcome in one plain sentence of at most 14 words, no list. " + "; ".join(f"{h.name}: {h.said}" for h in self.hands.values()))
@@ -123,9 +129,9 @@ class Crew:
     def tell(self, text, again=True):
         self.out, self.t0 = True, time.time()
         if text.startswith("[finished]"): text += f" ({SHORT} If it has nothing to do with your part, only a dot.)"
-        for h in self.hands.values(): h.brain and h.brain.tell(text)
+        for h in list(self.hands.values()): h.brain.tell(text) if h.brain else h.missed.append(text)
     def interrupt(self, wave=True):
-        for h in self.hands.values():
+        for h in list(self.hands.values()):
             if h.brain: h.said = ""; h.brain.interrupt()
         self.hands and wave and self.app.put("wave", 0)
     def away(self):

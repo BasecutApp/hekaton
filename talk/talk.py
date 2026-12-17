@@ -182,6 +182,7 @@ class App:
                 q = json.loads(self.rfile.readline())
                 if q.get("key") != app.key: return
                 if "turn" in q:  # held until the other end lets go
+                    if not q["turn"] and app.crew.busy: self.wfile.write(b"out\n"); return
                     me = app.crew.turns.take(); app.put("hand", {"name": q["turn"], "acting": True, **app.crew.place(q)})
                     try: self.wfile.write(b"{}\n"); self.wfile.flush(); self.rfile.read(1)
                     except OSError: pass
@@ -217,6 +218,7 @@ class App:
         if kind in ("partial", "heard"): self.words = v; b.put("caption", (v, self.sub(), True)); b.put("state", "listening")
         elif kind == "acts": b.put("state", "working"); v[0].get("action") == "hands" or self.crew.busy or b.put("caption", (plain(v), ""))
         elif kind == "writing": b.put("caption", (f"Writing it, {v} lines so far", ""))
+        elif kind == "says" and self.crew.busy and len(v.split()) > 14: return  # chatter about the hands, which speak for themselves
         elif kind == "says": b.put("caption", (brief(v), "")); self.words = ""
         elif kind in ("note", "gone"): b.put("caption", (v, ""))
         self.mood()

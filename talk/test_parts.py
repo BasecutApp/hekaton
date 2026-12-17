@@ -105,4 +105,11 @@ ear.m = types.SimpleNamespace(transcribe=full)
 def load(name, device, kind): ear.device = device; ear.m = types.SimpleNamespace(transcribe=lambda *a, **k: ([types.SimpleNamespace(text=" Save it. ", no_speech_prob=0)], None))
 ear.load = load; assert ear(np.zeros(talk.RATE, np.float32)) == "Save it." and ear.device == "cpu" and "processor" in notes[0][1], notes
 assert talk.brief("One two. " * 20).endswith("two.") and len(talk.brief("One two. " * 20).split()) <= 26 and talk.brief("Short one.") == "Short one."
+import crew
+assert crew.plate("The Gage 4.6 American; Purple Pig 4.6") == "The Gage 4.6 American" and len(crew.plate("word " * 30)) <= 49 and crew.plate("$4.60 at Joe's") == "$4.60 at Joe's"
+class Still:
+    def __init__(self): self.got = []
+    def tell(self, t): self.got.append(t); c.hands.setdefault(f"new{len(c.hands)}", crew.Hand("new")) if len(c.hands) < 5 else None
+c = crew.Crew(None); h = c.hands["a"] = crew.Hand("a"); h.brain = Still(); late = c.hands["b"] = crew.Hand("b"); c.tell("[talking] hi")
+assert h.brain.got == ["[talking] hi"] and late.missed == ["[talking] hi"], "words must reach every hand, also while a new one is added"
 print("all parts pass")

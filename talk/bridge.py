@@ -22,9 +22,9 @@ def ask_app(**q):
 class Turn:
     """Our turn with the one mouse. It ends with `give`, or by itself when this program ends."""
     def __init__(self, name, act=""):
-        self.s = None; port = os.environ.get("TALK_PORT")
+        self.s, self.out = None, False; port = os.environ.get("TALK_PORT")
         if not port: return
-        self.s = socket.create_connection(("127.0.0.1", int(port)), 5); self.s.settimeout(90); self.s.sendall((json.dumps({"key": os.environ["TALK_KEY"], "turn": name, "act": act}) + "\n").encode()); self.s.recv(64)
+        self.s = socket.create_connection(("127.0.0.1", int(port)), 5); self.s.settimeout(90); self.s.sendall((json.dumps({"key": os.environ["TALK_KEY"], "turn": name, "act": act}) + "\n").encode()); self.out = b"out" in self.s.recv(64)  # out: the hands have the screen
     def give(self):
         s, self.s = self.s, None
         if s: s.close()
@@ -138,7 +138,7 @@ def main(session, server):
             hit = risky(a); spots = [s.get("coordinate") or s["at"] for s in steps_in(a) if s.get("action") in ("left_click", "double_click") and len(s.get("coordinate") or s.get("at") or ()) == 2][:6]
             if name == "computer" and not hit: hit = next((labels[k] for s in steps_in(a) if s.get("action") == "press" and RISK.match(labels.get(k := str(s.get("text")), ""))), None)
             if name == "computer" and not hit and spots and os.environ.get("TALK_PORT"):  # a click by place: see what is there first
-                t = Turn(hand)
+                t = Turn(hand, "look")
                 try: hit = next((n[:40] for n in (named(place, c) for c in spots) if len(n) < 40 and RISK.match(n)), None)
                 except Exception: pass  # an app that tells nothing about itself
                 finally: t.give()
@@ -153,6 +153,7 @@ def main(session, server):
                     if x.get("action") in ("wait", "wait_for_text"): x["duration" if x["action"] == "wait" else "timeout"] = 0.6
             t = Turn(hand, next((x.get("action") for x in (a.get("actions") or [a]) if isinstance(x, dict)), ""))
             if i in dead: return t.give()  # cut off while it stood in line
+            if t.out: t.give(); return text(i, "Not done: your hands have the screen now. Give this part to a hand with the hands tool, or reply with a single dot and wait for their answers.", True)
             held[i] = t
         down(m)
 

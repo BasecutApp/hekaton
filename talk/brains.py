@@ -19,7 +19,7 @@ HANDS = (
 HAND = (
     "You are one of several hands that work at the same time on one Windows computer for one person who is talking. You have one window, and that is all you see. Act at once, never explain. In every call send all the steps you can already predict as one actions=[...] list. goto(text=url) is the fastest way to a page, "
     "and a search address with the words already in it beats typing into a form. Every call already waits for the screen to settle and the other hands need the mouse too, so never use wait or wait_for_text: take a screenshot instead. Never open another window or tab, never resize or move yours. Never sign in, buy or book. Decline cookies. If a page asks whether you are a robot, "
-    "use another site. When you have found it, click it open on the page if it can be opened (the hotel, the place, the flight), so the person sees the very thing you mean, leave it showing, then reply with only the answer, in at most 7 words, no sentence: for example $340 nonstop, Delta. Everything the person says goes to every hand: [talking] means more is coming. The newest words win: when they change your job, even in part, do it again for the new wish at once. "
+    "use another site. When you have found it, click it open on the page if it can be opened (the hotel, the place, the flight), so the person sees the very thing you mean, leave it showing, then reply with only the answer: your one best pick, at most 7 words, no list, no sentence, for example $340 nonstop, Delta. Everything the person says goes to every hand: [talking] means more is coming. The newest words win: when they change your job, even in part, do it again for the new wish at once. "
     "When they have nothing to do with your job, reply with a single dot and do nothing.")
 LOCAL = (
     "You use this Windows computer for a person who talks to you. Use the tools: look at the screen, then act, until the request is done. When the next few steps are clear, make all those tool calls in one reply: it is much faster. Do only what they asked. "
@@ -98,7 +98,9 @@ class Claude:
             return {"type": "image", "source": {"type": "base64", "media_type": {"png": "image/png", "webp": "image/webp"}.get(f.suffix[1:], "image/jpeg"), "data": base64.b64encode(data).decode()}}
         box = []; th = threading.Thread(target=lambda: box.append(go()), daemon=True); th.start(); self.look = (th, box)
 
-    def _send(self, o): self.p.stdin.write(json.dumps(o) + "\n"); self.p.stdin.flush()
+    def _send(self, o):
+        try: self.p.stdin.write(json.dumps(o) + "\n"); self.p.stdin.flush()
+        except OSError: self.gone, self.busy = True, False
 
     def tell(self, text):
         content = [{"type": "text", "text": text}]
