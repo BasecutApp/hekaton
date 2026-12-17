@@ -81,11 +81,11 @@ class Touch(QWidget):
 
 
 def fit(image, s):
-    """The thing at the middle of a small picture: the word, icon or label there, told apart from what is around it. x, y, w, h or None."""
+    """The thing at the middle of a small picture: the word, icon or label there, told apart from what is around it. x, y, w, h. 0: nothing is there. None: something too big to hold."""
     g = image.astype(np.int32); H, W = g.shape[:2]; cy, cx = H // 2, W // 2; near = g[max(0, cy - int(13 * s)):cy + int(13 * s), max(0, cx - int(34 * s)):cx + int(34 * s)].reshape(-1, 3); v, n = np.unique(near // 12, axis=0, return_counts=True); back = v[n.argmax()] * 12 + 6; ink = np.abs(g - back).max(2) > 46; ys, xs = np.nonzero(ink)
-    if not len(xs): return None
+    if not len(xs): return 0
     i = (((xs - cx) / 1.6) ** 2 + (ys - cy) ** 2).argmin()
-    if abs(xs[i] - cx) > 26 * s or abs(ys[i] - cy) > 16 * s: return None
+    if abs(xs[i] - cx) > 26 * s or abs(ys[i] - cy) > 16 * s: return 0
     gx, gy = max(2, round(4.2 * s)), max(1, round(1.6 * s)); wide = ink.copy()
     for k in range(1, gx + 1): wide[:, k:] |= ink[:, :-k]; wide[:, :-k] |= ink[:, k:]
     tall = wide.copy()
@@ -135,7 +135,9 @@ class Bar:
         if self.wide.isVisible(): self.wide.update() if c.moving else self.wide.hide()
 
     def handle(self, kind, v):
-        if kind == "mark": v = [self.found(m) for m in v]
+        if kind == "mark":
+            v, back = v; v = [self.found(m) for m in v]; back.put([i for i, m in enumerate(v) if not m]); v = [m for m in v if m]
+            if not v: return
         if kind == "question" and v: v = {k: x for k, x in v.items() if k != "until"} | ({"left": v["until"] - time.time()} if v.get("until") else {}); self.touch.setVisible(True)
         t = self.now(); self.file and self.note(t, kind, v); self.scene.handle(kind, v, t)
         if kind == "shown": self.touch.setVisible(v); (self.low.raise_(), self.touch.raise_()) if v else None
@@ -148,7 +150,9 @@ class Bar:
         if abs(ax - bx) > 10 and abs(ay - by) > 8: x, y, W, H = min(ax, bx), min(ay, by), abs(ax - bx), abs(ay - by)
         else:
             W, H = round(360 * s), round(110 * s); x0, y0 = ax - W // 2, ay - H // 2; im = self.grab.grabWindow(0, x0, y0, W, H).toImage().convertToFormat(QImage.Format.Format_RGB32); r = None
-            if im.width() == W and im.height() == H: r = fit(np.frombuffer(im.constBits(), np.uint8).reshape(H, im.bytesPerLine() // 4, 4)[:, :W, :3], s)
+            if im.width() == W and im.height() == H:
+                r = fit(np.frombuffer(im.constBits(), np.uint8).reshape(H, im.bytesPerLine() // 4, 4)[:, :W, :3], s)
+                if r == 0: return None  # nothing at all is there
             x, y, W, H = (x0 + r[0], y0 + r[1], r[2], r[3]) if r else (ax - 26 * s, ay - 12 * s, 52 * s, 24 * s)
         if kind in ("arrow", "underline"): return {"kind": "underline", "line": [[x - 4 * s, y + H + 5 * s], [x + W + 4 * s, y + H + 5 * s]], "rect": [x, y, W, H + 6 * s], "note": note}
         return {"kind": kind, "rect": [x, y, W, H], "note": note}

@@ -2,8 +2,8 @@
 import ctypes, json, os, re, socket, subprocess, sys, threading
 
 RISK = re.compile(r"^\W*(send|send now|delete|delete forever|buy|buy now|pay|pay now|post|publish|submit|place order|place your order|order now|checkout|check out|transfer|empty trash|discard)\b", re.I)
-SHOW = {"name": "show", "description": "Draw marks on the person's real screen to point things out. Use it when they ask where something is or how to do something, or to mark something. One call draws up to 6 marks in order, and two or more get numbers, so a how-to is one call with a mark per step. coordinate=[x,y] is the middle of the thing, as a pixel of the last picture from `computer`: the mark fits itself around the word, icon or button there, so aim at its middle. Only for a bigger area also give to=[x,y]: coordinate is then one corner and `to` the opposite one. An arrow goes from coordinate to `to`. note: at most 6 words. Marks fade after 11 s.",
-        "inputSchema": {"type": "object", "properties": {"marks": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["ring", "box", "arrow", "underline"]}, "coordinate": {"type": "array", "items": {"type": "integer"}}, "to": {"type": "array", "items": {"type": "integer"}}, "note": {"type": "string"}}, "required": ["kind", "coordinate"]}}}, "required": ["marks"]}}
+SHOW = {"name": "show", "description": "Draw marks on the person's real screen to point things out. Use it when they ask where something is or how to do something, or to mark something. One call draws up to 6 marks in order, and two or more get numbers, so a how-to is one call with a mark per step. Mark only things you can see on the screen now. text: the exact words written on the thing, always give it when there are any, it is how the mark finds it. coordinate=[x,y] is the middle of the thing, as a pixel of the last picture from `computer`. The mark fits itself around the word, icon or button there. Only for a bigger area also give to=[x,y]: coordinate is then one corner and `to` the opposite one. An arrow goes from coordinate to `to`. note: at most 6 words. Marks fade after 11 s.",
+        "inputSchema": {"type": "object", "properties": {"marks": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["ring", "box", "arrow", "underline"]}, "coordinate": {"type": "array", "items": {"type": "integer"}}, "text": {"type": "string"}, "to": {"type": "array", "items": {"type": "integer"}}, "note": {"type": "string"}}, "required": ["kind", "coordinate"]}}}, "required": ["marks"]}}
 HANDS = {"name": "hands", "description": "Send out several hands that work at the same time, each in its own window, when a request has 2 to 8 parts that do not need each other: plan a trip, compare shops, look things up in several places. They hear the person themselves and show their own answers. Call it again with a name that is out to give that hand a new job.",
          "inputSchema": {"type": "object", "properties": {"jobs": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object", "properties": {"name": {"type": "string", "description": "one plain word for the part, for example Flights"}, "open": {"type": "string", "description": "the web address that gets it closest to the answer, or the name of a program"}, "task": {"type": "string", "description": "one sentence with everything this hand needs to know, real dates included"}}, "required": ["name", "open", "task"]}}}, "required": ["jobs"]}}
 REMEMBER = {"name": "remember", "description": "Keep one short fact or wish for next time. Only when the person asks you to remember something.", "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}
@@ -45,6 +45,16 @@ def point(hekaton, session, xy):
     ctypes.windll.user32.GetCursorPos(ctypes.byref(p)); ctypes.windll.user32.SetCursorPos(was.x, was.y); return [p.x, p.y]
 
 
+def words_at(hekaton, session, marks):
+    """Where the words on each marked thing really are, as pixels of the last picture: Hekaton reads them off the screen, and the one nearest to the model's own aim counts."""
+    want = [str(m.get("text") or "").strip() for m in marks]; steps = [{"action": "find_text", "text": t} for t in dict.fromkeys(filter(None, want))]
+    if not steps: return [None] * len(marks)
+    r = subprocess.run([hekaton, "hk", "computer", f"actions={json.dumps(steps)}", f"session_id={session}", "shot=false"], capture_output=True, text=True, encoding="utf-8", creationflags=QUIET); flat = lambda s: re.sub(r"[^a-z0-9]+", "", s.lower())
+    spots = [(flat(a or b), int(x), int(y)) for a, b, x, y in re.findall(r"(?:<- '([^'\n]+)' itself|([^\n@|]+?)) @\[(\d+), ?(\d+)\]", r.stdout)]; out = []
+    for m, t in zip(marks, want): x, y = m["coordinate"][:2]; near = [(abs(a - x) + abs(b - y), [a, b]) for n, a, b in spots if t and n == flat(t)]; out.append(min(near)[1] if near else None)
+    return out
+
+
 def main(session, server):
     ctypes.windll.shcore.SetProcessDpiAwareness(2); hekaton = server[0]; hand, hwnd, held, dead = os.environ.get("TALK_HAND", ""), os.environ.get("TALK_HWND"), {}, set()
     p = subprocess.Popen(server, stdin=subprocess.PIPE, stdout=subprocess.PIPE); lock, inlock, lists = threading.Lock(), threading.Lock(), set()
@@ -77,9 +87,10 @@ def main(session, server):
             if name == "show":
                 t = Turn(hand); marks = []
                 try:
-                    for k in (a.get("marks") or [a])[:6]: one = point(hekaton, session, k["coordinate"]); marks.append({"kind": k.get("kind", "ring"), "a": one, "b": point(hekaton, session, k["to"]) if k.get("to") else one, "note": str(k.get("note") or "")[:60]})
+                    asked = (a.get("marks") or [a])[:6]
+                    for k, at in zip(asked, words_at(hekaton, session, asked)): one = point(hekaton, session, at or k["coordinate"]); marks.append({"kind": k.get("kind", "ring"), "a": one, "b": point(hekaton, session, k["to"]) if k.get("to") and not at else one, "note": re.sub(r"^\W*\d+[.):]\s*", "", str(k.get("note") or ""))[:60]})
                 finally: t.give()
-                ask_app(mark=marks); return text(i, "drawn")
+                bad = ask_app(mark=marks).get("empty") or []; return text(i, f"drawn{', except mark ' + ', '.join(str(n + 1) for n in bad) + ': nothing is there. Zoom in, then aim again' if bad else ''}", bool(bad))
             if name == "hands": return text(i, ask_app(hands=a["jobs"]).get("told", "no hands here: do it yourself"))
             hit = risky(a)
             if hit and ask_app(hold=hit).get("no"): return text(i, f"not run: the person said stop before \"{hit}\" was pressed", True)

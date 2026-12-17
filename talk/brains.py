@@ -11,7 +11,7 @@ SYSTEM = (
     "means more is coming: carry out right away every part that is already clear, do not wait. If a piece gives you nothing to do yet, reply with a single dot. Press save, send, buy, "
     "submit or delete only after [finished], and only if their own words asked for exactly that. Words that arrive while you work are corrections or additions: the newest words win, so "
     "change course at once and, without asking, put right what you already did that they make wrong. If the words are clearly not meant for you, reply with a single dot. Every call already waits for the screen to settle, so add no "
-    "waits. When something fails, try another way or say what is wrong. When they ask where something is or how to do something, mark it with show and answer in one short sentence. After "
+    "waits. When something fails, try another way or say what is wrong. When they ask where something is or how to do something, mark it with show, once, and answer in one short sentence, never a list. After "
     "[finished], do what is left, then reply in at most 12 words: what is done, or what is missing.")
 HANDS = (
     " When a request has separate parts that can go on at the same time, such as planning a trip, comparing shops or looking things up in several places, use hands: one job for each thing they named and no extras, with every detail and real dates in it, and the best web address to start from. Do it as soon as the request is clear, "
@@ -83,7 +83,7 @@ class Claude:
         """Called the moment someone starts to talk: a fresh picture is ready before the first words are, which saves a reply."""
         if not self.real or self.busy: return
         def go():
-            t = time.time(); r = subprocess.run([str(HEKATON), "hk", "computer", "action=screenshot", f"session_id={self.session}"], capture_output=True, text=True, encoding="utf-8",
+            t = time.time(); r = subprocess.run([str(HEKATON), "hk", "computer", "action=screenshot", "shot_long=1440", f"session_id={self.session}"], capture_output=True, text=True, encoding="utf-8",
                                                 env={**os.environ, **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {})}, creationflags=QUIET)
             f = next((Path(m) for m in re.findall(r"[A-Za-z]:[^\n\"]+?\.(?:png|jpe?g|webp)", r.stdout) if Path(m).is_file()), None)
             if not f: return None

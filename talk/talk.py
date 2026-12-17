@@ -36,6 +36,11 @@ def plain(steps):
     return VERB.get(a, a.replace("_", " ").capitalize()) + (f" {t}" if t else "")
 
 
+def brief(text, most=26):
+    """What fits on the bar: whole sentences from the start, as many as fit."""
+    w = text.split(); s = " ".join(w[:most]); end = max(s.rfind(c) for c in ".!?"); return s if len(w) <= most else s[:end + 1] if end > 20 else s + "..."
+
+
 class Ear:
     """Turns sound into words. Uses the graphics card when it has room and moves to the processor when it does not."""
     def __init__(self, where, show):
@@ -209,7 +214,7 @@ class App:
         if kind == "loud": return b.put("loud", v)
         if kind in ("partial", "heard"): self.words = v; b.put("caption", (v, self.sub(), True)); b.put("state", "listening")
         elif kind == "acts": b.put("state", "working"); v[0].get("action") == "hands" or self.crew.busy or b.put("caption", (plain(v), ""))
-        elif kind == "says": b.put("caption", (v[:200], "")); self.words = ""
+        elif kind == "says": b.put("caption", (brief(v), "")); self.words = ""
         elif kind in ("note", "gone"): b.put("caption", (v, ""))
         self.mood()
 
@@ -219,7 +224,10 @@ class App:
     # what the bridge asks
     def asked(self, q):
         if "remember" in q: self.cfg["memory"] = (self.cfg["memory"] + "\n" + q["remember"]).strip()[-2000:]; self.save(); return {}
-        if "mark" in q: self.marked += 1; self.bar and self.bar.put("mark", q["mark"]); self.log("mark", str(q["mark"])); return {}
+        if "mark" in q:
+            self.marked += 1; self.log("mark", str(q["mark"])); back = queue.Queue(); self.put("mark", (q["mark"], back))
+            try: return {"empty": back.get(timeout=3)} if self.bar else {}
+            except queue.Empty: return {}
         if q.get("paused") and time.time() < self.turning: return {}
         if q.get("paused") and not self.stopped: self.stopped = True; self.show("note", 'Stopped. Say "go on", or type.'); return {}
         if "hands" in q: return {"told": self.crew.send(q["hands"])}

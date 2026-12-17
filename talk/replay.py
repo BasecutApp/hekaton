@@ -37,5 +37,5 @@ def film(path, size, fps):
 
 if __name__ == "__main__":
     from scene import Scene
-    a = argparse.ArgumentParser(); a.add_argument("film"); a.add_argument("events"); a.add_argument("out"); a.add_argument("--size"); a.add_argument("--from", dest="a", type=float, default=0); a.add_argument("--to", dest="b", type=float, default=1e9); a = a.parse_args()
-    e = [json.loads(x) for x in Path(a.events).read_text(encoding="utf-8").splitlines()]; head = e[0][2]; w, h = head["screen"]; render(film(a.film, (w, h), 60), Scene(head["area"], head["scale"], head["home"]), e[1:], a.out, (w, h), shrink=a.size and tuple(map(int, a.size.split("x"))), start=a.a, stop=a.b)
+    a = argparse.ArgumentParser(); a.add_argument("film"); a.add_argument("events"); a.add_argument("out"); a.add_argument("--size"); a.add_argument("--offset", type=float, default=0, help="seconds from the start of the film to the start of the record"); a.add_argument("--from", dest="a", type=float, default=0); a.add_argument("--to", dest="b", type=float, default=1e9); a = a.parse_args()
+    e = [json.loads(x) for x in Path(a.events).read_text(encoding="utf-8").splitlines()]; head = e[0][2]; w, h = head["screen"]; render(film(a.film, (w, h), 60), Scene(head["area"], head["scale"], head["home"]), [[t + a.offset, k, v] for t, k, v in e[1:]], a.out, (w, h), shrink=a.size and tuple(map(int, a.size.split("x"))), start=a.a, stop=a.b)

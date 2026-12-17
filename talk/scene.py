@@ -34,7 +34,13 @@ class Scene:
         elif kind == "shown": self.shown = v; self.marks = self.marks if v else []
         elif kind == "typing": self.typing = v; self.at = t
         elif kind == "question": self.question = v and {**v, "born": t, "end": t + v["left"] if v.get("left") else None}; self.at = t; self.caption(v["text"] if v else "", "", t)
-        elif kind == "mark": self.marks += [{**m, "born": t + i * .55, "gone": None, "n": i + 1 if len(v) > 1 else 0} for i, m in enumerate(v)]; self.place()
+        elif kind == "mark":  # marks add up while one question is answered; the same thing marked twice stays one mark
+            old = [m for m in self.marks if not m["gone"]]; fresh = 0
+            for i, m in enumerate(v):
+                was = next((o for o in old if all(abs(p - q) < 14 for p, q in zip(o["rect"], m["rect"]))), None)
+                if was: was["more"] = t
+                else: self.marks.append({**m, "born": t + fresh * .55, "gone": None, "n": 0}); fresh += 1
+            on = [m for m in self.marks if not m["gone"]]; [m.update(n=i + 1) or m.pop("spot", None) for i, m in enumerate(on)] if len(on) > 1 else None; self.place()
         elif kind == "clear": [m.update(gone=t) for m in self.marks if t - m["born"] >= v and not m["gone"]]
         elif kind == "hands": [h.__setattr__("gone", t) for n, h in self.hands.items() if n not in {x["name"] for x in v}]; self.hands.update({x["name"]: Hand(x["name"], x["rect"], self.home, t + i * .09) for i, x in enumerate(v) if x["name"] not in self.hands or self.hands[x["name"]].gone}); [self.hands[x["name"]].move(x["rect"]) for x in v]
         elif kind == "hand" and v["name"] in self.hands:
@@ -56,7 +62,7 @@ class Scene:
             x, y, w, h = m["rect"]; tw = words(m["note"], 17 * s)[0][0] if m["note"] else 0; pw, ph = tw + (30 + (30 if m["n"] else 0)) * s, 38 * s; g = 30 * s
             if not m["note"]: pw = 38 * s if m["n"] else 0
             if not pw: continue
-            c = [(x + w + g, y + h / 2 - ph / 2), (x + w + g * .8, y + h + g * .55), (x + w / 2 - pw / 2, y + h + g), (x - g - pw, y + h / 2 - ph / 2), (x + w / 2 - pw / 2, y - g - ph), (x + w + g * .8, y - g * .55 - ph), (x - g * .8 - pw, y + h + g * .55)]
+            c = [(x + w / 2 - 18 * s, y + h + g * .9), (x + w + g * .8, y + h + g * .55), (x + w + g, y + h / 2 - ph / 2), (x + w / 2 - pw / 2, y + h + g), (x - g - pw, y + h / 2 - ph / 2), (x + w / 2 - pw / 2, y - g - ph), (x + w + g * .8, y - g * .55 - ph), (x - g * .8 - pw, y + h + g * .55)]
             def cost(p): r = (*p, pw, ph); return sum(inside(r, q, 10 * s) for q in taken) * 3 + inside(r, bar) * 2 + 9 * (p[0] < ax + 8 or p[1] < ay + 8 or p[0] + pw > ax + aw - 8 or p[1] + ph > ay + ah - 8)
             m["spot"] = (*min(c, key=cost), pw, ph); taken.append(m["spot"])
 
@@ -75,7 +81,7 @@ class Scene:
         two = up and len(self.lines) > 1; self.w.to, self.h.to = full, ((150 if two else 126) if up and (self.typing or self.question) else 100 if two else 72 if up else 64) * s; self.w.step(dt); self.h.step(dt); self.size.to = 1 if up else .62; self.size.step(dt)
         self.marks = [m for m in self.marks if not (m["gone"] and t - m["gone"] > .5)]
         for m in self.marks:
-            if not m["gone"] and t - m["born"] > 11: m["gone"] = t
+            if not m["gone"] and t - max(m["born"], m.get("more", 0)) > 11: m["gone"] = t
         for h in self.hands.values(): h.x.step(dt); h.y.step(dt); h.live.to = 1 if h.acting and not h.gone else 0; h.live.step(dt)
         self.hands = {n: h for n, h in self.hands.items() if not (h.gone and t - h.gone > .7)}
 

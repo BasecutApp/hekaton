@@ -104,4 +104,5 @@ def full(*a, **k): raise RuntimeError("CUDA failed with error out of memory")
 ear.m = types.SimpleNamespace(transcribe=full)
 def load(name, device, kind): ear.device = device; ear.m = types.SimpleNamespace(transcribe=lambda *a, **k: ([types.SimpleNamespace(text=" Save it. ", no_speech_prob=0)], None))
 ear.load = load; assert ear(np.zeros(talk.RATE, np.float32)) == "Save it." and ear.device == "cpu" and "processor" in notes[0][1], notes
+assert talk.brief("One two. " * 20).endswith("two.") and len(talk.brief("One two. " * 20).split()) <= 26 and talk.brief("Short one.") == "Short one."
 print("all parts pass")
