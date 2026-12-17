@@ -15,7 +15,10 @@
 //!      read back from the focused box. A 40 character address took about 0.9 s key by key and takes
 //!      about 0.15 s this way. If the box shows the text, done. If it shows only the start of it (a
 //!      dropped tail), the rest is typed key by key. If it shows something else, the text is left and
-//!      the note says so. A password box is never read back (the backend hides its value).
+//!      the note says so. A password box is never read back (the backend hides its value). When the
+//!      focus has left the box (the page took the text and moved on) there is nothing to read back:
+//!      2026-12-17, 14 to 21 of 62 typed texts per race run waited 0.42 s here, reading the web
+//!      page's address as "the box", and ended in a warning about text that had landed.
 //!   3. Text over `paste_over`: pasted with the owner's clipboard put back, as before.
 //!
 //! Dropdowns, calculators and every non-browser app keep path 1 or 3; nothing here widens them.
@@ -27,7 +30,7 @@ use std::fmt;
 use std::thread;
 use std::time::Duration;
 
-use crate::backend::{Backend, BackendError, InputGuard, no_guard};
+use crate::backend::{Backend, BackendError, Element, InputGuard, no_guard};
 use crate::destructive::{DestructiveAction, Policy};
 use crate::keys::{Key, Platform};
 
@@ -100,6 +103,8 @@ pub enum TypeOutcome {
     BurstRepaired,
     /// Sent in bursts and the box shows something else; nothing was typed again.
     BurstUnconfirmed,
+    /// Sent in bursts, and the keyboard focus has left the box since: the page moved on.
+    MovedOn,
 }
 
 impl TypeOutcome {
@@ -114,6 +119,7 @@ impl TypeOutcome {
             TypeOutcome::BurstUnconfirmed => {
                 " (the box does not show this text; screenshot to check it)"
             }
+            TypeOutcome::MovedOn => " (the focus then left this box)",
         }
     }
 }
@@ -224,12 +230,14 @@ fn type_with_separators(
     Ok(outcome)
 }
 
+/// The element with the keyboard focus.
+fn focused(backend: &dyn Backend) -> Option<Element> {
+    backend.focused_element().ok().flatten()
+}
+
 /// What the focused box holds, when it shows a value and is not a password box.
 fn focused_value(backend: &dyn Backend) -> Option<String> {
-    backend
-        .focused_element()
-        .ok()
-        .flatten()
+    focused(backend)
         .filter(|e| !e.password)
         .and_then(|e| e.value)
 }
@@ -269,6 +277,7 @@ fn type_in_bursts(
     chunk: usize,
     guard: InputGuard<'_>,
 ) -> Result<TypeOutcome, TypeError> {
+    let target = focused(backend).map(|e| e.id);
     let chars: Vec<char> = text.chars().collect();
     for part in chars.chunks(chunk.max(1)) {
         guard()?;
@@ -276,22 +285,31 @@ fn type_in_bursts(
         backend.type_text(&burst, guard)?;
         thread::sleep(BURST_GAP);
     }
-    // A box that shows no value (or a password box) cannot be checked: the text went in as it always did.
-    let Some(mut got) = focused_value(backend) else {
-        return Ok(TypeOutcome::Typed);
-    };
     let mut waited = Duration::ZERO;
-    while !got.contains(text) && waited < BURST_PATIENCE {
-        thread::sleep(PASTE_POLL);
-        waited += PASTE_POLL;
-        let Some(again) = focused_value(backend) else {
+    let got = loop {
+        let now = focused(backend);
+        let moved = match (&target, &now) {
+            (Some(was), Some(is)) => *was != is.id,
+            _ => false,
+        };
+        // A box that shows no value (or a password box) cannot be checked: the text went in as it
+        // always did.
+        let shown = now.filter(|e| !e.password).and_then(|e| e.value);
+        if shown.as_deref().is_some_and(|v| v.contains(text)) {
+            return Ok(TypeOutcome::Typed);
+        }
+        if moved {
+            return Ok(TypeOutcome::MovedOn);
+        }
+        let Some(shown) = shown else {
             return Ok(TypeOutcome::Typed);
         };
-        got = again;
-    }
-    if got.contains(text) {
-        return Ok(TypeOutcome::Typed);
-    }
+        if waited >= BURST_PATIENCE {
+            break shown;
+        }
+        thread::sleep(PASTE_POLL);
+        waited += PASTE_POLL;
+    };
     match landed_prefix(&got, text) {
         Some(at) => {
             guard()?;
@@ -808,6 +826,49 @@ mod tests {
             "https://example.com",
             "typed once only"
         );
+    }
+
+    /// Types with a guard that hands the focus to `then` once some of the text has gone in.
+    fn focus_leaves_for(then: crate::backend::Element) -> (TypeOutcome, Duration, String) {
+        let backend = FakeBackend::new();
+        backend.set_focused(Some(text_box("")));
+        let guard = || {
+            if !backend.typed_text().is_empty() {
+                backend.set_focused(Some(then.clone()));
+            }
+            Ok(())
+        };
+        let t0 = std::time::Instant::now();
+        let out = type_text_guarded(&backend, OFF, "https://example.com", &burst_opts(), &guard);
+        (out.unwrap(), t0.elapsed(), backend.typed_text())
+    }
+
+    // 2026-12-17 race logs: the page took the text and gave the focus to the next thing; the read
+    // back then waited its full 0.4 s on the web page's address and warned about nothing.
+    #[test]
+    fn when_the_focus_leaves_the_box_the_read_back_ends_at_once() {
+        let mut page = crate::backend::Element::new("page", crate::backend::Role::Document, "Shop");
+        page.value = Some("http://127.0.0.1/next".into());
+        let (out, took, typed) = focus_leaves_for(page);
+        assert_eq!(out, TypeOutcome::MovedOn);
+        assert_eq!(out.note_suffix(), " (the focus then left this box)");
+        assert!(took < BURST_PATIENCE, "{took:?}");
+        // and nothing is typed into whatever has the focus now, an empty box included
+        assert_eq!(typed, "https://example.com");
+        let mut next = text_box("");
+        next.id = crate::backend::ElementId("next".into());
+        let (out, _, typed) = focus_leaves_for(next);
+        assert_eq!(out, TypeOutcome::MovedOn);
+        assert_eq!(typed, "https://example.com");
+    }
+
+    // A page that redraws its box under the same text has still taken it.
+    #[test]
+    fn a_redrawn_box_that_shows_the_text_is_plain_typed() {
+        let mut again = text_box("https://example.com");
+        again.id = crate::backend::ElementId("box2".into());
+        let (out, _, _) = focus_leaves_for(again);
+        assert_eq!(out, TypeOutcome::Typed);
     }
 
     #[test]
