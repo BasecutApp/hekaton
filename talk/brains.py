@@ -52,7 +52,7 @@ class Claude:
     def __init__(self, cfg, show, work, env, hands=None, hand=None):
         self.show, self.ready, self.busy, self.look, self.gone, self.last = show, threading.Event(), True, None, False, ""; self.cut = self.fresh = False
         work.mkdir(parents=True, exist_ok=True); self.session, self.real, self.apps = f"{'hand' if hand else 'talk'}-{uuid.uuid4().hex[:8]}", not hands, cfg["apps"]
-        e = {**env, **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {})}
+        e = {**env, "HEKATON_ASK_FIRST": "1", **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {})}
         server = hands or {"command": sys.executable.replace("pythonw", "python"), "args": [str(Path(__file__).with_name("bridge.py")), self.session, str(HEKATON), "mcp"], "env": e}
         (work / "mcp.json").write_text(json.dumps({"mcpServers": {"hands": server}}))
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC", "PYTHON", "VIRTUAL"))}
@@ -123,7 +123,7 @@ class Local:
 
     def __init__(self, cfg, show, work, env, hands=None):
         self.show, self.cfg, self.ready, self.busy, self.inbox, self.halt, self.n, self.gone = show, cfg, threading.Event(), True, queue.Queue(), False, 0, False
-        work.mkdir(parents=True, exist_ok=True); e = {**os.environ, **env, **({"HEKATON_ONLY_APPS": cfg["apps"]} if cfg["apps"] else {})}; cmd = hands and [hands["command"], *hands["args"]]
+        work.mkdir(parents=True, exist_ok=True); e = {**os.environ, **env, "HEKATON_ASK_FIRST": "1", **({"HEKATON_ONLY_APPS": cfg["apps"]} if cfg["apps"] else {})}; cmd = hands and [hands["command"], *hands["args"]]
         if hands: e.update(hands.get("env", {}))
         self.p = subprocess.Popen(cmd or [sys.executable.replace("pythonw", "python"), str(Path(__file__).with_name("bridge.py")), f"talk-{uuid.uuid4().hex[:8]}", str(HEKATON), "mcp", "--profile", cfg.get("local_profile", "simple-vision")],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(work / "err.txt", "w"), env=e, text=True, encoding="utf-8", creationflags=QUIET)

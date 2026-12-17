@@ -237,7 +237,8 @@ class App:
         if q.get("paused") and time.time() < self.turning: return {}
         if q.get("paused") and not self.stopped: self.stopped = True; self.show("note", 'Stopped. Say "go on", or type.'); return {}
         if "hands" in q: return {"told": self.crew.send(q["hands"])}
-        if "hold" in q: return {"no": not self.wait({"text": f'About to press "{q["hold"]}"', "until": time.time() + self.a.hold_for, "yes": "Do it now"}, True)} if self.cfg["countdown"] else {}
+        if "hold" in q or "press" in q:  # rect: the button itself, so the person sees which one
+            return {"no": not self.wait({"text": "About to " + (q.get("press") or f'press "{q["hold"]}"'), "spot": q.get("rect"), "until": time.time() + self.a.hold_for, "yes": "Do it now"}, True)} if self.cfg["countdown"] else {}
         if "ask" in q: return {"yes": self.wait({"text": q["ask"]}, False)}
         return {}
 

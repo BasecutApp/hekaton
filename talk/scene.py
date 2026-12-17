@@ -42,7 +42,7 @@ class Scene:
         elif kind == "caption": self.caption(v[0], v[1], t, *v[2:])
         elif kind == "shown": self.shown = v; self.marks = self.marks if v else []
         elif kind == "typing": self.typing = v; self.at = t
-        elif kind == "question": self.question = v and {**v, "born": t, "end": t + v["left"] if v.get("left") else None}; self.at = t; self.caption(v["text"] if v else "", "", t)
+        elif kind == "question": self.question = v and {**v, "born": t, "end": t + v["left"] if v.get("left") else None}; self.at = t; self.caption(v["text"] if v else "", "", t); self.point(v and v.get("spot"), t)
         elif kind == "mark":  # marks add up while one question is answered; the same thing marked twice stays one mark
             old = [m for m in self.marks if not m["gone"]]; fresh = 0
             for i, m in enumerate(v):
@@ -59,6 +59,11 @@ class Scene:
                 h.said, h.done = v["said"], t if v["said"] else None
         elif kind == "tap": self.taps = [x for x in self.taps if t - x[2] < 1] + [(*v, t)]
         elif kind == "wave": self.wave = t; [(setattr(h, "done", None), setattr(h, "said", "")) for h in self.hands.values()]
+
+    def point(self, rect, t):
+        """A box around the button a question is about, for as long as the question is there."""
+        [m.update(gone=t) for m in self.marks if m.get("asks") and not m["gone"]]
+        if rect: x, y, r, b = rect; self.marks.append({"kind": "box", "rect": [x, y, r - x, b - y], "note": "", "born": t, "gone": None, "n": 0, "asks": True})
 
     def caption(self, text, sub, t, fresh=False):
         new = text.split(); old = self.words; self.words = [(w, old[i][1] if i < len(old) and old[i][0] == w else t + max(0, i - len(old)) * .028) for i, w in enumerate(new)]; self.sub, self.at, self.fresh = sub or "", t, fresh

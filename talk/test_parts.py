@@ -1,7 +1,7 @@
 """Checks without a model, a microphone or the real Hekaton. python test_parts.py"""
 import json, os, queue, subprocess, sys, tempfile, threading, time, types
 from pathlib import Path
-import numpy as np, talk, bridge
+import numpy as np, talk, bridge, legacy
 ran = []; real_run = subprocess.run
 talk.subprocess = types.SimpleNamespace(run=lambda c, **k: ran.append(c[-1]), PIPE=-1)
 A = dict(apps=None, brain=None, ear=None, local_url=None, instructions=None, fresh=True, hands=None, hold_for=.6, wav="x", scene=None, mic=None, mode="live", pause=1.6, work=tempfile.mkdtemp())
@@ -54,11 +54,11 @@ for word, want in ((["stop"], True), (["no"], True), (["yes"], False)):
 app = new(); r, t = asked(app, {"ask": "Press Delete?"}); out, _ = play([[(.5, .1)], [(.45, 0)]], ["Yes."], app); t.join(2); assert r == [{"yes": True}] and F not in "".join(out), (r, out)
 app = new(); app.cfg["countdown"] = False; assert app.asked({"hold": "Send"}) == {}
 app = new(); app.asked({"remember": "the truck is a Tacoma"}); assert "Tacoma" in app.cfg["memory"]; app.asked({"paused": True}); assert app.stopped
-assert [bool(bridge.risky(x)) for x in ({"action": "click_text", "text": "Send"}, {"actions": [{"action": "type", "text": "send it"}, {"action": "click_text", "text": "Delete forever"}]}, {"target": "Buy now"}, {"action": "type", "text": "Send"}, {"action": "click_text", "text": "Sender list"}, {"action": "click_text", "text": "Payments"})] == [True, True, True, False, False, False]
+assert [bool(legacy.risky(x)) for x in ({"action": "click_text", "text": "Send"}, {"actions": [{"action": "type", "text": "send it"}, {"action": "click_text", "text": "Delete forever"}]}, {"target": "Buy now"}, {"action": "type", "text": "Send"}, {"action": "click_text", "text": "Sender list"}, {"action": "click_text", "text": "Payments"})] == [True, True, True, False, False, False]
 # signing up for a class and leaving one cannot simply be undone either: every button of such a page waits, its plain links and lists do not
-for word in ("Enroll", "enrol", "Finish Enrolling", "Finish", "Register", "Drop Classes", "Drop Selected Classes", "Swap", "Swap Classes", "Withdraw", "Confirm", "Yes, drop it", "OK, confirm", "Unenroll", "Complete purchase", "Purchase", "Send now", "Place your order"): assert bridge.risky({"action": "click_text", "text": word}), word
-for word in ("Class Search", "Enrollment Dates", "Enrolled Classes", "My Class Schedule", "Dropbox", "Drop-down menu", "Dropdown", "Registrar", "Confirmation number", "Finished", "Yes", "OK", "Withdrawal policy", "Shopping Cart", "Validate"): assert not bridge.risky({"action": "click_text", "text": word}), word
-assert bridge.risky({"actions": [{"action": "if", "when": "Cart", "steps": [], "else": [{"action": "loop", "steps": [{"action": "click_text", "text": "Drop Classes"}]}]}]}) == "Drop Classes", "also deep inside a rule"
+for word in ("Enroll", "enrol", "Finish Enrolling", "Finish", "Register", "Drop Classes", "Drop Selected Classes", "Swap", "Swap Classes", "Withdraw", "Confirm", "Yes, drop it", "OK, confirm", "Unenroll", "Complete purchase", "Purchase", "Send now", "Place your order"): assert legacy.risky({"action": "click_text", "text": word}), word
+for word in ("Class Search", "Enrollment Dates", "Enrolled Classes", "My Class Schedule", "Dropbox", "Drop-down menu", "Dropdown", "Registrar", "Confirmation number", "Finished", "Yes", "OK", "Withdrawal policy", "Shopping Cart", "Validate"): assert not legacy.risky({"action": "click_text", "text": word}), word
+assert legacy.risky({"actions": [{"action": "if", "when": "Cart", "steps": [], "else": [{"action": "loop", "steps": [{"action": "click_text", "text": "Drop Classes"}]}]}]}) == "Drop Classes", "also deep inside a rule"
 assert talk.plain([{"action": "screenshot"}, {"action": "click_text", "text": "Orders"}]) == "Clicking Orders"
 
 # the bridge, with a small program in Hekaton's place that asks the person a question when told to click "Wipe"
@@ -87,6 +87,30 @@ rpc(6, "tools/call", name="computer", arguments={"action": "click_text", "text":
 rpc(7, "tools/call", name="computer", arguments={"action": "click_text", "text": "Wipe"}); time.sleep(.25); app.answer(False); assert got() == "card True decline"
 rpc(8, "tools/call", name="remember", arguments={"text": "likes Edge"}); assert got() == "kept" and "likes Edge" in app.cfg["memory"]
 p.stdin.close(); p.wait(5)
+# a newer Hekaton asks by itself, at the moment of the press, and says which button and where: the bar shows exactly that, and marks come from where its picture is, with the pointer left alone
+fake.write_text('''import json, sys
+say = lambda o: (sys.stdout.write(json.dumps(o) + "\\n"), sys.stdout.flush())
+for line in sys.stdin:
+    m = json.loads(line); k = m.get("method")
+    if k == "initialize": say({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {"experimental": {"hekaton": {"askFirst": True, "frame": True}}}}})
+    elif k == "tools/call":
+        a = m["params"]["arguments"]; meta = {"_meta": {"hekaton/frame": {"left": -100, "top": 50, "width": 2880, "height": 1800, "scale": .5}}} if "_meta" in m["params"] else {}
+        if len(a.get("actions") or []) == 7: hold = m["id"]; say({"jsonrpc": "2.0", "id": "q", "method": "elicitation/create", "params": {"message": "Click \\"Enroll\\" in msedge.exe", "requestedSchema": {"properties": {"decision": {"enum": ["Allow", "Deny"]}}}, "_meta": {"hekaton/press": {"kind": "irreversible-button", "name": "Enroll", "rect": [300, 400, 380, 430]}}}}); continue
+        said = "'Cart' @[40, 60]" if a.get("actions") else "cursor at [1, 1]" if a.get("action") == "cursor_position" else "did"
+        say({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": said}], **meta}})
+    elif m.get("id") == "q": say({"jsonrpc": "2.0", "id": hold, "result": {"content": [{"type": "text", "text": m["result"]["action"] + " " + str(m["result"].get("content"))}]}})
+''')
+app = new(); env = {**os.environ, "TALK_PORT": str(app.server.server_address[1]), "TALK_KEY": app.key}; marks = []; seen = []
+app.bar = types.SimpleNamespace(put=lambda k, v: (marks.extend(v[0]), v[1].put([])) if k == "mark" else seen.append(v) if k == "question" else None)
+p = subprocess.Popen([sys.executable, str(Path(bridge.__file__)), "s1", sys.executable, str(fake)], stdin=-1, stdout=-1, env=env, text=True)
+rpc(1, "initialize", capabilities={}); got(); seven = [{"action": "left_click", "coordinate": [5, 5]}] * 7
+rpc(2, "tools/call", name="computer", arguments={"actions": seven}); time.sleep(.25); assert (app.question["text"], app.question["spot"]) == ('About to click "Enroll"', [300, 400, 380, 430]), app.question; app.answer(False); assert got().startswith("decline")
+rpc(3, "tools/call", name="computer", arguments={"actions": seven}); assert got() == "accept {'decision': 'Allow'}", "nobody says no: it goes ahead"
+rpc(4, "tools/call", name="show", arguments={"marks": [{"kind": "ring", "coordinate": [38, 58], "text": "Cart"}, {"kind": "arrow", "coordinate": [100, 100], "to": [200, 100]}]}); assert got() == "drawn"
+assert [(m["a"], m["b"]) for m in marks] == [([-20, 170], [-20, 170]), ([100, 250], [300, 250])], marks
+p.stdin.close(); p.wait(5)
+from scene import Scene
+c = Scene((0, 0, 1920, 1040), 1); c.handle("question", {"text": "x", "spot": [300, 400, 380, 430]}, 1.0); assert c.marks[0]["rect"] == [300, 400, 80, 30] and not c.marks[0]["gone"]; c.handle("question", None, 2.0); assert c.marks[0]["gone"] == 2.0
 # a local model: it may not look forever, and a word or a stop lands between two steps of one reply
 import brains
 call = lambda i, name, **a: {"id": f"c{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(a)}}
