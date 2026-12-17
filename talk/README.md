@@ -7,7 +7,7 @@ You can change your mind halfway. Speak up while it works and the newest words w
 ## Start
 
 1. Install Hekaton 0.6.0 or later and run `hekaton acknowledge` once. See the [main page](../README.md#install).
-2. Install Python 3.11 or later from python.org.
+2. Install Python 3.11, 3.12, 3.13 or 3.14 from python.org. One of the speech packages has no build for 3.15 yet. Having 3.15 next to one of these is fine.
 3. Pick the AI. Claude works through [Claude Code](https://code.claude.com), signed in with your own plan. Talk looks for `claude.exe`, so use the Windows installer of Claude Code: a copy installed with npm may not be found. A model on your own PC works through any server that speaks the OpenAI chat format, such as llama.cpp, LM Studio or Ollama.
 4. Get this folder: on the [main page](https://github.com/BasecutApp/hekaton) choose Code > Download ZIP and unzip it. It is not part of the release download.
 5. Open `talk\Start-Talking.cmd`. The first start sets up its Python packages and downloads the speech reader: about 1.6 GB for a graphics card, about 150 MB for the processor.

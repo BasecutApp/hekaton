@@ -57,7 +57,9 @@ jobs:
       # The starter makes its own Python setup. --help then ends the program, so no window opens.
       - name: Run the starter
         shell: cmd
-        run: call talk\Start-Talking.cmd --help < nul
+        run: |
+          py -0
+          call talk\Start-Talking.cmd --help < nul
       - name: Check the setup and run the tests with it
         shell: pwsh
         working-directory: talk
