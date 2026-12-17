@@ -1191,3 +1191,26 @@ fn strip_timings(v: &mut Value) {
         _ => {}
     }
 }
+
+#[test]
+fn a_job_keeps_the_sign_up_until_it_ends_and_a_stop_ends_it_too() {
+    let r = rig();
+    let minute = Some(std::time::Duration::from_secs(60));
+    assert_eq!(r.post("/job", json!({})).status, 200);
+    assert_eq!(
+        r.post("/job", json!({})).status,
+        200,
+        "the heartbeat is the same word"
+    );
+    r.post("/job", json!({"end": true}));
+    assert_eq!(r.fake.jobs(), [minute, minute, None]);
+    r.post("/pause", json!({}));
+    assert_eq!(r.fake.jobs().last(), Some(&None), "a stop takes it down");
+    let said = r.fake.jobs().len();
+    r.post("/job", json!({}));
+    assert_eq!(
+        r.fake.jobs().len(),
+        said,
+        "nothing comes up while it is stopped"
+    );
+}

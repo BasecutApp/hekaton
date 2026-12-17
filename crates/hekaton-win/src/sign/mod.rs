@@ -1,7 +1,11 @@
 //! The "AI is driving" sign and the simple stop (0.5.1).
 //!
-//! While Hekaton acts, and for [`HOLD`] after its last action, the sign shows on the monitor it acts
-//! on, the pointer becomes the Hekaton pointer, and the stop key is listened for. Owner settings
+//! From the first action of a job to its end, the sign shows on the monitor Hekaton acts on, the
+//! pointer becomes the Hekaton pointer, and the stop key is listened for. A program that knows when a job
+//! starts and ends says so ([`Sign::job`], with a heartbeat that runs out); for everyone else a job
+//! is over [`HOLD`] after the last action, or sooner when the person goes back to work. 2026-12-17: at
+//! 1.5 s the sign and the pointer went and came back at 450 of 577 pauses in which a model was
+//! thinking; 99.7% of those pauses are under 10 s. Owner settings
 //! only (`driving_sign`, `driving_cursor`, `stop_key`); a call can never change them.
 //!
 //! What the AI receives does not change:
@@ -19,18 +23,21 @@ mod font;
 mod stop;
 mod view;
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use hekaton_core::backend::{BackendError, BackendResult, DrivingSign, SignLook};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, KillTimer, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
     SetTimer, TranslateMessage, WM_APP, WM_TIMER,
 };
 
+pub(crate) use cursor::{GUARD, guard};
 pub(crate) use stop::OwnPresses;
 
 /// The tag Hekaton puts in `dwExtraInfo` of every key and mouse event it sends ("HEKA"), so the
@@ -38,8 +45,16 @@ pub(crate) use stop::OwnPresses;
 /// (`0xFF5157xx`), so no app takes our input for a pen.
 pub(crate) const OURS: usize = 0x4845_4B41;
 
-/// The sign stays up this long after the last acting step.
-pub(crate) const HOLD: Duration = Duration::from_millis(1500);
+/// With no word about the job, it is over this long after the last acting step.
+pub(crate) const HOLD: Duration = Duration::from_secs(10);
+/// After this long without a step, a person who uses the mouse or keyboard gets the normal pointer back.
+const GRACE: Duration = Duration::from_millis(1500);
+/// How many ticks with the person's own input that takes: a nudge of the mouse is not work.
+const BUSY_TICKS: u32 = 10;
+/// A job that says nothing for this long is over, whatever it said at the start.
+pub(crate) const JOB_MAX: Duration = Duration::from_secs(60);
+/// A stop that is taken back this fast (a program cutting off one call) does not blink the sign.
+const END_AFTER_MS: u64 = 400;
 /// A mouse action this recent puts the sign on the pointer's monitor, else the front window's.
 const MOUSE_RECENT: Duration = Duration::from_secs(3);
 /// The sign thread's timer while the sign is up.
@@ -57,6 +72,13 @@ pub(crate) struct Shared {
     /// Milliseconds since `epoch` of the last mouse action, plus 1 (0 = never).
     mouse_ms: AtomicU64,
     showing: AtomicBool,
+    /// When the running job is over unless it says more, in the same clock (0 = no job).
+    job_ms: AtomicU64,
+    /// When the sign goes down after a stop or the end of a job (0 = no end is near).
+    end_ms: AtomicU64,
+    /// The tick count of Windows at Hekaton's own last input or step.
+    own_tick: AtomicU32,
+    hold: Duration,
     /// Hekaton's own presses of Esc and Pause, for the hotkey stop modes.
     pub(crate) own: Arc<OwnPresses>,
     settings: DrivingSign,
@@ -71,9 +93,43 @@ impl Shared {
     /// and a posted message only when the sign is not up yet.
     pub(crate) fn driving(&self) {
         self.last_ms.store(self.now_ms(), Ordering::Relaxed);
+        self.end_ms.store(0, Ordering::Relaxed);
+        self.sent();
         if !self.showing.swap(true, Ordering::AcqRel) {
             self.post(WM_SHOW, 0, 0);
         }
+    }
+
+    /// A job runs: the sign is up until `left` from now, unless the job says more or ends. `None`: the
+    /// job is over or the person said stop, so the sign goes down and the pointer comes back.
+    pub(crate) fn job(&self, left: Option<Duration>) {
+        let now = self.now_ms();
+        let Some(left) = left else {
+            self.job_ms.store(0, Ordering::Relaxed);
+            self.end_ms.store(now + END_AFTER_MS, Ordering::Relaxed);
+            return;
+        };
+        let left = left.min(JOB_MAX).as_millis() as u64;
+        self.end_ms.store(0, Ordering::Relaxed);
+        self.job_ms.store(now + left, Ordering::Relaxed);
+        if !self.showing.swap(true, Ordering::AcqRel) {
+            self.post(WM_SHOW, 0, 0);
+        }
+    }
+
+    /// Hekaton sends input now, so what Windows counts as the last input is not the person's.
+    pub(crate) fn sent(&self) {
+        // SAFETY: no arguments; the milliseconds since Windows started.
+        self.own_tick
+            .store(unsafe { GetTickCount() }, Ordering::Relaxed);
+    }
+
+    /// Is the sign's work over? `person`: ticks in which the person used the PC since the last step.
+    fn over(&self, person: u32) -> bool {
+        let at = |v: &AtomicU64| v.load(Ordering::Relaxed);
+        let (end, job) = (at(&self.end_ms), at(&self.job_ms));
+        let quiet = self.since_ms(&self.last_ms);
+        over(self.now_ms(), end, job, quiet, self.hold, person)
     }
 
     /// Hekaton moved or clicked the mouse.
@@ -122,6 +178,30 @@ pub(crate) fn arm(
     Ok(())
 }
 
+/// The rule for taking the sign down. `end` and `job` are times like `now` (0 = none), `quiet` is how
+/// long ago the last step was, in ms.
+fn over(now: u64, end: u64, job: u64, quiet: u64, hold: Duration, person: u32) -> bool {
+    if end != 0 {
+        return now >= end;
+    }
+    now >= job
+        && (quiet > hold.as_millis() as u64
+            || (quiet > GRACE.as_millis() as u64 && person >= BUSY_TICKS))
+}
+
+/// When the person last used the mouse or keyboard, as a tick count, if that was after `own` (plus a
+/// little, since Windows stamps our own input a moment after we send it).
+fn person_after(own: u32) -> Option<u32> {
+    let mut info = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `info` is a live struct with its size filled in.
+    let ok = unsafe { GetLastInputInfo(&mut info) }.as_bool();
+    let after = info.dwTime.wrapping_sub(own);
+    (ok && after > 100 && after < u32::MAX / 2).then_some(info.dwTime)
+}
+
 /// The armed sign, if any.
 pub(crate) fn get() -> Option<&'static Arc<Shared>> {
     SIGN.get()
@@ -133,6 +213,15 @@ pub(crate) fn start(
     settings: DrivingSign,
     on_stop: Arc<dyn Fn() + Send + Sync>,
     visual: bool,
+) -> BackendResult<Arc<Shared>> {
+    start_holding(settings, on_stop, visual, HOLD)
+}
+
+fn start_holding(
+    settings: DrivingSign,
+    on_stop: Arc<dyn Fn() + Send + Sync>,
+    visual: bool,
+    hold: Duration,
 ) -> BackendResult<Arc<Shared>> {
     let (tx, rx) = mpsc::channel::<BackendResult<Arc<Shared>>>();
     std::thread::Builder::new()
@@ -152,6 +241,10 @@ pub(crate) fn start(
                 last_ms: AtomicU64::new(0),
                 mouse_ms: AtomicU64::new(0),
                 showing: AtomicBool::new(false),
+                job_ms: AtomicU64::new(0),
+                end_ms: AtomicU64::new(0),
+                own_tick: AtomicU32::new(0),
+                hold,
                 own: own.clone(),
                 settings,
             });
@@ -189,6 +282,8 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
         .then(|| view::View::new(settings.look, settings.stop, !settings.capture_visible));
     let mut timer = 0usize;
     let mut up = false;
+    // how often the person was seen using the PC since Hekaton last did something
+    let (mut person, mut seen, mut step) = (0u32, 0u32, 0u64);
     let mut msg = MSG::default();
     // SAFETY: `msg` is a live MSG; GetMessageW blocks and returns <= 0 to end the loop.
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
@@ -204,6 +299,7 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
                         l.arm();
                     }
                     if use_cursor {
+                        cursor::guard_once();
                         cursor::set();
                     }
                     // SAFETY: a thread timer (no window); WM_TIMER comes to this queue.
@@ -217,7 +313,16 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
                 }
             }
             WM_TIMER if up && msg.wParam.0 == timer => {
-                if shared.since_ms(&shared.last_ms) > HOLD.as_millis() as u64 {
+                let last = shared.last_ms.load(Ordering::Relaxed);
+                if last != step {
+                    (person, step) = (0, last);
+                }
+                if let Some(at) = person_after(shared.own_tick.load(Ordering::Relaxed))
+                    && at != seen
+                {
+                    (person, seen) = (person + 1, at);
+                }
+                if shared.over(person) {
                     // Down: hide, stop listening, pointer back.
                     if let Some(v) = view.as_mut() {
                         v.hide();
@@ -230,13 +335,11 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
                     }
                     // SAFETY: the thread timer this thread set.
                     let _ = unsafe { KillTimer(None, timer) };
-                    up = false;
+                    (up, person) = (false, 0);
                     shared.showing.store(false, Ordering::Release);
                     // A step that came in between the check and the store found `showing` still
                     // true and posted nothing: bring the sign straight back for it.
-                    if shared.since_ms(&shared.last_ms) <= HOLD.as_millis() as u64
-                        && !shared.showing.swap(true, Ordering::AcqRel)
-                    {
+                    if !shared.over(0) && !shared.showing.swap(true, Ordering::AcqRel) {
                         shared.post(WM_SHOW, 0, 0);
                     }
                 } else if let Some(v) = view.as_mut() {
@@ -679,31 +782,80 @@ mod tests {
         assert!(click < Duration::from_millis(1), "click {click:?}");
     }
 
+    fn held(hold_ms: u64) -> Arc<Shared> {
+        let hold = Duration::from_millis(hold_ms);
+        start_holding(quiet(), Arc::new(|| {}), false, hold).expect("sign thread")
+    }
+
+    fn down_within(shared: &Shared, ms: u64) -> bool {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while shared.showing.load(Ordering::Acquire) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        !shared.showing.load(Ordering::Acquire)
+    }
+
     #[test]
     fn the_sign_goes_down_after_the_hold_and_comes_back_for_the_next_step() {
-        let shared = start(quiet(), Arc::new(|| {}), false).expect("sign thread");
+        let shared = held(400);
         shared.driving();
         assert!(shared.showing.load(Ordering::Acquire));
-        let deadline = Instant::now() + HOLD + Duration::from_secs(2);
-        while shared.showing.load(Ordering::Acquire) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(
-            !shared.showing.load(Ordering::Acquire),
-            "down after the hold"
-        );
+        assert!(down_within(&shared, 2400), "down after the hold");
         shared.driving();
         assert!(shared.showing.load(Ordering::Acquire), "up again");
     }
 
     #[test]
     fn steps_inside_the_hold_keep_it_up() {
-        let shared = start(quiet(), Arc::new(|| {}), false).expect("sign thread");
-        let end = Instant::now() + HOLD + Duration::from_millis(600);
+        let shared = held(600);
+        let end = Instant::now() + Duration::from_millis(1400);
         while Instant::now() < end {
             shared.driving();
             std::thread::sleep(Duration::from_millis(200));
             assert!(shared.showing.load(Ordering::Acquire));
         }
+    }
+
+    #[test]
+    fn a_job_keeps_it_up_between_steps_until_it_ends_or_goes_silent() {
+        let shared = held(100);
+        shared.job(Some(Duration::from_millis(1500)));
+        shared.driving();
+        assert!(
+            !down_within(&shared, 800),
+            "the hold is long over, the job is not"
+        );
+        shared.job(None);
+        assert!(down_within(&shared, 1000), "down at the end of the job");
+        shared.job(Some(Duration::from_millis(400)));
+        assert!(
+            shared.showing.load(Ordering::Acquire),
+            "up from the start of a job"
+        );
+        assert!(down_within(&shared, 1500), "no heartbeat: down by itself");
+    }
+
+    #[test]
+    fn a_stop_takes_it_down_at_once_but_a_cut_off_call_does_not_blink_it() {
+        let shared = held(5000);
+        shared.driving();
+        shared.job(None);
+        shared.driving(); // the next call came straight after
+        assert!(!down_within(&shared, 500));
+        shared.job(None);
+        assert!(down_within(&shared, 1000));
+    }
+
+    #[test]
+    fn a_person_who_goes_back_to_work_gets_the_pointer_back_sooner() {
+        let rule = |quiet, job, person| over(50_000, 0, job, quiet, HOLD, person);
+        assert!(!rule(2000, 0, BUSY_TICKS - 1), "a nudge is not work");
+        assert!(rule(2000, 0, BUSY_TICKS));
+        assert!(!rule(1000, 0, BUSY_TICKS), "Hekaton acted a moment ago");
+        assert!(!rule(9000, 60_000, BUSY_TICKS), "a running job stays");
+        assert!(
+            !rule(9000, 0, 0) && rule(10_001, 0, 0),
+            "nobody there: the hold"
+        );
     }
 }

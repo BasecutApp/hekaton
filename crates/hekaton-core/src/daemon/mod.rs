@@ -14,6 +14,7 @@
 //! | `POST /batch` | up to 50 `{tool, args}` members, `stop_on_error`, `step N tool: ...` lines |
 //! | `POST /shutdown` | `{"ok": true, "result": "shutting down"}`, then the server stops |
 //! | `POST /pause`, `/resume` | new in the Rust build: set or clear the pause flag |
+//! | `POST /job` | a job starts or goes on (`{}`) or is over (`{"end": true}`): the driving sign stays up for it |
 //! | `windows`, `snapshot`, `files`, `screenshot` | read routes, answered from the core directly |
 //! | `click`, `type`, `key`, `scroll`, `drag`, `hover`, `open` | adapters onto `computer` actions, see [`legacy`] |
 //!
@@ -384,6 +385,19 @@ impl Daemon {
                 Response::json(
                     200,
                     &json!({"ok": true, "result": if pause { "paused" } else { "resumed" }}),
+                )
+            }
+            // A program that knows when a job starts and ends (`hekaton job start|end`): the sign and
+            // the pointer stay as they are in between. Said again, it is the heartbeat.
+            "job" => {
+                let ends = args.get("end").is_some_and(crate::config::truthy);
+                let left = (!ends).then(|| std::time::Duration::from_secs(60));
+                if ends || !self.computer.pause_flag().is_paused() {
+                    self.computer.backend().driving_job(left);
+                }
+                Response::json(
+                    200,
+                    &json!({"ok": true, "result": if ends { "job over" } else { "job runs" }}),
                 )
             }
             // The person's answer to a chat approval code, sent by `hekaton approve|deny CODE`

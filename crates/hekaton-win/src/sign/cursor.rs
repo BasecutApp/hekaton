@@ -8,11 +8,16 @@
 //! art it is drawn: an arrow with an "H" badge in the sign's colours.
 //!
 //! `SPI_SETCURSORS` puts back the owner's own pointer scheme from the registry. It runs when the
-//! sign goes down and once when the sign is armed, in case an earlier daemon died mid-drive.
+//! sign goes down and once when the sign is armed, in case an earlier daemon died mid-drive. A small
+//! second process waits for the daemon to end and does the same, so a crash leaves nothing behind.
 
+use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
     DeleteObject,
+};
+use windows::Win32::System::Threading::{
+    CREATE_NO_WINDOW, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CopyIcon, CreateIconIndirect, DestroyIcon, GetSystemMetrics, HCURSOR, ICONINFO, OCR_HAND,
@@ -45,6 +50,41 @@ pub(crate) fn set() -> bool {
     // SAFETY: our own cursor, no longer needed.
     let _ = unsafe { DestroyIcon(base.into()) };
     ok
+}
+
+/// Start the second process that puts the pointers back when this one is gone, however it ends.
+pub(crate) fn guard_once() {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let _ = Command::new(exe)
+            .args([GUARD, &std::process::id().to_string()])
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    });
+}
+
+/// The word that makes a `hekaton` program that second process.
+pub(crate) const GUARD: &str = "pointer-guard";
+
+/// What it does: wait for process `pid` to end, then put the owner's pointers back.
+pub(crate) fn guard(pid: u32) {
+    // SAFETY: opens a process for waiting only; the handle is closed below.
+    if let Ok(daemon) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+        // SAFETY: a live handle we own.
+        unsafe {
+            WaitForSingleObject(daemon, INFINITE);
+            let _ = CloseHandle(daemon);
+        }
+    }
+    restore();
 }
 
 /// Put the owner's pointers back.

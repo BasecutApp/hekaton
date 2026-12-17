@@ -49,6 +49,14 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::SetProcessDPIAware;
 
 pub use crate::spawn::keep_std_handles_private;
+
+/// The first argument of the process that outlives a daemon to put the person's pointers back.
+pub const POINTER_GUARD: &str = sign::GUARD;
+
+/// Wait for process `pid` to end, then put the person's own pointers back.
+pub fn pointer_guard(pid: u32) {
+    sign::guard(pid);
+}
 use crate::util::{ensure_com, hwnd_of};
 
 /// Per-monitor-v2 DPI awareness, falling back to older calls (Python `set_dpi_awareness`). After
@@ -610,6 +618,12 @@ impl Backend for WindowsBackend {
     fn driving(&self) {
         if let Some(sign) = sign::get() {
             sign.driving();
+        }
+    }
+
+    fn driving_job(&self, left: Option<Duration>) {
+        if let Some(sign) = sign::get() {
+            sign.job(left);
         }
     }
 

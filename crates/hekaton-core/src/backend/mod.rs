@@ -685,8 +685,12 @@ pub trait Backend: Send + Sync {
 
     /// An acting step is about to run: show the sign (or keep it up) and listen for the stop.
     /// Must return in microseconds and never wait on the screen; the backend hides the sign
-    /// itself a short hold after the last call.
+    /// itself some seconds after the last call.
     fn driving(&self) {}
+
+    /// A job is running: keep the sign up for this long unless more is said. `None`: the job is over,
+    /// or the person said stop, so the sign goes down now and the pointer is theirs again.
+    fn driving_job(&self, _left: Option<Duration>) {}
 
     // ------------------------------------------------------------------ provided helpers
 

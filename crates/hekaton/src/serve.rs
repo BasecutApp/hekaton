@@ -106,7 +106,11 @@ fn reject_later(
 
 fn control_route(method: &str, path: &str) -> bool {
     (method == "GET" && path == "/health")
-        || (method == "POST" && matches!(path.trim_matches('/'), "pause" | "resume" | "shutdown"))
+        || (method == "POST"
+            && matches!(
+                path.trim_matches('/'),
+                "pause" | "resume" | "job" | "shutdown"
+            ))
 }
 
 fn request_deadline(value: Option<&str>, now: Instant, wall: SystemTime) -> Result<Instant, ()> {

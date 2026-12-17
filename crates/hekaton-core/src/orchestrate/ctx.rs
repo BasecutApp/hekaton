@@ -53,6 +53,7 @@ impl Computer {
     /// A failed release keeps ownership so the next stop can retry cleanup.
     pub fn pause_and_release(&self) -> BackendResult<()> {
         self.pause.set(true);
+        self.backend.driving_job(None);
         let mut owned = self
             .owned_mouse
             .lock()

@@ -136,6 +136,7 @@ struct State {
     hotkey: Option<Arc<dyn Fn() + Send + Sync>>,
     sign: Option<(DrivingSign, Arc<dyn Fn() + Send + Sync>)>,
     driving_calls: u64,
+    jobs: Vec<Option<Duration>>,
     chord_hook: Option<ChordHook>,
     launch_hook: Option<LaunchHook>,
     click_hook: Option<ClickHook>,
@@ -282,6 +283,7 @@ impl FakeBackend {
                 hotkey: None,
                 sign: None,
                 driving_calls: 0,
+                jobs: Vec::new(),
                 chord_hook: None,
                 launch_hook: None,
                 click_hook: None,
@@ -684,6 +686,11 @@ impl FakeBackend {
     /// The sign settings the daemon armed, if any.
     pub fn armed_sign(&self) -> Option<DrivingSign> {
         self.st().sign.as_ref().map(|(s, _)| *s)
+    }
+
+    /// What the sign was told about jobs, in order.
+    pub fn jobs(&self) -> Vec<Option<Duration>> {
+        self.st().jobs.clone()
     }
 
     /// How many times the core said an acting step was coming.
@@ -2015,6 +2022,10 @@ impl Backend for FakeBackend {
 
     fn driving(&self) {
         self.st().driving_calls += 1;
+    }
+
+    fn driving_job(&self, left: Option<Duration>) {
+        self.st().jobs.push(left);
     }
 }
 

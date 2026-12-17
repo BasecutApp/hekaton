@@ -178,6 +178,7 @@ fn tell_sign(inputs: &[INPUT]) {
     let Some(sign) = crate::sign::get() else {
         return;
     };
+    sign.sent();
     let downs = MOUSEEVENTF_LEFTDOWN.0 | MOUSEEVENTF_RIGHTDOWN.0 | MOUSEEVENTF_MIDDLEDOWN.0;
     let mut mouse = false;
     let mut click = false;

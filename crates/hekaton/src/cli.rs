@@ -21,7 +21,7 @@ use crate::shim::{Activity, Shim, reaper_for, serve_stdio, start_reaper};
 use crate::start::Starter;
 
 /// The short usage line.
-pub const USAGE: &str = "usage: hekaton <acknowledge|status|start|stop|pause|resume|lock|unlock|approve CODE|deny CODE|doctor|daemon|mcp|hk|--version|--build-info>";
+pub const USAGE: &str = "usage: hekaton <acknowledge|status|start|stop|pause|resume|job start|job end|lock|unlock|approve CODE|deny CODE|doctor|daemon|mcp|hk|--version|--build-info>";
 
 fn exe_path() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hekaton"))
@@ -138,8 +138,18 @@ pub fn main(args: Vec<String>) -> i32 {
         "status" => cmd_status(),
         "start" => cmd_start(rest),
         "stop" => cmd_stop(),
-        "pause" => cmd_pause(true),
-        "resume" => cmd_pause(false),
+        "pause" => cmd_control("/pause", "{}"),
+        "resume" => cmd_control("/resume", "{}"),
+        "job" => match rest.first().map(String::as_str) {
+            Some("start") => cmd_control("/job", "{}"),
+            Some("end") => cmd_control("/job", r#"{"end": true}"#),
+            _ => {
+                eprintln!("usage: hekaton job start|end (say start again at least once a minute)");
+                2
+            }
+        },
+        #[cfg(windows)]
+        hekaton_win::POINTER_GUARD => cmd_pointer_guard(&rest),
         "acknowledge" => cmd_acknowledge(),
         "lock" => cmd_lock(&rest),
         "unlock" => cmd_unlock(),
@@ -164,6 +174,10 @@ fn cmd_daemon(rest: Vec<String>) -> i32 {
 /// messages and panics go to `daemon.log` in the data directory instead. `args` is what the process
 /// was started with (`--no-hotkey` is the only option).
 pub fn main_hidden(args: Vec<String>) -> i32 {
+    #[cfg(windows)]
+    if args.first().map(String::as_str) == Some(hekaton_win::POINTER_GUARD) {
+        return cmd_pointer_guard(&args[1..]);
+    }
     run_daemon_command(args, true)
 }
 
@@ -451,7 +465,17 @@ fn kill(pid: u32) {
     let _ = result;
 }
 
-fn cmd_pause(pause: bool) -> i32 {
+/// The daemon starts this itself; see `hekaton_win::pointer_guard`.
+#[cfg(windows)]
+fn cmd_pointer_guard(rest: &[String]) -> i32 {
+    let Some(pid) = rest.first().and_then(|p| p.parse().ok()) else {
+        return 2;
+    };
+    hekaton_win::pointer_guard(pid);
+    0
+}
+
+fn cmd_control(route: &str, body: &str) -> i32 {
     let cfg = Config::from_system();
     let link = local_link(
         &cfg,
@@ -461,8 +485,7 @@ fn cmd_pause(pause: bool) -> i32 {
         },
         Duration::from_secs(5),
     );
-    let route = if pause { "/pause" } else { "/resume" };
-    match link.send("POST", route, Some(b"{}")) {
+    match link.send("POST", route, Some(body.as_bytes())) {
         Ok(reply) => {
             let data: Value = serde_json::from_slice(&reply.body).unwrap_or(Value::Null);
             if reply.status == 200 {
