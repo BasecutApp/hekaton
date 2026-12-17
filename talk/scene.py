@@ -7,6 +7,13 @@ W5, W6 = QFont.Weight.Medium, QFont.Weight.DemiBold
 
 GAP = 2.5  # between two words; each word's picture already carries a little air
 
+
+def meet(a, b):
+    """The middle of one lies in the other: the same thing on the screen."""
+    inside = lambda p, q: q[0] - 6 <= p[0] + p[2] / 2 <= q[0] + q[2] + 6 and q[1] - 6 <= p[1] + p[3] / 2 <= q[1] + q[3] + 6
+    return inside(a, b) and inside(b, a)
+
+
 class Soft:
     """A number that glides to where it should be, the same at any frame rate."""
     def __init__(self, v, speed=11): self.v = self.to = v; self.speed = speed
@@ -39,7 +46,7 @@ class Scene:
         elif kind == "mark":  # marks add up while one question is answered; the same thing marked twice stays one mark
             old = [m for m in self.marks if not m["gone"]]; fresh = 0
             for i, m in enumerate(v):
-                was = next((o for o in old if all(abs(p - q) < 14 for p, q in zip(o["rect"], m["rect"]))), None)
+                was = next((o for o in old if meet(o["rect"], m["rect"])), None)
                 if was: was["more"] = t
                 else: self.marks.append({**m, "born": t + fresh * .55, "gone": None, "n": 0}); fresh += 1
             on = [m for m in self.marks if not m["gone"]]; [m.update(n=i + 1) or m.pop("spot", None) for i, m in enumerate(on)] if len(on) > 1 else None; self.place()
