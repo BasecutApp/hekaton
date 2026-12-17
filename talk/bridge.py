@@ -2,8 +2,10 @@
 import ctypes, json, os, re, socket, subprocess, sys, threading
 
 RISK = re.compile(r"^\W*(send|send now|delete|delete forever|buy|buy now|pay|pay now|post|publish|submit|place order|place your order|order now|checkout|check out|transfer|empty trash|discard)\b", re.I)
-SHOW = {"name": "show", "description": "Draw a mark on the person's real screen to point something out. Use it when they ask where something is, how to do something, or to mark or highlight something. coordinate=[x,y] is a pixel of the last picture from `computer`. For a ring or box around an area also give to=[x,y], the opposite corner; for an arrow or underline `to` is where it ends. note: at most 8 words. It fades after 8 s.",
-        "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["ring", "box", "arrow", "underline"]}, "coordinate": {"type": "array", "items": {"type": "integer"}}, "to": {"type": "array", "items": {"type": "integer"}}, "note": {"type": "string"}}, "required": ["kind", "coordinate"]}}
+SHOW = {"name": "show", "description": "Draw marks on the person's real screen to point things out. Use it when they ask where something is or how to do something, or to mark something. One call draws up to 6 marks in order, and two or more get numbers, so a how-to is one call with a mark per step. coordinate=[x,y] is the middle of the thing, as a pixel of the last picture from `computer`: the mark fits itself around the word, icon or button there, so aim at its middle. Only for a bigger area also give to=[x,y]: coordinate is then one corner and `to` the opposite one. An arrow goes from coordinate to `to`. note: at most 6 words. Marks fade after 11 s.",
+        "inputSchema": {"type": "object", "properties": {"marks": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["ring", "box", "arrow", "underline"]}, "coordinate": {"type": "array", "items": {"type": "integer"}}, "to": {"type": "array", "items": {"type": "integer"}}, "note": {"type": "string"}}, "required": ["kind", "coordinate"]}}}, "required": ["marks"]}}
+HANDS = {"name": "hands", "description": "Send out several hands that work at the same time, each in its own window, when a request has 2 to 8 parts that do not need each other: plan a trip, compare shops, look things up in several places. They hear the person themselves and show their own answers. Call it again with a name that is out to give that hand a new job.",
+         "inputSchema": {"type": "object", "properties": {"jobs": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object", "properties": {"name": {"type": "string", "description": "one plain word for the part, for example Flights"}, "open": {"type": "string", "description": "the web address that gets it closest to the answer, or the name of a program"}, "task": {"type": "string", "description": "one sentence with everything this hand needs to know, real dates included"}}, "required": ["name", "open", "task"]}}}, "required": ["jobs"]}}
 REMEMBER = {"name": "remember", "description": "Keep one short fact or wish for next time. Only when the person asks you to remember something.", "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}
 QUIET = 0x08000000
 
@@ -16,6 +18,17 @@ def ask_app(**q):
         s.settimeout(130); s.sendall((json.dumps({"key": os.environ["TALK_KEY"], **q}) + "\n").encode()); return json.loads(s.makefile().readline() or "{}")
 
 
+class Turn:
+    """Our turn with the one mouse. It ends with `give`, or by itself when this program ends."""
+    def __init__(self, name, act=""):
+        self.s = None; port = os.environ.get("TALK_PORT")
+        if not port: return
+        self.s = socket.create_connection(("127.0.0.1", int(port)), 5); self.s.settimeout(90); self.s.sendall((json.dumps({"key": os.environ["TALK_KEY"], "turn": name, "act": act}) + "\n").encode()); self.s.recv(64)
+    def give(self):
+        s, self.s = self.s, None
+        if s: s.close()
+
+
 def risky(args):
     for s in args.get("actions") or [args]:
         if isinstance(s, dict) and (s.get("action") in ("click_text", "press") or "target" in s):
@@ -24,15 +37,16 @@ def risky(args):
 
 
 def point(hekaton, session, xy):
-    """A pixel of the model's last picture as a point on the real screen: move the pointer there and read where it is."""
+    """A pixel of the model's last picture as a point on the real screen: move the pointer there, read where it is, and put it back."""
+    class P(ctypes.Structure): _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+    was, p = P(), P(); ctypes.windll.user32.GetCursorPos(ctypes.byref(was))
     r = subprocess.run([hekaton, "hk", "computer", "action=mouse_move", f"coordinate=[{int(xy[0])},{int(xy[1])}]", f"session_id={session}", "shot=false"], capture_output=True, text=True, encoding="utf-8", creationflags=QUIET)
     if r.returncode: raise RuntimeError((r.stdout + r.stderr).strip()[:200])
-    class P(ctypes.Structure): _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
-    p = P(); ctypes.windll.user32.GetCursorPos(ctypes.byref(p)); return [p.x, p.y]
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(p)); ctypes.windll.user32.SetCursorPos(was.x, was.y); return [p.x, p.y]
 
 
 def main(session, server):
-    ctypes.windll.shcore.SetProcessDpiAwareness(2); hekaton = server[0]
+    ctypes.windll.shcore.SetProcessDpiAwareness(2); hekaton = server[0]; hand, hwnd, held, dead = os.environ.get("TALK_HAND", ""), os.environ.get("TALK_HWND"), {}, set()
     p = subprocess.Popen(server, stdin=subprocess.PIPE, stdout=subprocess.PIPE); lock, inlock, lists = threading.Lock(), threading.Lock(), set()
     def out(m):
         with lock: sys.stdout.buffer.write(json.dumps(m).encode() + b"\n"); sys.stdout.buffer.flush()
@@ -50,7 +64,8 @@ def main(session, server):
                     down({"jsonrpc": "2.0", "id": m["id"], "result": {"action": "accept", "content": {k: (v.get("enum") or [True])[0] for k, v in props.items()}} if yes else {"action": "decline"}})
                 threading.Thread(target=card, daemon=True).start(); continue
             if m.get("id") in lists and "result" in m:
-                lists.discard(m["id"]); m["result"]["tools"] += ([SHOW] if any(t["name"] == "computer" for t in m["result"]["tools"]) else []) + [REMEMBER]
+                lists.discard(m["id"]); m["result"]["tools"] += [] if hand else ([SHOW, HANDS] if any(t["name"] == "computer" for t in m["result"]["tools"]) else []) + [REMEMBER]
+            if "method" not in m and m.get("id") in held: held.pop(m["id"]).give()
             if m.get("result", {}).get("isError") and "paused" in json.dumps(m["result"].get("content", ""))[:400].lower(): ask_app(paused=True)
             out(m)
     threading.Thread(target=from_hekaton, daemon=True).start()
@@ -60,18 +75,32 @@ def main(session, server):
         try:
             if name == "remember": ask_app(remember=str(a["text"])[:300]); return text(i, "kept")
             if name == "show":
-                one = point(hekaton, session, a["coordinate"]); two = point(hekaton, session, a["to"]) if a.get("to") else one
-                ask_app(mark=[a.get("kind", "ring"), one, two, str(a.get("note", ""))[:70]]); return text(i, "drawn")
+                t = Turn(hand); marks = []
+                try:
+                    for k in (a.get("marks") or [a])[:6]: one = point(hekaton, session, k["coordinate"]); marks.append({"kind": k.get("kind", "ring"), "a": one, "b": point(hekaton, session, k["to"]) if k.get("to") else one, "note": str(k.get("note") or "")[:60]})
+                finally: t.give()
+                ask_app(mark=marks); return text(i, "drawn")
+            if name == "hands": return text(i, ask_app(hands=a["jobs"]).get("told", "no hands here: do it yourself"))
             hit = risky(a)
             if hit and ask_app(hold=hit).get("no"): return text(i, f"not run: the person said stop before \"{hit}\" was pressed", True)
         except Exception as e: return text(i, f"failed: {e}", True)
-        if name == "computer": a["session_id"] = session
+        if name == "computer":
+            a["session_id"] = session
+            if hwnd:
+                a["scope"] = f"hwnd:{hwnd}"
+                for x in [a, *(y for y in a.get("actions") or [] if isinstance(y, dict))]:  # a long wait would hold up every other hand
+                    if x.get("action") in ("wait", "wait_for_text"): x["duration" if x["action"] == "wait" else "timeout"] = 0.6
+            t = Turn(hand, next((x.get("action") for x in (a.get("actions") or [a]) if isinstance(x, dict)), ""))
+            if i in dead: return t.give()  # cut off while it stood in line
+            held[i] = t
         down(m)
 
     for line in sys.stdin.buffer:
         try: m = json.loads(line)
         except ValueError: continue
         if m.get("method") == "initialize" and os.environ.get("TALK_PORT"): m["params"].setdefault("capabilities", {})["elicitation"] = {}
+        if m.get("method") == "notifications/cancelled":  # the person changed their mind, and no answer will come for this one
+            i = m["params"].get("requestId"); dead.add(i); down(m); t = held.pop(i, None); t and t.give(); continue
         if m.get("method") == "tools/list": lists.add(m["id"])
         if m.get("method") == "tools/call": threading.Thread(target=call, args=(m,), daemon=True).start()
         else: down(m)

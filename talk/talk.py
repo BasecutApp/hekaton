@@ -15,6 +15,7 @@ import argparse, json, os, queue, re, secrets, socketserver, subprocess, sys, th
 from pathlib import Path
 import numpy as np
 import brains
+from crew import Crew
 
 RATE, HOME, HEKATON, QUIET = 16000, Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk", brains.HEKATON, brains.QUIET
 BROWSERS = "brave.exe,chrome.exe,msedge.exe,firefox.exe"
@@ -163,7 +164,7 @@ def listen(a, app, show, hear):
 class App:
     """What the bar's buttons, the voice and the model all talk to."""
     def __init__(self, a, log):
-        self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.reply, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, queue.Queue(), secrets.token_hex(16)
+        self.crew, self.words = Crew(self), ""; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.reply, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, queue.Queue(), secrets.token_hex(16)
         self.file = HOME / "settings.json"; self.t0 = time.time()
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
@@ -172,11 +173,32 @@ class App:
         class Asked(socketserver.StreamRequestHandler):
             def handle(self):
                 q = json.loads(self.rfile.readline())
-                if q.get("key") == app.key: self.wfile.write((json.dumps(app.asked(q)) + "\n").encode())
+                if q.get("key") != app.key: return
+                if "turn" in q:  # held until the other end lets go
+                    me = app.crew.turns.take(); app.put("hand", {"name": q["turn"], "acting": True, **app.crew.place(q)})
+                    try: self.wfile.write(b"{}\n"); self.wfile.flush(); self.rfile.read(1)
+                    except OSError: pass
+                    finally: me and app.crew.turns.give(me); app.put("hand", {"name": q["turn"], "acting": False})
+                else: self.wfile.write((json.dumps(app.asked(q)) + "\n").encode())
         self.acts = self.marked = 0; self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Asked); self.server.daemon_threads = True; threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     live = property(lambda s: bool(s.brain and s.brain.live))
-    working = property(lambda s: bool(s.brain and s.brain.busy))
+    working = property(lambda s: bool(s.brain and s.brain.busy) or s.crew.busy)
+    BROWSERS = BROWSERS; plain = staticmethod(plain)
+    hands_spec = property(lambda s: json.loads(s.a.hands) if s.a.hands else None)
+    def put(self, kind, v): self.bar and self.bar.put(kind, v)
+    def env(self): return {"TALK_PORT": str(self.server.server_address[1]), "TALK_KEY": self.key}
+    def sub(self): n = len(self.crew.hands); return ""
+    def count(self, n): self.put("caption", (self.words, self.sub())) if self.words else None; self.mood()
+    def area(self):
+        """Where the hands may put their windows: the whole main screen except a strip for the bar."""
+        x, y, w, h = self.bar.area if self.bar else (0, 0, 1920, 1040); return x, y, w, h - (round(104 * self.bar.s) if self.bar else 0)
+    def summed(self, text):
+        if self.brain: self.brain.tell(text)
+        def home(t=self.crew.t0):
+            time.sleep(25)
+            if self.crew.t0 == t and not self.crew.busy: self.crew.away()
+        threading.Thread(target=home, daemon=True).start()
 
     def show(self, kind, v):
         if kind == "acts": self.acts += 1
@@ -185,14 +207,14 @@ class App:
         b = self.bar
         if not b: return
         if kind == "loud": return b.put("loud", v)
-        if kind in ("partial", "heard"): b.put("caption", (v, "")); b.put("state", "listening")
-        elif kind == "acts": b.put("state", "working"); b.put("caption", (plain(v), "Working. Speak up to change it, say stop to stop it."))
-        elif kind == "says": b.put("caption", (v[:200], ""))
+        if kind in ("partial", "heard"): self.words = v; b.put("caption", (v, self.sub(), True)); b.put("state", "listening")
+        elif kind == "acts": b.put("state", "working"); v[0].get("action") == "hands" or self.crew.busy or b.put("caption", (plain(v), ""))
+        elif kind == "says": b.put("caption", (v[:200], "")); self.words = ""
         elif kind in ("note", "gone"): b.put("caption", (v, ""))
         self.mood()
 
     def mood(self):
-        if self.bar: self.bar.put("state", "stopped" if self.stopped else "working" if self.brain and self.brain.busy and self.brain.ready.is_set() else "muted" if self.muted else "listening" if self.brain else "ready")
+        if self.bar: self.bar.put("state", "stopped" if self.stopped else "working" if self.working and self.brain and self.brain.ready.is_set() else "muted" if self.muted else "listening" if self.brain else "ready")
 
     # what the bridge asks
     def asked(self, q):
@@ -200,6 +222,7 @@ class App:
         if "mark" in q: self.marked += 1; self.bar and self.bar.put("mark", q["mark"]); self.log("mark", str(q["mark"])); return {}
         if q.get("paused") and time.time() < self.turning: return {}
         if q.get("paused") and not self.stopped: self.stopped = True; self.show("note", 'Stopped. Say "go on", or type.'); return {}
+        if "hands" in q: return {"told": self.crew.send(q["hands"])}
         if "hold" in q: return {"no": not self.wait({"text": f'About to press "{q["hold"]}"', "until": time.time() + self.a.hold_for, "yes": "Do it now"}, True)} if self.cfg["countdown"] else {}
         if "ask" in q: return {"yes": self.wait({"text": q["ask"]}, False)}
         return {}
@@ -227,12 +250,12 @@ class App:
         if not (self.working and not self.stopped and not self.question and TURN.match(" ".join(words))): return False
         self.log("TURN", " ".join(words)); self.turning = time.time() + 3
         def hands(): [subprocess.run([str(HEKATON), x], capture_output=True, creationflags=QUIET) for x in ("pause", "resume")] if not self.a.hands else None
-        threading.Thread(target=hands, daemon=True).start(); self.brain.interrupt(); self.bar and self.bar.put("clear", 0); return True
+        threading.Thread(target=hands, daemon=True).start(); self.brain.interrupt(); self.crew.interrupt(); self.put("clear", 0); return True
 
     def stop(self):
         self.stopped = True; self.answer(False) if self.question else None; subprocess.run([str(HEKATON), "pause"], capture_output=True, creationflags=QUIET) if not self.a.hands else None
         if self.brain: self.brain.interrupt()
-        self.log("STOP", "hands stopped"); self.bar and self.bar.put("clear", 0); self.show("note", 'Stopped. Say "go on", or type.')
+        self.crew.interrupt(False); self.log("STOP", "hands stopped"); self.bar and self.bar.put("clear", 0); self.show("note", 'Stopped. Say "go on", or type.')
 
     def go(self): self.stopped = False; subprocess.run([str(HEKATON), "resume"], capture_output=True, creationflags=QUIET) if not self.a.hands else None; self.log("note", "Hekaton may act again"); self.mood()
 
@@ -252,8 +275,9 @@ class App:
 
     def tell(self, text):
         if self.bar: self.bar.put("clear", 5)  # a mark made while this was still being said stays
+        if self.crew.hands: self.crew.tell(text); text += " (Your hands heard this too.)"
         if self.brain: self.brain.tell(text)
-    def glance(self): self.brain and self.brain.glance()
+    def glance(self): self.brain and not self.crew.busy and self.brain.glance()
     def toggle_mic(self): self.muted = not self.muted; self.show("note", "Microphone off. Typing still works." if self.muted else "Listening")
     def toggle(self):
         on = not self.bar.shown; self.bar.put("shown", on); self.muted = not on or bool(self.a.wav and False); self.show("note", "Listening")
@@ -262,13 +286,12 @@ class App:
     def change(self, key, value): self.cfg[key] = value; self.save(); self.restart() if key != "countdown" else None
     def forget(self): self.change("memory", "")
     def restart(self): threading.Thread(target=self.begin, daemon=True).start()
-    def quit(self): self.brain and self.brain.close(); self.bar and self.bar.put("quit", 0)
+    def quit(self): self.crew.away(); self.brain and self.brain.close(); self.bar and self.bar.put("quit", 0)
 
     def begin(self):
-        old, self.brain = self.brain, None
+        old, self.brain = self.brain, None; self.crew.away()
         if old: old.close()
-        self.show("note", "Getting ready..."); hands = json.loads(self.a.hands) if self.a.hands else None
-        env = {"TALK_PORT": str(self.server.server_address[1]), "TALK_KEY": self.key}
+        self.show("note", "Getting ready..."); hands = self.hands_spec; env = self.env()
         try: b = (brains.Local if self.cfg["brain"] == "local" else brains.Claude)(self.cfg, self.show, Path(self.a.work), env, hands); b.ready.wait(60)
         except Exception as e: return self.show("note", f"Could not start the model: {str(e)[:80]}")
         self.brain = b
@@ -280,23 +303,23 @@ def main():
     p.add_argument("--apps", help="programs it may touch, for example msedge.exe,spotify.exe; empty means any"); p.add_argument("--brain", choices=[*brains.MODELS, "local"]); p.add_argument("--local-url", dest="local_url"); p.add_argument("--instructions", help="what it should always know or do")
     p.add_argument("--mic"); p.add_argument("--ear", choices=["auto", "gpu", "cpu"], help="where speech is read"); p.add_argument("--pause", type=float, default=1.6, help="seconds of silence that mean you are done (0.7 after words like 'save it')")
     p.add_argument("--mode", default="live", choices=["live", "wait"], help="wait: start only when you have finished"); p.add_argument("--no-bar", action="store_true"); p.add_argument("--film", action="store_true", help="let screen recordings show the bar and the marks")
-    t = p.add_argument_group("for tests"); t.add_argument("--wav"); t.add_argument("--scene"); t.add_argument("--at", help="x,y,scale of the bar"); t.add_argument("--hands"); t.add_argument("--work", default=str(HOME / "work")); t.add_argument("--hold", type=float, default=0); t.add_argument("--hold-for", dest="hold_for", type=float, default=3); t.add_argument("--fresh", action="store_true", help="ignore and do not change saved settings"); t.add_argument("--no-mic", action="store_true")
+    t = p.add_argument_group("for tests"); t.add_argument("--wav"); t.add_argument("--scene"); t.add_argument("--at", help="x,y,scale of the bar"); t.add_argument("--browser", help="program and options the hands open pages with, split by |"); t.add_argument("--record", help="write what the bar shows to this file, for replay.py"); t.add_argument("--hands"); t.add_argument("--work", default=str(HOME / "work")); t.add_argument("--hold", type=float, default=0); t.add_argument("--hold-for", dest="hold_for", type=float, default=3); t.add_argument("--fresh", action="store_true", help="ignore and do not change saved settings"); t.add_argument("--no-mic", action="store_true")
     a = p.parse_args(); HOME.mkdir(parents=True, exist_ok=True); t0 = time.time()
     if sys.stdout is None: sys.stdout = sys.stderr = open(HOME / "talk.log", "w", encoding="utf-8", buffering=1)
     log = lambda k, s: print(f"{time.time() - t0:7.2f}  {k:6} {s}", flush=True); app = App(a, log); name = None
     if not a.no_bar:
         from bar import Bar, hotkey
-        app.bar = Bar(app, a.film, a.at and [float(v) for v in a.at.split(",")]); name = hotkey(app.toggle); log("note", f"bar open, key: {name}")
+        app.bar = Bar(app, a.film, a.at and [float(v) for v in a.at.split(",")], a.record); name = hotkey(app.toggle); log("note", f"bar open, key: {name}")
     def work():
         app.begin()
         if a.no_mic: return
         app.hear = Ear(app.cfg["ear"], app.show); app.show("note", f"Listening. {name} hides me." if name else "Listening"); listen(a, app, app.show, app.hear); time.sleep(a.hold); app.quit()
     th = threading.Thread(target=work, daemon=True); th.start()
     try:
-        if app.bar: app.bar.root.mainloop()
+        if app.bar: app.bar.run()
         else: th.join()
     except KeyboardInterrupt: pass
-    finally: app.brain and app.brain.close()
+    finally: app.crew.away(); app.brain and app.brain.close(); time.sleep(.3)
 
 
 if __name__ == "__main__": main()

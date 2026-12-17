@@ -75,7 +75,7 @@ app = new(); env = {**os.environ, "TALK_PORT": str(app.server.server_address[1])
 p = subprocess.Popen([sys.executable, str(Path(bridge.__file__)), "s1", sys.executable, str(fake)], stdin=-1, stdout=-1, env=env, text=True)
 def rpc(i, method, **params): p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n"); p.stdin.flush()
 def got(): m = json.loads(p.stdout.readline()); return m["result"].get("content", [{}])[0].get("text") if "content" in m["result"] else m["result"]
-rpc(1, "initialize", capabilities={}); got(); rpc(2, "tools/list"); assert [t["name"] for t in got()["tools"]] == ["computer", "show", "remember"]
+rpc(1, "initialize", capabilities={}); got(); rpc(2, "tools/list"); assert [t["name"] for t in got()["tools"]] == ["computer", "show", "hands", "remember"]
 rpc(3, "tools/call", name="computer", arguments={"action": "click_text", "text": "Orders"}); assert '"session_id": "s1"' in got()
 rpc(4, "tools/call", name="computer", arguments={"action": "click_text", "text": "Send"}); time.sleep(.25); app.answer(False); assert got().startswith("not run: the person said stop")
 rpc(5, "tools/call", name="computer", arguments={"action": "click_text", "text": "Send"}); assert got().startswith("did ")

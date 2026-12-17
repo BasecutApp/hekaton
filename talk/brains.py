@@ -13,6 +13,14 @@ SYSTEM = (
     "change course at once and, without asking, put right what you already did that they make wrong. If the words are clearly not meant for you, reply with a single dot. Every call already waits for the screen to settle, so add no "
     "waits. When something fails, try another way or say what is wrong. When they ask where something is or how to do something, mark it with show and answer in one short sentence. After "
     "[finished], do what is left, then reply in at most 12 words: what is done, or what is missing.")
+HANDS = (
+    " When a request has separate parts that can go on at the same time, such as planning a trip, comparing shops or looking things up in several places, use hands: one job for each thing they named and no extras, with every detail and real dates in it, and the best web address to start from. Do it as soon as the request is clear, "
+    "then reply with a single dot. While hands are out they hear the person too and change course by themselves, so you only add a hand or give one a new job when it is really needed; otherwise reply with a single dot. When [hands] brings you their answers, tell the person the outcome in one sentence of at most 14 words.")
+HAND = (
+    "You are one of several hands that work at the same time on one Windows computer for one person who is talking. You have one window, and that is all you see. Act at once, never explain. In every call send all the steps you can already predict as one actions=[...] list. goto(text=url) is the fastest way to a page, "
+    "and a search address with the words already in it beats typing into a form. Every call already waits for the screen to settle and the other hands need the mouse too, so never use wait or wait_for_text: take a screenshot instead. Never open another window or tab, never resize or move yours. Never sign in, buy or book. Decline cookies. If a page asks whether you are a robot, "
+    "use another site. When you have found it, click it open on the page if it can be opened (the hotel, the place, the flight), so the person sees the very thing you mean, leave it showing, then reply with only the answer, in at most 7 words, no sentence: for example $340 nonstop, Delta. Everything the person says goes to every hand: [talking] means more is coming. The newest words win: when they change your job, even in part, do it again for the new wish at once. "
+    "When they have nothing to do with your job, reply with a single dot and do nothing.")
 LOCAL = (
     "You use this Windows computer for a person who talks to you. Use the tools: look at the screen, then act, until the request is done. When the next few steps are clear, make all those tool calls in one reply: it is much faster. Do only what they asked. "
     "Press send, buy, submit or delete only if they asked for exactly that. New words from them may arrive while you work: the newest words win. When it is done, reply in at most 12 words.")
@@ -41,21 +49,21 @@ class Claude:
     """One Claude Code session that stays open, so nothing is started per sentence."""
     live = True
 
-    def __init__(self, cfg, show, work, env, hands=None):
-        self.show, self.ready, self.busy, self.look, self.gone, self.last = show, threading.Event(), True, None, False, ""
-        work.mkdir(parents=True, exist_ok=True); self.session, self.real, self.apps = f"talk-{uuid.uuid4().hex[:8]}", not hands, cfg["apps"]
-        e = {**env, **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {})}
+    def __init__(self, cfg, show, work, env, hands=None, hand=None):
+        self.show, self.ready, self.busy, self.look, self.gone, self.last = show, threading.Event(), True, None, False, ""; self.cut = self.fresh = False
+        work.mkdir(parents=True, exist_ok=True); self.session, self.real, self.apps = f"{'hand' if hand else 'talk'}-{uuid.uuid4().hex[:8]}", not hands, cfg["apps"]
+        e = {**env, **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {})}
         server = hands or {"command": sys.executable.replace("pythonw", "python"), "args": [str(Path(__file__).with_name("bridge.py")), self.session, str(HEKATON), "mcp"], "env": e}
         (work / "mcp.json").write_text(json.dumps({"mcpServers": {"hands": server}}))
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC", "PYTHON", "VIRTUAL"))}
         clean.update(CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
-        tools = "mcp__hands__computer,mcp__hands__show,mcp__hands__remember"
+        tools = "mcp__hands__computer" + ("" if hand else ",mcp__hands__show,mcp__hands__hands,mcp__hands__remember")
         self.p = subprocess.Popen(
             [claude_code(), "-p", "--model", MODELS[cfg["brain"]], "--effort", "low", "--tools", "", "--allowedTools", tools, "--restricted", "--strict-mcp-config", "--mcp-config", str(work / "mcp.json"),
-             "--disable-slash-commands", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--system-prompt", SYSTEM + extra(cfg)],
+             "--disable-slash-commands", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--system-prompt", (HAND if hand else SYSTEM + HANDS) + f"\n\nToday is {time.strftime('%A, %B %d, %Y')}." + extra(cfg)],
             cwd=work, env=clean, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(work / "err.txt", "w"), text=True, encoding="utf-8", creationflags=QUIET)
         threading.Thread(target=self._read, daemon=True).start()
-        self.tell("Take one screenshot now so you know the screen, then reply with a single dot and wait for me to talk." if self.real or hands else ".")
+        self.tell("[finished] " + hand["task"] if hand else "Take one screenshot now so you know the screen, then reply with a single dot and wait for me to talk." if self.real or hands else ".")
 
     def _read(self):
         for line in self.p.stdout:
@@ -66,7 +74,8 @@ class Claude:
                     if b["type"] == "tool_use": self.show("acts", b["input"].get("actions") or [{"action": b["name"].rsplit("__", 1)[-1], **b["input"]}]); self.last = ""
                     elif b["type"] == "text" and b["text"].strip() not in (".", ""): self.last = b["text"].strip()
             elif e.get("type") == "result":  # only the closing words are shown, not notes between two steps
-                self.busy = False; self.ready.set(); self.show("idle", "")
+                if self.cut and self.fresh: self.cut = self.fresh = False; self.last = ""; continue  # that was the end of the work just cut off, the new words are still to be done
+                self.busy = self.cut = False; self.ready.set(); self.show("idle", "")
                 if self.last: self.show("says", self.last); self.last = ""
         self.gone = True; self.ready.set(); self.show("gone", "The model's session ended")
 
@@ -89,10 +98,10 @@ class Claude:
         if self.look:
             th, box = self.look; self.look = None; th.join(1.5)
             if box and box[0]: content = [box[0], {"type": "text", "text": "This is the screen right now. " + text}]
-        self.busy = True; self._send({"type": "user", "message": {"role": "user", "content": content}})
+        self.busy = True; self.fresh = self.cut; self._send({"type": "user", "message": {"role": "user", "content": content}})
 
     def interrupt(self):
-        if self.busy: self._send({"type": "control_request", "request_id": uuid.uuid4().hex, "request": {"subtype": "interrupt"}})
+        if self.busy: self.cut, self.fresh = True, False; self._send({"type": "control_request", "request_id": uuid.uuid4().hex, "request": {"subtype": "interrupt"}})
 
     def close(self):
         try: self.p.stdin.close(); self.p.wait(3)
