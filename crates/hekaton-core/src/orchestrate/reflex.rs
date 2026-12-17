@@ -740,7 +740,7 @@ impl Pass {
 
 /// A region in colour, at most 480 x 270. The settle's own thumbnails are grey, and in grey a red
 /// price and a green one of the same brightness are equal.
-fn small_copy(img: &Image) -> StepResult<Image> {
+pub(super) fn small_copy(img: &Image) -> StepResult<Image> {
     let (w, h) = (img.width().max(1), img.height().max(1));
     let s = (480.0 / f64::from(w)).min(270.0 / f64::from(h)).min(1.0);
     let size = |v: u32| ((f64::from(v) * s) as u32).max(1);

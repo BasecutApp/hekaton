@@ -859,6 +859,7 @@ impl Ctx<'_> {
         let mut tip: Option<String> = repeat_click_tip(&steps);
         let mut tip_due = false;
         let mut tipped = false;
+        let mut waste = super::waste::Guard::new(&steps);
         for (i, item) in items.iter().enumerate() {
             let Value::Object(step) = &item.step else {
                 return Err(StepError::value(format!(
@@ -885,6 +886,15 @@ impl Ctx<'_> {
                 failure = Some(StepFailure {
                     step: (i + 1) as u32,
                     error: StepError::runtime(msg),
+                });
+                break;
+            }
+            if let Err(error) = self.waste_check(&mut waste, i, &item.step) {
+                notes.push(format!("step {} not run: {error}", i + 1));
+                pre_input_failure = !acted_in_call && error.is_validation();
+                failure = Some(StepFailure {
+                    step: (i + 1) as u32,
+                    error,
                 });
                 break;
             }

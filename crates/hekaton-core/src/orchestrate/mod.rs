@@ -24,6 +24,7 @@
 mod actions;
 mod args;
 mod ask_first;
+mod cells;
 mod copy;
 mod ctx;
 mod error;
@@ -49,6 +50,7 @@ mod sessions;
 mod shortcuts;
 mod shots;
 mod snapshot;
+mod waste;
 
 #[cfg(test)]
 mod testkit;
@@ -104,6 +106,8 @@ mod tests_sessions;
 mod tests_shortcuts;
 #[cfg(test)]
 mod tests_sole_window;
+#[cfg(test)]
+mod tests_waste;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
@@ -176,6 +180,8 @@ pub(crate) struct Memory {
     pub last_failure: Option<failfast::LastFailure>,
     /// Round 1h (R4): where the last single-call clicks in a row landed, and how many.
     pub click_streak: Option<(Point, u32)>,
+    /// The last repeat that did nothing, so that it is not sent again.
+    pub wasted: Option<waste::Wasted>,
     /// The tip for that streak was given in this session.
     pub click_tip_given: bool,
     /// How often this session was told that `copy_text` saves a reply (at most twice).

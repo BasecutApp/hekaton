@@ -388,6 +388,13 @@ impl FakeBackend {
         }
     }
 
+    /// Give a window another title.
+    pub fn set_window_title(&self, window: WindowRef, title: &str) {
+        for w in self.st().windows.iter_mut().filter(|w| w.window == window) {
+            w.title = title.to_string();
+        }
+    }
+
     /// Put a window in front (or none).
     pub fn set_foreground(&self, window: Option<WindowRef>) {
         self.st().foreground = window;

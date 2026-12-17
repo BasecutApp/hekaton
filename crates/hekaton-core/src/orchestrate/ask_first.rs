@@ -355,7 +355,8 @@ mod tests {
     #[test]
     fn the_seventh_click_of_a_list_asks_too_and_the_first_six_are_done() {
         let kit = kit("open");
-        let mut steps = vec![json!({"action": "left_click", "coordinate": [130, 30]}); 6];
+        let at = |n: i32| json!({"action": "left_click", "coordinate": [130 + n % 2 * 20, 30]});
+        let mut steps: Vec<Value> = (0..6).map(at).collect();
         steps.push(json!({"action": "left_click", "coordinate": [25, 25]})); // on the icon inside it
         let out = call(&kit, json!({"actions": steps, "approvable": "card"}));
         let offer = out.offer.expect("a question");
