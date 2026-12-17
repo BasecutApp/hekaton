@@ -15,6 +15,10 @@
 - It types nothing when no value, or more than one different value, follows the words. It takes one line of at most 200 characters, never fills a password field and never presses Enter.
 - A value that replies hide as a secret is refused, as it is for `type`. Text a person cannot see on the page does not count. The typing is an ordinary `type` step, so the allowlist and every other rule apply.
 
+**Plan once, act once.** The instructions Hekaton sends with its tool now ask for the whole task in one list, with a worked example: `expect` on a step that may go wrong, `if` where it can go two ways, `copy_text` for a value the page will show. Steps that cannot be undone are not to be queued behind a page the model has not seen.
+
+**`if` gives the page a moment.** After a step that acted, `when` gets 1 s to turn true before `else` runs. It used to be asked once, about 60 ms after the click, so a slower page sent the list down the wrong side. `timeout` sets another wait, 0 to 15 s. Inside a loop it still asks once. `copy_text` can be used inside an `if`, not inside a loop.
+
 **A hover says what it opened.** `mouse_move` now names the menu entries or the tooltip that came up and where they are, step by step, so one call can walk along a whole menu bar. Two moves in a row that open nothing end this for the rest of the call.
 
 **A click on a button inside a table or list row names the button.** It used to name the row, so a click on the bin read as `on data item 'Edit Delete'`.

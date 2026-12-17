@@ -140,9 +140,20 @@ pub fn tool_meta() -> serde_json::Map<String, Value> {
     m
 }
 
-/// One line for the MCP `initialize` reply's `instructions`: with tool search on, this and the tool names
-/// are all a model sees before it searches.
-pub const SERVER_INSTRUCTIONS: &str = "Hekaton gives you one tool, `computer`: see and use this computer's desktop and apps (screenshots, clicks, typing, reading windows and web pages).";
+/// The MCP `initialize` reply's `instructions`. With tool search on, its first line and the tool names
+/// are all a model sees before it searches. Claude Code and Codex both show the whole text.
+///
+/// 2026-12-17: the planning part. Over 3 races of 44 web tasks a model stopped to think about 184
+/// times each, 1.9 to 2.4 s a stop whatever the length of the list it wrote. 35 of those stops only
+/// typed a value the page had just shown.
+pub const SERVER_INSTRUCTIONS: &str = r##"Hekaton gives you one tool, `computer`: see and use this computer's desktop and apps (screenshots, clicks, typing, reading windows and web pages).
+Plan to the end, then act once. Each reply of yours costs about 2 seconds, a longer list almost nothing. Once you have seen the screen, put every step up to the END of the task in one actions=[...], also steps on pages you have not seen yet: click_text, fill, copy_text and wait_for_text wait for their target by themselves.
+- A step that may go wrong carries expect. The list stops there and you see why.
+- Where it can go two ways, use if: when gets 1 s to turn true, then else runs.
+- A value the page will show (code, total, number) goes on with copy_text in the same list. Never come back just to copy it.
+- The same thing many times: loop.
+Come back early only for something you must see and judge yourself. Never queue a step that cannot be undone (send, buy, delete, sign up) behind a page you have not seen, unless the person asked for exactly that step.
+Example, "set order 1042 to Shipped and put its tracking code in the note": actions=[{"action":"fill","params":{"Search":"1042"}},{"action":"key","text":"enter"},{"action":"click_text","text":"Edit","near":"1042"},{"action":"fill","params":{"Status":"Shipped"}},{"action":"if","when":{"text":"Tracking code"},"steps":[{"action":"copy_text","text":"Tracking code","into":"Note"}],"else":[{"action":"fill","params":{"Note":"no code yet"}}]},{"action":"click_text","text":"Save","expect":{"text":"Saved"}}]"##;
 
 /// `{"name", "description", "inputSchema", "_meta"}`, the object an MCP `tools/list` answer carries.
 pub fn tool_definition() -> Value {
