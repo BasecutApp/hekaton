@@ -185,8 +185,10 @@ def main(session, server):
         if m.get("method") == "tools/call": trace("CALL", m["id"], json.dumps(m["params"].get("arguments"), ensure_ascii=False)[:3000])
         if m.get("method") == "tools/call": threading.Thread(target=call, args=(m,), daemon=True).start()
         else: down(m)
-    for i in list(held): down({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": i}})  # closed in the middle of something: a rule must not go on clicking
-    p.stdin.close(); p.wait(5)
+    if held: [subprocess.run([hekaton, x], capture_output=True) for x in ("pause", "resume")]  # closed in the middle of something: a rule must not go on clicking, and Hekaton 0.6.0 does not listen to a cancel
+    p.stdin.close()
+    try: p.wait(5)
+    except subprocess.TimeoutExpired: p.kill()
 
 
 if __name__ == "__main__": main(sys.argv[1], sys.argv[2:])
