@@ -640,6 +640,7 @@ impl Ctx<'_> {
         text: &str,
     ) -> StepResult<String> {
         self.check_field(e)?;
+        self.refuse_page_text_in_password(e.password, &e.name)?;
         // what a typed text may not be, the same as `type`
         self.check_outgoing(step, text)?;
         self.o

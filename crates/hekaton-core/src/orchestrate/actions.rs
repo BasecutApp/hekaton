@@ -77,12 +77,15 @@ impl Ctx<'_> {
             Ok(_) => true,
             Err(e) => !e.is_validation(),
         };
-        if sent && sends_input(&action) {
+        // a copy_text that only keeps the value types nothing
+        let reads_only = action == "copy_text" && !is_truthy(step, "into");
+        if sent && sends_input(&action) && !reads_only {
             self.mark_ours();
         }
         result
     }
 
+    /// One step, with the values `copy_text` kept put in where the step names them.
     fn run_one(&self, step: &Args) -> StepResult<StepOut> {
         let action = match step.get("action") {
             None => String::new(),
@@ -95,6 +98,29 @@ impl Ctx<'_> {
                 ACTIONS_SORTED.join(", ")
             )));
         }
+        let Some(with) = self.with_kept(step, &action)? else {
+            return self.run_step(step, action);
+        };
+        struct FromPage<'a>(&'a std::sync::atomic::AtomicBool, bool);
+        impl Drop for FromPage<'_> {
+            fn drop(&mut self) {
+                self.0.store(self.1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let flag = self.o.from_page.as_ref();
+        let _reset = FromPage(flag, flag.swap(true, std::sync::atomic::Ordering::Relaxed));
+        let opted = is_truthy(step, "allow_irreversible") || is_truthy(step, "allow_destructive");
+        self.run_step(&with, action).map_err(|e| match e {
+            // the opt-in was taken off this step: say so, the guard's own advice would mislead
+            StepError::Permission(m) if opted => StepError::Permission(format!(
+                "{m}\nallow_irreversible does not count for a step that uses a value read from the \
+                 page: read it, then name the button yourself"
+            )),
+            other => other,
+        })
+    }
+
+    fn run_step(&self, step: &Args, action: String) -> StepResult<StepOut> {
         // Releasing input is cleanup: never wait for a person or raise another window first.
         if action == "left_mouse_up" {
             let mut owned = self
@@ -453,6 +479,10 @@ impl Ctx<'_> {
                 )?;
                 return Ok((out, None));
             }
+            // a wait that watches: back for the finish, a surprise or no progress (see `live`)
+            "wait" if step.get("until").is_some_and(|v| !v.is_null()) => {
+                return self.run_watch(step);
+            }
             "wait" => {
                 self.refuse_wait_after_failure()?;
                 // 2026-10-30: wait(duration=60) returned after 12 s because the screen settled. A
@@ -471,8 +501,15 @@ impl Ctx<'_> {
                             )));
                         }
                     }
+                    let began = self.now();
                     self.sleep_checked(d)?;
-                    format!("waited {d:.1}s (asked {}s)", fmt_g(d))
+                    // after a long one, what the screen did meanwhile, when somebody watched
+                    let story = if d >= 2.0 {
+                        self.meanwhile(began)
+                    } else {
+                        String::new()
+                    };
+                    format!("waited {d:.1}s (asked {}s){story}", fmt_g(d))
                 } else {
                     let d = 1.0;
                     // Wait for the animation instead of the clock: return once the screen settles,
@@ -603,6 +640,7 @@ impl Ctx<'_> {
                     ));
                 }
                 let timeout = wait_timeout(step)?;
+                let wait_began = self.now();
                 // new_only: what matches now was there before the wait began (the page's own
                 // instructions); only a match that was not, or one in another window, counts
                 let new_only = flag(step.get("new_only"), false);
@@ -671,9 +709,10 @@ impl Ctx<'_> {
                         before.len()
                     ),
                     None => format!(
-                        "wait_for_text: {} did not appear within {}s{}",
+                        "wait_for_text: {} did not appear within {}s{}{}",
                         py_repr(&text),
                         fmt_g(timeout),
+                        self.meanwhile(wait_began),
                         self.text_rows_now()
                     ),
                 }
@@ -1660,6 +1699,11 @@ impl Ctx<'_> {
             "type" => {
                 if text.is_empty() {
                     return Err(StepError::value("type needs text"));
+                }
+                if self.uses_page_text()
+                    && let Some(e) = self.be().focused_element().ok().flatten()
+                {
+                    self.refuse_page_text_in_password(e.password, &e.name)?;
                 }
                 self.check_outgoing(step, text)?;
                 if text.contains('\n') || text.contains("\\n") {

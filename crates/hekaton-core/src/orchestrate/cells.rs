@@ -38,6 +38,21 @@ impl Cells {
         }
     }
 
+    /// The first and last column and row that hold a cell, and how many cells there are.
+    pub(crate) fn span(&self) -> Option<(usize, usize, usize, usize, usize)> {
+        let rows = || self.0.iter().enumerate().filter(|(_, r)| **r != 0);
+        let (r0, r1) = (rows().next()?.0, rows().next_back()?.0);
+        let all = self.0.iter().fold(0, |a, r| a | r);
+        let count = self.0.iter().map(|r| r.count_ones() as usize).sum();
+        Some((
+            all.trailing_zeros() as usize,
+            r0,
+            63 - all.leading_zeros() as usize,
+            r1,
+            count,
+        ))
+    }
+
     /// The cells of `self` that are not in `other`.
     pub(crate) fn without(&self, other: &Cells) -> Cells {
         let mut out = self.clone();

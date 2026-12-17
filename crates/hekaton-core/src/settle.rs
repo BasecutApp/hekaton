@@ -159,11 +159,28 @@ pub fn settle_with_frame(
     params: &SettleParams,
     guard: &dyn Fn() -> BackendResult<()>,
 ) -> BackendResult<SettledFrame> {
+    settle_seen(backend, clock, region, params, guard, &|_, _| ())
+}
+
+/// [`settle_with_frame`], telling `seen` of every look it takes and when: the looks are taken anyway,
+/// and somebody may keep a history of them.
+pub fn settle_seen(
+    backend: &dyn Backend,
+    clock: &dyn Clock,
+    region: Rect,
+    params: &SettleParams,
+    guard: &dyn Fn() -> BackendResult<()>,
+    seen: &dyn Fn(Duration, &Image),
+) -> BackendResult<SettledFrame> {
     let _p = crate::prof::span("settle");
     let interval = backend.settle_look_interval();
     let calm_needed = calm_looks_needed(params.calm_needed, interval);
     let start = clock.now();
-    let look = || backend.capture_preview(region, PREVIEW_SIZE.0, PREVIEW_SIZE.1);
+    let look = || {
+        let img = backend.capture_preview(region, PREVIEW_SIZE.0, PREVIEW_SIZE.1)?;
+        seen(clock.now(), &img);
+        Ok::<Image, BackendError>(img)
+    };
     // Between two steps of a list the first look is taken at once: it is the screen as the input
     // found it, so whatever changes after it counts, and the calm run starts at the input instead
     // of a look later (2026-12-17: 85 ms to 65 ms per step; the calm time itself is unchanged).

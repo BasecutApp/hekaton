@@ -38,6 +38,7 @@ mod folder;
 mod guard;
 mod hidden;
 mod hover;
+mod live;
 mod many;
 mod open;
 mod owner_rules;
@@ -86,6 +87,8 @@ mod tests_input_safety;
 mod tests_leaks;
 #[cfg(test)]
 mod tests_lean;
+#[cfg(test)]
+mod tests_live;
 #[cfg(test)]
 mod tests_many;
 #[cfg(test)]
@@ -190,6 +193,8 @@ pub(crate) struct Memory {
     pub click_tip_given: bool,
     /// How often this session was told that `copy_text` saves a reply (at most twice).
     pub copy_tips: u8,
+    /// Values `copy_text` read and keeps under a name for later steps.
+    pub kept: Vec<copy::Kept>,
 }
 
 /// A background settle still running: its thread and the flag that tells it to stop.
@@ -258,6 +263,8 @@ pub struct Computer {
     /// The pixels of the last full picture that was sent, so that a thing named on it can be found
     /// again when it has moved (see `chase`). One picture for all sessions: it is 4 to 5 MB.
     pub(crate) last_view: Mutex<Option<LastView>>,
+    /// What the screen did lately (see `live`).
+    pub(crate) live: Arc<live::Watcher>,
 }
 
 /// See [`Computer::last_view`].
@@ -305,9 +312,45 @@ impl Computer {
             "max_budget_ms": 120000, "compact": true, "sessions": true,
             "excel": self.backend.excel_available(),
             "power_channels": self.cfg.power_channels(),
+            "live_view": {"on": self.cfg.live_view(), "looks": self.live.cost().0, "share_of_one_processor": (self.live.cost().1 * 1000.0).round() / 1000.0},
             "snapshot_scope": "single unscoped screenshot; tokens consumed per attempted request",
             "native_validation": "not established by this status call"
         })
+    }
+
+    /// Start the thread of the live view: while a call runs and for a while after one it looks at the
+    /// screen about 20 times a second, so the history has no hole (see `live`). It does not look
+    /// while Hekaton is paused, and it looks less often where a look is dear. The daemon calls this
+    /// once; a test never does, its clock is not real.
+    pub fn start_live(self: &Arc<Self>) -> bool {
+        if !self.cfg.live_view() {
+            return false;
+        }
+        let me = Arc::downgrade(self);
+        std::thread::Builder::new()
+            .name("live".into())
+            .spawn(move || {
+                loop {
+                    let Some(c) = me.upgrade() else {
+                        return;
+                    };
+                    let began = std::time::Instant::now();
+                    let t = c.clock.now().as_secs_f64();
+                    let looking = !c.pause.is_paused() && c.live.wanted(t);
+                    if looking {
+                        c.live.pump(c.backend.as_ref(), t);
+                    }
+                    drop(c);
+                    let cost = began.elapsed();
+                    let gap = if looking {
+                        live::Watcher::gap_after(cost.as_secs_f64())
+                    } else {
+                        0.25
+                    };
+                    std::thread::sleep(Duration::from_secs_f64(gap).saturating_sub(cost));
+                }
+            })
+            .is_ok()
     }
 
     /// A tool over `backend`, with its own pause flag, idle timer and rate cap.
@@ -350,6 +393,7 @@ impl Computer {
             game_scan: Mutex::new(None),
             approvals: Mutex::new(crate::approval::Store::default()),
             last_view: Mutex::new(None),
+            live: Arc::default(),
             landing: Mutex::new(None),
         }
     }
@@ -523,6 +567,8 @@ pub(crate) struct CallOpts {
     /// The text lines of the window when this call began, for a `copy_text` that follows a step which
     /// may have changed them (see `copy`).
     pub text_before: std::sync::Arc<std::sync::Mutex<Option<WindowLines>>>,
+    /// The running step uses a value `copy_text` kept: text from the page the model did not write.
+    pub from_page: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Absolute deadline on the injected clock.
     pub deadline: Option<Duration>,
     /// Refuse any operation that can mutate desktop or clipboard state.

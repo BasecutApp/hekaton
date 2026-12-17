@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+**The live view: Hekaton keeps watching between looks.** A model sees the screen only when it asks: one picture, then nothing until the next call. What happened in between it had to guess, or pay another reply to find out.
+
+- One watcher inside Hekaton now looks at the screen about 20 times a second while a call runs and for 20 seconds after it, and keeps two minutes of history: which parts of the screen changed and for how long, and which window came to the front. The wait for a calm screen, a rule that watches (`loop`) and `chase` write their own looks into the same history, so nothing is looked at twice.
+- It keeps no pictures. A look is a small copy of the screen compared with the one before it; what stays is which of 1,296 cells changed, and the title of the window in front. A title is told only to a call that may read that window. Nothing leaves the computer, no model is asked and nothing is trained.
+- It does not look while Hekaton is paused, and it stops by itself when no call has come for 20 seconds. `status` shows how many looks it took and what share of one processor they cost. Where a look is dear (no fast capture, a remote session) it looks less often, so that looking takes at most a tenth of one processor. The watcher thread is on by default on Windows; on macOS it is off until it has run on a real desktop there (`HEKATON_LIVE_VIEW=1` turns it on, `=0` off). Without it the waits below work from their own looks.
+
+**`wait` with `until`: hand the waiting over.** A model that waits for an export, an install or a page that loads used to poll: wait, look, think, wait again.
+
+```json
+{"action": "wait", "until": "Export complete", "duration": 90}
+```
+
+- It comes back for one of four things, and says which: what it waits for is there; something else came to the front or the window went to another page; nothing on the screen has changed for 5 seconds, so waiting longer is pointless; or the time is up (30 s unless `duration` says more, 115 s at most).
+- The reply adds what the screen did meanwhile in a few words, for example `a part at the bottom has been changing for 12.4 s`, and the usual picture shows the screen as it is now. A plain `wait` of 2 s or more and a `wait_for_text` that ran out add the same line.
+- `until` takes text, `gone_text`, `title` or `number`, as in `loop`.
+
+**`copy_text` with `name`: read a value once, use it in later steps.** `copy_text` could type a value into one box in the same step. Now it can keep the value, and later steps of this call or the next ones use it.
+
+```json
+{"actions": [
+  {"action": "copy_text", "text": "order number", "name": "order"},
+  {"action": "click_text", "text": "Search orders"},
+  {"action": "type", "text": "{order}"}
+]}
+```
+
+- `type`, `fill`, `click_text`, `wait_for_text`, `find_text` and `read_text` take `{name}`. A value stays for 10 minutes and a session keeps 8 names.
+- The value is text from the page that the model may not have read, so it goes only where text is typed into a box or looked for on the page. A step that would use it as an address, an app, a file path, a key or the clipboard is refused. It is never typed into a password field, and a step that uses one loses its `allow_irreversible`: a page cannot name the button that gets pressed past the Send, Buy and Delete check.
+- Everything that held for `copy_text` still holds: one line of at most 200 characters, a value the replies hide as a secret is refused, and nothing is kept when no value or more than one follows the words.
+
 **`chase`: press a thing that moves.** A click goes where the last picture showed the thing, and by the time the reply arrives it is somewhere else. A model that keeps clicking where it was wastes many presses on empty ground.
 
 ```json

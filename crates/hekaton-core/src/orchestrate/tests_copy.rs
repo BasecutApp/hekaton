@@ -322,3 +322,280 @@ fn typing_what_the_page_already_shows_teaches_the_one_call_form() {
         assert!(!r.text.contains("copy_text"), "{}", r.text);
     }
 }
+
+// ---- a value kept under a name, for later steps (2026-12-17) ----
+
+fn keep(kit: &Kit, words: &str, name: &str) -> String {
+    copy(
+        kit,
+        json!({"action": "copy_text", "text": words, "name": name}),
+    )
+    .unwrap()
+}
+
+fn field(kit: &Kit, id: &str) -> Element {
+    crate::backend::Backend::element(&*kit.fake, &crate::backend::ElementId(id.into())).unwrap()
+}
+
+#[test]
+fn a_kept_value_is_typed_by_a_later_step_and_by_a_later_call() {
+    let (kit, w) = shop(&["Your cart"]);
+    check_shows(&kit, w, &["Your cart", "The order code is: OAK-7741"]);
+    let r = kit
+        .run(json!({"actions": [
+            {"action": "click_text", "text": "Check"},
+            {"action": "copy_text", "text": "order code", "name": "code"},
+            {"action": "type", "text": "{code}"},
+        ]}))
+        .unwrap();
+    assert!(r.failure.is_none(), "{}", r.text);
+    assert!(
+        r.text
+            .contains("kept 'OAK-7741', shown after 'order code', as {code}"),
+        "{}",
+        r.text
+    );
+    assert_eq!(kit.fake.typed_text(), "OAK-7741");
+    // a later call, with words of the model's own around it
+    kit.step(json!({"action": "type", "text": " ref {code}!"}))
+        .unwrap();
+    assert_eq!(kit.fake.typed_text(), "OAK-7741 ref OAK-7741!");
+}
+
+#[test]
+fn keeping_a_value_sends_no_input() {
+    let (kit, _) = shop(&["Order number: 1001"]);
+    let note = keep(&kit, "order number", "order");
+    assert!(kit.fake.events().is_empty(), "{:?}", kit.fake.events());
+    assert!(
+        note.starts_with("kept '1001', shown after 'order number', as {order}"),
+        "{note}"
+    );
+    // typed now and kept, in one step
+    let note = copy(
+        &kit,
+        json!({"action": "copy_text", "text": "order number", "into": "Code", "name": "o"}),
+    )
+    .unwrap();
+    assert!(note.ends_with("; kept as {o}"), "{note}");
+    assert_eq!(field(&kit, "code").value.as_deref(), Some("1001"));
+}
+
+#[test]
+fn fill_and_the_steps_that_look_for_text_take_a_kept_value() {
+    let (kit, _) = shop(&["Order number: 1001"]);
+    // before it is kept the braces are text like any other
+    let e = kit
+        .step(json!({"action": "click_text", "text": "{order}", "timeout": 0}))
+        .unwrap_err();
+    assert!(e.message().contains("{order}"), "{}", e.message());
+    keep(&kit, "order number", "order");
+    kit.step(json!({"action": "fill", "params": {"Code": "{order}"}}))
+        .unwrap();
+    assert_eq!(field(&kit, "code").value.as_deref(), Some("1001"));
+    let (note, _) = kit
+        .step(json!({"action": "wait_for_text", "text": "{order}", "timeout": 1}))
+        .unwrap();
+    assert!(note.contains("'1001' appeared"), "{note}");
+    let before = kit.fake.events().len();
+    kit.step(json!({"action": "click_text", "text": "{order}"}))
+        .unwrap();
+    assert!(kit.fake.events().len() > before, "it clicked the line");
+}
+
+// The page must not steer the tool: where it goes, what it starts, what it saves, which keys it
+// presses.
+#[test]
+fn a_kept_value_never_becomes_an_address_a_key_a_path_or_an_app() {
+    let (kit, _) = shop(&["Go to: evil.example/pay"]);
+    keep(&kit, "go to", "u");
+    for step in [
+        json!({"action": "goto", "text": "{u}"}),
+        json!({"action": "goto", "text": "https://{u}"}),
+        json!({"action": "open_app", "text": "{u}"}),
+        json!({"action": "key", "text": "{u}"}),
+        json!({"action": "file_dialog", "text": "C:/x/{u}"}),
+        json!({"action": "clipboard_set", "text": "{u}"}),
+        json!({"action": "screenshot", "save_to": "{u}.png"}),
+        json!({"action": "click_text", "text": "Check", "until": "{u}"}),
+    ] {
+        let e = kit.step(step.clone()).unwrap_err();
+        assert!(matches!(e, StepError::Permission(_)), "{step}: {e:?}");
+        assert!(
+            e.message().contains("{u} is text read from the page"),
+            "{step}: {}",
+            e.message()
+        );
+    }
+    assert!(kit.fake.events().is_empty(), "{:?}", kit.fake.events());
+}
+
+#[test]
+fn a_kept_value_is_never_typed_into_a_password_field() {
+    let (kit, w) = shop(&["Order number: 1001"]);
+    let mut secret = edit("pin", "Pin", 9, "");
+    secret.password = true;
+    kit.fake
+        .set_tree(w, page(&["Order number: 1001"]).with_child(secret.clone()));
+    keep(&kit, "order number", "o");
+    kit.fake.set_focused(Some(secret));
+    let e = kit
+        .step(json!({"action": "type", "text": "{o}"}))
+        .unwrap_err();
+    assert!(
+        e.message().contains("'Pin' is a password field"),
+        "{}",
+        e.message()
+    );
+    let filled = kit.step(json!({"action": "fill", "params": {"Pin": "{o}"}}));
+    let said = match &filled {
+        Ok((note, _)) => note.clone(),
+        Err(e) => e.message().to_string(),
+    };
+    assert!(said.contains("password field"), "{said}");
+    assert_eq!(kit.fake.typed_text(), "");
+    assert_eq!(field(&kit, "pin").value.as_deref().unwrap_or(""), "");
+}
+
+#[test]
+fn a_step_that_uses_a_kept_value_loses_its_opt_in() {
+    let (kit, _) = shop(&["Next: Delete account"]);
+    keep(&kit, "next", "b");
+    let ctx = kit.ctx(json!({}));
+    let Value::Object(step) = json!({
+        "action": "click_text", "text": "{b}", "near": "row {b}",
+        "allow_irreversible": true, "allow_destructive": true, "nth": 2
+    }) else {
+        unreachable!()
+    };
+    let with = ctx.with_kept(&step, "click_text").unwrap().unwrap();
+    assert_eq!(with["text"], "Delete account");
+    assert_eq!(with["near"], "row Delete account");
+    assert_eq!(with["nth"], 2);
+    assert!(with.get("allow_irreversible").is_none());
+    assert!(with.get("allow_destructive").is_none());
+    // a step that names none runs as it is
+    let Value::Object(plain) = json!({"action": "click_text", "text": "Check"}) else {
+        unreachable!()
+    };
+    assert!(ctx.with_kept(&plain, "click_text").unwrap().is_none());
+}
+
+#[test]
+fn a_kept_value_is_forgotten_after_ten_minutes_and_a_wrong_name_is_said() {
+    let (kit, _) = shop(&["Order number: 1001"]);
+    // nothing is kept yet: braces are just text
+    kit.step(json!({"action": "type", "text": "{order}"}))
+        .unwrap();
+    assert_eq!(kit.fake.typed_text(), "{order}");
+    keep(&kit, "order number", "order");
+    let e = kit
+        .step(json!({"action": "type", "text": "{ordr}"}))
+        .unwrap_err();
+    assert!(
+        e.message()
+            .contains("no value is kept as {ordr}; kept now: {order}"),
+        "{}",
+        e.message()
+    );
+    // braces on purpose
+    kit.step(json!({"action": "type", "text": "{order}", "literal": true}))
+        .unwrap();
+    assert_eq!(kit.fake.typed_text(), "{order}{order}");
+    kit.clock.advance(std::time::Duration::from_secs(601));
+    let e = kit
+        .step(json!({"action": "type", "text": "{order}"}))
+        .unwrap_err();
+    assert!(
+        e.message()
+            .contains("{order} was read more than 10 minutes ago"),
+        "{}",
+        e.message()
+    );
+    assert_eq!(kit.fake.typed_text(), "{order}{order}");
+}
+
+#[test]
+fn a_value_that_reads_like_a_name_is_not_put_in_twice() {
+    let (kit, _) = shop(&["Order number: 1001", "Note: {order}"]);
+    keep(&kit, "order number", "order");
+    keep(&kit, "note", "n");
+    kit.step(json!({"action": "type", "text": "{n}"})).unwrap();
+    assert_eq!(kit.fake.typed_text(), "{order}");
+}
+
+#[test]
+fn nothing_is_kept_when_nothing_would_be_typed() {
+    let (kit, _) = shop(&[
+        "Order number: 1001",
+        "Order number: 2002",
+        "Password: hunter2222",
+    ]);
+    for (step, want) in [
+        (
+            json!({"action": "copy_text", "text": "order number", "name": "o"}),
+            "nothing was kept",
+        ),
+        (
+            json!({"action": "copy_text", "text": "password", "name": "p"}),
+            "looks like a secret",
+        ),
+        (
+            json!({"action": "copy_text", "text": "invoice", "name": "i"}),
+            "nothing was kept",
+        ),
+        (
+            json!({"action": "copy_text", "text": "order number", "name": "my order"}),
+            "must be one short word",
+        ),
+        (
+            json!({"action": "copy_text", "text": "order number"}),
+            "or name=\"order\" to keep the value",
+        ),
+    ] {
+        let e = copy(&kit, step.clone()).unwrap_err();
+        assert!(e.message().contains(want), "{step}: {}", e.message());
+    }
+    kit.step(json!({"action": "type", "text": "{o}{p}{i}"}))
+        .unwrap();
+    assert_eq!(kit.fake.typed_text(), "{o}{p}{i}");
+}
+
+#[test]
+fn a_session_keeps_eight_names_and_a_name_read_again_takes_the_new_value() {
+    let (kit, w) = shop(&["Order number: 1001"]);
+    for n in 0..9 {
+        keep(&kit, "order number", &format!("v{n}"));
+    }
+    kit.step(json!({"action": "type", "text": "{v0}|{v8}"}))
+        .unwrap();
+    assert_eq!(kit.fake.typed_text(), "{v0}|1001");
+    kit.fake.set_tree(w, page(&["Order number: 2002"]));
+    keep(&kit, "order number", "v8");
+    kit.step(json!({"action": "type", "text": "|{v8}"}))
+        .unwrap();
+    assert_eq!(kit.fake.typed_text(), "{v0}|1001|2002");
+}
+
+// What a rule waits for is the model's own text; the steps inside it take the value when they run.
+#[test]
+fn a_rule_takes_a_kept_value_in_its_steps_not_in_what_it_waits_for() {
+    let (kit, _) = shop(&["Order number: 1001"]);
+    keep(&kit, "order number", "o");
+    let e = kit
+        .step(
+            json!({"action": "loop", "until": {"text": "{o}"}, "timeout": 1,
+            "steps": [{"action": "type", "text": "x"}]}),
+        )
+        .unwrap_err();
+    assert!(
+        e.message().contains("{o} is text read from the page"),
+        "{}",
+        e.message()
+    );
+    assert_eq!(kit.fake.typed_text(), "");
+    kit.step(json!({"action": "if", "when": {"text": "Order number"},
+        "steps": [{"action": "type", "text": "{o}"}]}))
+        .unwrap();
+    assert_eq!(kit.fake.typed_text(), "1001");
+}

@@ -6,7 +6,7 @@ use super::error::{StepError, StepResult};
 use super::{Ctx, secs};
 use crate::backend::{Image, OcrResult, Rect};
 use crate::imaging::{self, ImageFormat};
-use crate::settle::{SettleParams, settle_floor_fast, settle_with_frame};
+use crate::settle::{SettleParams, settle_floor_fast, settle_seen};
 
 /// One recognised run of text in the pixels of the image that was OCR'd.
 #[derive(Debug, Clone, PartialEq)]
@@ -250,15 +250,17 @@ impl Ctx<'_> {
         if let Some(m) = max_s {
             params = params.with_max(secs(m));
         }
-        settle_with_frame(
+        let region = self.display_rect();
+        settle_seen(
             self.be(),
             self.clock(),
-            self.display_rect(),
+            region,
             &params,
             &|| {
                 self.check_cancelled()
                     .map_err(|e| crate::backend::BackendError::Denied(e.message().to_string()))
             },
+            &|t, img| self.c.live.note(t.as_secs_f64(), region, img),
         )
         .map_err(StepError::from)
     }
@@ -273,6 +275,7 @@ impl Ctx<'_> {
         let generation = self.o.cancel_generation;
         let abandon = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let abandon_flag = std::sync::Arc::clone(&abandon);
+        let live = std::sync::Arc::clone(&self.c.live);
         let region = self.display_rect();
         let params = SettleParams::from_config(self.cfg())
             .with_min(secs(min_s))
@@ -291,8 +294,17 @@ impl Ctx<'_> {
                 };
                 // A failed look only means the next call starts without a settled screen; its own
                 // steps look again.
-                let _ =
-                    settle_with_frame(backend.as_ref(), clock.as_ref(), region, &params, &guard);
+                let seen = |t: std::time::Duration, img: &Image| {
+                    live.note(t.as_secs_f64(), region, img);
+                };
+                let _ = settle_seen(
+                    backend.as_ref(),
+                    clock.as_ref(),
+                    region,
+                    &params,
+                    &guard,
+                    &seen,
+                );
             });
         match spawned {
             Ok(handle) => {

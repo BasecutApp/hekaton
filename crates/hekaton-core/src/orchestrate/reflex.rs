@@ -165,6 +165,11 @@ impl Cond {
         self.changed.is_some()
     }
 
+    /// Does it wait for the window to get another title?
+    pub(super) fn has_title(&self) -> bool {
+        self.title.is_some()
+    }
+
     /// The condition in words, for the reply.
     fn words(&self) -> String {
         let mut out = Vec::new();
@@ -813,6 +818,31 @@ impl Ctx<'_> {
         Ok((watch, note))
     }
 
+    /// Start watching the window in front as it is, for a step that only looks: nothing is raised
+    /// and nobody at the mouse is waited for. Its title is not quoted when the call may not read it.
+    pub(super) fn watch_front(&self) -> StepResult<Watch> {
+        self.check_cancelled()?;
+        let root = self.fg_root();
+        let info = root.and_then(|w| self.info(w));
+        let (Some(root), Some(info)) = (root, info) else {
+            return Err(StepError::target(
+                "no window is in front, so there is nothing to wait on; bring one to the front first",
+            ));
+        };
+        if self.is_host(root) || !self.text_allowed(root) {
+            return Err(StepError::target(
+                "the window in front is not one this call may read; bring the app to the front \
+                 first (window op=focus)",
+            ));
+        }
+        Ok(Watch {
+            pid: info.pid,
+            seen: HashMap::new(),
+            numbers: HashMap::new(),
+            away: false,
+        })
+    }
+
     /// `None` while another app is in front or the window may not be read.
     pub(super) fn look(&self, watch: &mut Watch) -> Option<Look> {
         let window = self
@@ -1135,6 +1165,7 @@ impl Ctx<'_> {
         let give_up = start + NUMBER_WAIT_S.max(wait);
         let yes = loop {
             self.be().driving();
+            self.live_look();
             self.check_cancelled()?;
             let verdict = match self.look(watch) {
                 Some(look) => self.holds(watch, &look, &mut live, true)?,
@@ -1288,6 +1319,7 @@ impl Ctx<'_> {
         loop {
             // the sign stays up and the stop key stays live while the loop only watches
             self.be().driving();
+            self.live_look();
             self.check_cancelled()?;
             if self.now() >= end {
                 return Ok(cap.to_string());

@@ -491,6 +491,7 @@ pub fn run_daemon(backend: Arc<dyn Backend>, cfg: Arc<Config>, opts: &DaemonOpti
         Arc::new(SystemClock::new()),
         cfg,
     ));
+    computer.start_live();
     let daemon = Arc::new(Daemon::new(computer, token, bound_port).with_warm_gate(warm));
     write_pid(&paths.pid());
     if !opts.no_hotkey {

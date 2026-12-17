@@ -403,6 +403,7 @@ impl Ctx<'_> {
         let mut clocks_read = false;
         loop {
             self.be().driving();
+            self.live_look();
             self.check_cancelled()?;
             if let Some(why) = self.over(h, tally)? {
                 return Ok(why);
@@ -644,6 +645,7 @@ impl Ctx<'_> {
         let mut quiet = 0;
         loop {
             self.be().driving();
+            self.live_look();
             self.check_cancelled()?;
             if let Some(why) = self.over(h, tally)? {
                 return Ok(Some(why));

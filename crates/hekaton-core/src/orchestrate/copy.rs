@@ -5,6 +5,11 @@
 //! code it had just been shown into a box, 1.5 to 2 s each. The same happens with order numbers, bill
 //! totals and codes moved between windows.
 //!
+//! With `name` the value is kept, and a later step uses it as `{name}`: read once, type it in three
+//! boxes, look for it on another page, in this call or a later one.
+//! `{"action":"copy_text","text":"order number","name":"order"}`, then
+//! `{"action":"type","text":"{order}"}`. See [`Ctx::with_kept`] for where a kept value may go.
+//!
 //! The typed text comes from the screen, not from the model, so the step is narrow:
 //! * it types into the one box the model named, never into a password field, never presses Enter;
 //! * one line, at most [`VALUE_CHARS`] characters;
@@ -34,10 +39,108 @@ const WAIT_S: f64 = 0.6;
 /// to change it.
 const OLD_VALUE_S: f64 = 0.3;
 
+/// How long a value stays under its name.
+const KEEP_S: f64 = 600.0;
+/// How many names one session keeps; the oldest goes first.
+const KEPT_MOST: usize = 8;
+
+/// A name a value is kept under: a short word.
+static NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9_]{0,23}$").expect("NAME"));
+/// Where a step uses a kept value.
+static PLACE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{([A-Za-z][A-Za-z0-9_]{0,23})\}").expect("PLACE"));
+
+/// A value `copy_text` read from the page and kept under a name.
+#[derive(Debug, Clone)]
+pub(crate) struct Kept {
+    pub name: String,
+    pub value: String,
+    /// When it was read, on the tool's clock.
+    pub at: f64,
+}
+
+/// The arguments of a step that may take a kept value: text that is typed into a box, or text that is
+/// looked for on the page. Never an address, a path, an app, a key or a clipboard: there the page
+/// would be steering the tool without the model having read what it said.
+fn kept_fields(action: &str) -> &'static [&'static str] {
+    match action {
+        "type" => &["text"],
+        "fill" => &["params"],
+        "click_text" => &["text", "near"],
+        "wait_for_text" | "find_text" | "read_text" => &["text"],
+        _ => &[],
+    }
+}
+
+/// Every string in `v`.
+fn strings<'v>(v: &'v Value, out: &mut Vec<&'v str>) {
+    match v {
+        Value::String(s) => out.push(s),
+        Value::Array(items) => items.iter().for_each(|i| strings(i, out)),
+        Value::Object(map) => map.values().for_each(|i| strings(i, out)),
+        _ => {}
+    }
+}
+
+/// The names of kept values `v` uses.
+fn names_in<'k>(v: &Value, kept: &'k [Kept]) -> Vec<&'k Kept> {
+    let mut all = Vec::new();
+    strings(v, &mut all);
+    let mut out: Vec<&Kept> = Vec::new();
+    for s in all {
+        for c in PLACE.captures_iter(s) {
+            if let Some(k) = kept.iter().find(|k| k.name == c[1])
+                && !out.iter().any(|o| o.name == k.name)
+            {
+                out.push(k);
+            }
+        }
+    }
+    out
+}
+
+/// `v` with each `{name}` of a kept value replaced by the value, in one pass: a value that itself
+/// reads `{other}` stays as it is.
+fn put_in(v: &Value, kept: &[Kept]) -> Value {
+    match v {
+        Value::String(s) => Value::String(
+            PLACE
+                .replace_all(s, |c: &regex::Captures<'_>| {
+                    kept.iter()
+                        .find(|k| k.name == c[1])
+                        .map_or_else(|| c[0].to_string(), |k| k.value.clone())
+                })
+                .into_owned(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(|i| put_in(i, kept)).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, i)| (k.clone(), put_in(i, kept)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 /// Between the words and the value: "is", a colon, an equals sign or a dash.
 static LINK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*(?:(?:is|are)\b)?\s*[:=\-\u{2013}\u{2014}]?\s*").expect("LINK")
 });
+
+/// The refusal for a kept value in a place where the page would be steering the tool.
+fn not_here(name: &str, what: &str) -> StepError {
+    StepError::permission(format!(
+        "refused: {{{name}}} is text read from the page. It can be typed into a box (type, fill) or \
+         looked for (click_text, wait_for_text, find_text, read_text), not used as {what}: read \
+         the value and write that step yourself"
+    ))
+}
+
+/// Did the step ask for its text to be typed exactly as written?
+fn is_literal(step: &Args) -> bool {
+    step.get("literal").is_some_and(crate::config::truthy)
+}
 
 /// One place where the words are followed by something.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,11 +329,23 @@ impl Ctx<'_> {
     /// `copy_text`: see the module comment.
     pub(crate) fn copy_text(&self, step: &Args, words: &str) -> StepResult<String> {
         let into = text_arg(step, "into");
-        if words_pattern(words).is_none() || into.trim().is_empty() {
+        let name = text_arg(step, "name").trim().to_string();
+        if words_pattern(words).is_none() || (into.trim().is_empty() && name.is_empty()) {
             return Err(StepError::value(
                 "copy_text needs text (the words right before the value on the page) and into (the \
-                 label of the box to type it in), e.g. text=\"order number\", into=\"Order no\"",
+                 label of the box to type it in), e.g. text=\"order number\", into=\"Order no\"; or \
+                 name=\"order\" to keep the value for later steps, which use it as {order}",
             ));
+        }
+        if !name.is_empty() && !NAME.is_match(&name) {
+            return Err(StepError::value(format!(
+                "copy_text name {} must be one short word of letters, digits and _ that starts with \
+                 a letter, e.g. name=\"order\"",
+                py_repr(&name)
+            )));
+        }
+        if into.trim().is_empty() {
+            return self.keep_only(step, words, &name);
         }
         let source = text_arg(step, "window");
         let source = self
@@ -270,12 +385,169 @@ impl Ctx<'_> {
         self.mark_ours();
         let (note, _) = self.run(&typed)?;
         let how = note.split_once(" chars").map_or("", |(_, h)| h);
+        let kept = if name.is_empty() {
+            String::new()
+        } else {
+            self.keep(&name, &found.value);
+            format!("; kept as {{{name}}}")
+        };
         Ok(format!(
-            "copied {}, shown after {}, into {}{how}",
+            "copied {}, shown after {}, into {}{how}{kept}",
             py_repr(&found.value),
             py_repr(words.trim()),
             py_repr(into.trim()),
         ))
+    }
+
+    /// `copy_text` with a name and no box: read the value and keep it. Nothing is typed.
+    fn keep_only(&self, step: &Args, words: &str, name: &str) -> StepResult<String> {
+        let source = text_arg(step, "window");
+        let source = self
+            .c
+            .window_refs()
+            .resolve((!source.is_empty()).then_some(source.as_str()))?;
+        let root = self.root_of(source);
+        self.check_not_protected(root)?;
+        self.refuse_host(root)?;
+        self.check_allowed(root)?;
+        let found = self.value_shown(step, source, words).map_err(|e| match e {
+            StepError::Value(m) => {
+                StepError::Value(m.replace("nothing was typed", "nothing was kept"))
+            }
+            other => other,
+        })?;
+        if crate::redact::has_secret(&found.source) || crate::redact::has_secret(&found.value) {
+            return Err(StepError::permission(format!(
+                "refused: what follows {} looks like a secret (a password, key, token or card \
+                 number); copy_text never moves those",
+                py_repr(words.trim())
+            )));
+        }
+        self.keep(name, &found.value);
+        Ok(format!(
+            "kept {}, shown after {}, as {{{name}}}: type, fill, click_text and wait_for_text take \
+             {{{name}}} for the next {} minutes",
+            py_repr(&found.value),
+            py_repr(words.trim()),
+            (KEEP_S / 60.0) as u32
+        ))
+    }
+
+    fn keep(&self, name: &str, value: &str) {
+        let now = self.now();
+        let mut mem = self.c.mem();
+        mem.kept.retain(|k| k.name != name);
+        mem.kept.push(Kept {
+            name: name.to_string(),
+            value: value.to_string(),
+            at: now,
+        });
+        let over = mem.kept.len().saturating_sub(KEPT_MOST);
+        mem.kept.drain(..over);
+    }
+
+    /// The step with every `{name}` of a kept value put in, when it uses one. `None`: it uses none,
+    /// and runs as it is.
+    ///
+    /// A kept value is text from the page that the model may not have read. So it goes only where
+    /// text is typed into a box or looked for on the page (see [`kept_fields`]); the step loses its
+    /// `allow_irreversible`, and it never types into a password field (see [`Ctx::uses_page_text`]).
+    pub(super) fn with_kept(&self, step: &Args, action: &str) -> StepResult<Option<Args>> {
+        if matches!(action, "recipe" | "recipe_save" | "copy_text") {
+            return Ok(None);
+        }
+        let kept: Vec<Kept> = {
+            let mem = self.c.mem();
+            if mem.kept.is_empty() {
+                return Ok(None);
+            }
+            mem.kept.clone()
+        };
+        let now = self.now();
+        // the steps inside a rule take a value when they run; what the rule itself waits for is the
+        // model's own text, never compared with a value from the page
+        if matches!(action, "loop" | "if") {
+            let mut own = step.clone();
+            own.remove("steps");
+            own.remove("else");
+            return match names_in(&Value::Object(own), &kept).first() {
+                Some(k) => Err(not_here(&k.name, &format!("what the {action} waits for"))),
+                None => Ok(None),
+            };
+        }
+        let all = Value::Object(step.clone());
+        let used = names_in(&all, &kept);
+        if used.is_empty() {
+            // a lone {word} nobody kept would be typed as it stands
+            let text = text_arg(step, "text");
+            let names: Vec<String> = kept
+                .iter()
+                .filter(|k| now - k.at <= KEEP_S)
+                .map(|k| format!("{{{}}}", k.name))
+                .collect();
+            if action == "type"
+                && !names.is_empty()
+                && !is_literal(step)
+                && let Some(c) = PLACE.captures(text.trim())
+                && c[0].len() == text.trim().len()
+            {
+                return Err(StepError::value(format!(
+                    "no value is kept as {}; kept now: {}. Pass literal=true to type the braces \
+                     themselves",
+                    &c[0],
+                    names.join(", ")
+                )));
+            }
+            return Ok(None);
+        }
+        if action == "type" && is_literal(step) {
+            return Ok(None);
+        }
+        if let Some(old) = used.iter().find(|k| now - k.at > KEEP_S) {
+            return Err(StepError::value(format!(
+                "{{{}}} was read more than {} minutes ago; read it again with copy_text",
+                old.name,
+                (KEEP_S / 60.0) as u32
+            )));
+        }
+        let fields = kept_fields(action);
+        for (key, v) in step {
+            if key != "action"
+                && !fields.contains(&key.as_str())
+                && let Some(k) = names_in(v, &kept).first()
+            {
+                return Err(not_here(&k.name, &format!("{key} of {action}")));
+            }
+        }
+        let mut out = step.clone();
+        for f in fields {
+            if let Some(v) = out.get_mut(*f) {
+                *v = put_in(v, &kept);
+            }
+        }
+        out.remove("allow_irreversible");
+        out.remove("allow_destructive");
+        Ok(Some(out))
+    }
+
+    /// Is the running step using text read from the page that the model did not write itself?
+    pub(crate) fn uses_page_text(&self) -> bool {
+        self.o.from_page.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Refuse to put text read from the page into a password field.
+    pub(crate) fn refuse_page_text_in_password(
+        &self,
+        password: bool,
+        name: &str,
+    ) -> StepResult<()> {
+        if self.uses_page_text() && password {
+            return Err(StepError::permission(format!(
+                "refused: {} is a password field; a value read from the page is never typed there",
+                py_repr(name.trim())
+            )));
+        }
+        Ok(())
     }
 
     /// After a call that typed text the page was already showing: the same thing in one call, with

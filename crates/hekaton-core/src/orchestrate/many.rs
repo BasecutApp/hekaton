@@ -211,6 +211,7 @@ impl CallOpts {
             uia_only: Default::default(),
             copied_text: Default::default(),
             text_before: Default::default(),
+            from_page: Default::default(),
             deadline: Some(c.clock.now().saturating_add(budget)),
             max_chars: args
                 .get("max_chars")
@@ -249,6 +250,7 @@ impl CallOpts {
             uia_only: Default::default(),
             copied_text: Default::default(),
             text_before: Default::default(),
+            from_page: Default::default(),
             deadline: None,
             max_chars: None,
             read_only: false,
@@ -676,6 +678,15 @@ impl Ctx<'_> {
 
     fn run_steps(&self, args: &Args) -> StepResult<ManyResult> {
         let start = self.clock().now();
+        // the live view watches this call's part of the screen until the call is over, however it ends
+        struct Running<'a>(&'a Ctx<'a>);
+        impl Drop for Running<'_> {
+            fn drop(&mut self) {
+                self.0.c.live.end(self.0.now());
+            }
+        }
+        self.c.live.begin(start.as_secs_f64(), self.display_rect());
+        let _running = Running(self);
         let compact = args.get("compact").is_some_and(truthy);
         if args
             .get("max_chars")
