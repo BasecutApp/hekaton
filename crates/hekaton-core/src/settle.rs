@@ -164,7 +164,12 @@ pub fn settle_with_frame(
     let calm_needed = calm_looks_needed(params.calm_needed, interval);
     let start = clock.now();
     let look = || backend.capture_preview(region, PREVIEW_SIZE.0, PREVIEW_SIZE.1);
-    checked_sleep(clock, backend.settle_first_look_delay(), guard)?;
+    // Between two steps of a list the first look is taken at once: it is the screen as the input
+    // found it, so whatever changes after it counts, and the calm run starts at the input instead
+    // of a look later (2026-12-17: 85 ms to 65 ms per step; the calm time itself is unchanged).
+    if params.calm_needed > 1 {
+        checked_sleep(clock, backend.settle_first_look_delay(), guard)?;
+    }
     let mut image = look()?;
     guard()?;
     let mut prev = imaging::thumbnail(&image).map_err(|e| BackendError::Os(e.to_string()))?;
@@ -723,6 +728,30 @@ mod tests {
         backend.set_look_timing(Duration::from_millis(20), Duration::from_millis(20));
         let clock = FakeClock::new();
         let took = settle(&backend, &clock, rect, &params(1500).with_calm_needed(1)).unwrap();
+        assert_eq!(took, Duration::from_millis(60));
+    }
+
+    // Mid-list: the first look is the page before it reacted, so a change that has already happened
+    // by the second look is waited out, not taken for the page at rest.
+    #[test]
+    fn between_steps_a_reaction_within_the_first_look_is_waited_out() {
+        let (backend, rect) = static_screen();
+        backend.set_look_timing(Duration::from_millis(20), Duration::from_millis(20));
+        let page = |shift: u32| {
+            let mut bytes = Vec::new();
+            for i in 0..(320 * 180u32) {
+                let v = (((i / 2) * 7 + shift) % 256) as u8;
+                bytes.extend_from_slice(&[v, v, v, 255]);
+            }
+            Image::new(320, 180, bytes).unwrap()
+        };
+        let (before, after) = (page(0), page(97));
+        let mut screens = vec![before];
+        screens.extend(std::iter::repeat_n(after, 8));
+        backend.queue_screens(screens);
+        let clock = FakeClock::new();
+        let took = settle(&backend, &clock, rect, &params(1500).with_calm_needed(1)).unwrap();
+        // changed at 20 ms, then 60 ms of calm
         assert_eq!(took, Duration::from_millis(80));
     }
 

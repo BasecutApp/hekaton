@@ -264,15 +264,20 @@ impl Injector {
     ) -> BackendResult<()> {
         guard()?;
         self.move_to(at)?;
-        sleep(Duration::from_millis(10));
+        // 2026-12-17: 10 ms before and 10 ms after the click became 5 and none. The press is queued
+        // behind the move, and what follows a click (the next step's settle, the final one) watches
+        // the screen from the release on.
+        sleep(Duration::from_millis(5));
         let (down, up) = button_flags(button);
-        for _ in 0..count.max(1) {
+        for i in 0..count.max(1) {
+            if i > 0 {
+                sleep(Duration::from_millis(10));
+            }
             guard()?;
             // 15 ms between down and up is plenty for every app tried (Win32, WinUI, Electron, Chromium).
             self.mouse_event(down, 0)?;
             sleep(Duration::from_millis(15));
             self.mouse_event(up, 0)?;
-            sleep(Duration::from_millis(10));
         }
         Ok(())
     }
