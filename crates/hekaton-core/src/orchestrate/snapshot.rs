@@ -69,7 +69,7 @@ const TEXT_READ_BUDGET: Duration = Duration::from_millis(400);
 const TEXT_READ_ITEMS: usize = 600;
 
 /// Words on one line: runs of white space become one space, ends trimmed.
-fn one_line(s: &str) -> String {
+pub(crate) fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -118,11 +118,23 @@ fn is_own_address(text: &str, host: &str) -> bool {
 /// overlap vertically by at least half the shorter height, and the next starts at most three line
 /// heights to the right of where the previous ends.
 pub(crate) fn join_inline(elems: &[Element]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+    inline_groups(elems)
+        .into_iter()
+        .map(|row| {
+            row.iter()
+                .map(|&i| text_line(&one_line(&elems[i].name)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
+/// The rows of [`join_inline`] as indexes into `elems`; elements without words are left out.
+pub(crate) fn inline_groups(elems: &[Element]) -> Vec<Vec<usize>> {
+    let mut out: Vec<Vec<usize>> = Vec::new();
     let mut prev: Option<crate::backend::Rect> = None;
-    for e in elems {
-        let line = text_line(&one_line(&e.name));
-        if line.is_empty() {
+    for (i, e) in elems.iter().enumerate() {
+        if one_line(&e.name).is_empty() {
             continue;
         }
         let joins = match (prev, e.rect) {
@@ -135,11 +147,8 @@ pub(crate) fn join_inline(elems: &[Element]) -> Vec<String> {
             _ => false,
         };
         match out.last_mut() {
-            Some(last) if joins => {
-                last.push(' ');
-                last.push_str(&line);
-            }
-            _ => out.push(line),
+            Some(row) if joins => row.push(i),
+            _ => out.push(vec![i]),
         }
         prev = e.rect;
     }

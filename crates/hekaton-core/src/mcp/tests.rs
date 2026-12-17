@@ -42,7 +42,8 @@ fn the_description_is_cross_platform_and_stays_whole_when_loaded_up_front() {
     // round 1j: the batch example gained its wait_for_text step back (+42; the waiting tasks went
     // from 1 call to 3 or 4 without it); the text view text is the one nearest 4,096
     // 2026-12-15: 3,820 with the line for loop and if
-    assert!(TOOL_DESCRIPTION.chars().count() < 3850);
+    // 2026-12-17: +~100 for copy_text
+    assert!(TOOL_DESCRIPTION.chars().count() < 3930);
 }
 
 #[test]
@@ -84,7 +85,8 @@ fn the_definition_stays_within_its_budget() {
     // 2026-12-07: round 1h raises it to 5900 (near, literal), see tool_schema.rs
     // 2026-12-07: round 1i raises it to 5950 (the batch example shows until and near)
     // 2026-12-15: raised to 6130 (one line for loop and if), see tool_schema.rs
-    assert!((2732..=6130).contains(&size), "{size}");
+    // 2026-12-17: raised to 6245 (copy_text and into), see tool_schema.rs
+    assert!((2732..=6245).contains(&size), "{size}");
 }
 
 #[test]

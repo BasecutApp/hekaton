@@ -201,6 +201,7 @@ impl CallOpts {
             types_next: Default::default(),
             uia_only: Default::default(),
             copied_text: Default::default(),
+            text_before: Default::default(),
             deadline: Some(c.clock.now().saturating_add(budget)),
             max_chars: args
                 .get("max_chars")
@@ -236,6 +237,7 @@ impl CallOpts {
             types_next: Default::default(),
             uia_only: Default::default(),
             copied_text: Default::default(),
+            text_before: Default::default(),
             deadline: None,
             max_chars: None,
             read_only: false,
@@ -808,6 +810,9 @@ impl Ctx<'_> {
         let watch_sig = text_watch
             .as_ref()
             .map(|(w, before)| (*w, hash_lines(before)));
+        if copies_after_a_change(&steps) {
+            *self.o.text_before.lock().unwrap_or_else(|e| e.into_inner()) = text_watch.clone();
+        }
         let mut saw_new = false;
         let mut shots: Vec<String> = resume.map(|r| r.shots.clone()).unwrap_or_default();
         let mut failure = None;
@@ -1877,6 +1882,21 @@ const NEW_TEXT_BEFORE_CAP: std::time::Duration = std::time::Duration::from_milli
 /// Most lines and characters a "new text" report holds.
 const NEW_TEXT_LINES: usize = 8;
 const NEW_TEXT_CHARS: usize = 400;
+
+/// A `copy_text` that comes after a step which can change what the page says (a click, a key), not
+/// only which part of it is in view.
+fn copies_after_a_change(steps: &[Value]) -> bool {
+    let changes = |s: &Value| {
+        let a = step_name(s);
+        is_action(a)
+            && !is_passive(a)
+            && !matches!(a, "scroll" | "mouse_move" | "left_click_drag" | "copy_text")
+    };
+    steps
+        .iter()
+        .position(changes)
+        .is_some_and(|at| steps[at..].iter().any(|s| step_name(s) == "copy_text"))
+}
 
 /// `new text: <line>` notes for `new`: up to [`NEW_TEXT_LINES`] lines within about
 /// [`NEW_TEXT_CHARS`] characters. Over that, the longest line is cut in the middle (head and tail

@@ -419,6 +419,33 @@ impl Ctx<'_> {
         })
     }
 
+    /// The one text box named `label` in `window`, for a step that types into it (`copy_text`): the
+    /// same label rules as `fill`, but two boxes of that name are an error, not "the first".
+    pub(super) fn text_field_named(&self, window: WindowRef, label: &str) -> StepResult<Element> {
+        let page = self.read_page(window)?;
+        let text_box = |k: Kind| k == Kind::Text;
+        let named = fields_named(&page.items, label, &text_box);
+        if named.len() > 1 {
+            return Err(StepError::value(format!(
+                "{} boxes are named {}; nothing was typed",
+                named.len(),
+                quoted(label)
+            )));
+        }
+        named
+            .first()
+            .copied()
+            .or_else(|| field_after_label(&page.items, label, &text_box))
+            .map(|i| page.items[i].clone())
+            .ok_or_else(|| {
+                StepError::value(format!(
+                    "no text box named {} ({})",
+                    quoted(label),
+                    field_names(&page.items)
+                ))
+            })
+    }
+
     fn fill_one(
         &self,
         step: &Args,
@@ -553,7 +580,7 @@ impl Ctx<'_> {
     // -------------------------------------------------------------- one control at a time
 
     /// Fresh read of an element; `None` when it is gone.
-    fn fresh(&self, e: &Element) -> Option<Element> {
+    pub(super) fn fresh(&self, e: &Element) -> Option<Element> {
         self.be().element(&e.id).ok()
     }
 
@@ -567,7 +594,7 @@ impl Ctx<'_> {
 
     /// Put the field's window in front (real input only goes to the front window) and give the field
     /// the keyboard focus. A field that cannot take focus is clicked at its centre instead.
-    fn focus_field(&self, window: WindowRef, e: &Element) -> StepResult<()> {
+    pub(super) fn focus_field(&self, window: WindowRef, e: &Element) -> StepResult<()> {
         self.input_guard()?;
         let root = self.root_of(window);
         self.check_not_protected(root)?;
@@ -745,7 +772,7 @@ impl Ctx<'_> {
     }
 
     /// A real click at the centre of a field, with every click check. Round 1h (P).
-    fn click_field(&self, window: WindowRef, e: &Element) -> StepResult<&'static str> {
+    pub(super) fn click_field(&self, window: WindowRef, e: &Element) -> StepResult<&'static str> {
         self.input_guard()?;
         self.check_allowed(self.root_of(window))?;
         let c = self

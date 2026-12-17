@@ -23,6 +23,7 @@
 
 mod actions;
 mod args;
+mod copy;
 mod ctx;
 mod error;
 mod excel;
@@ -53,6 +54,8 @@ mod testkit;
 mod tests_actions;
 #[cfg(test)]
 mod tests_approval;
+#[cfg(test)]
+mod tests_copy;
 #[cfg(test)]
 mod tests_excel;
 #[cfg(test)]
@@ -481,6 +484,10 @@ pub(crate) struct CallOpts {
     /// read_text runs. 2026-10-29 leads run: three read_text steps (for "@", "instagram",
     /// "subscribers") copied the same YouTube page three times, about 1 s per channel.
     pub copied_text: std::sync::Arc<std::sync::Mutex<Option<(crate::backend::WindowRef, String)>>>,
+    /// The text lines of the window when this call began, for a `copy_text` that follows a step which
+    /// may have changed them (see `copy`).
+    pub text_before:
+        std::sync::Arc<std::sync::Mutex<Option<(crate::backend::WindowRef, Vec<String>)>>>,
     /// Absolute deadline on the injected clock.
     pub deadline: Option<Duration>,
     /// Refuse any operation that can mutate desktop or clipboard state.

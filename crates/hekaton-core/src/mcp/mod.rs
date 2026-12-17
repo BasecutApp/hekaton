@@ -314,6 +314,7 @@ pub fn build_payload(
     put("browser", truthy_str("browser")?);
     // round 1f (D): until was in the schema but never reached the daemon on a single call
     put("until", truthy_str("until")?);
+    put("into", truthy_str("into")?);
     put("near", truthy_str("near")?);
     put(
         "literal",

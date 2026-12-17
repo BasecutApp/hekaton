@@ -184,7 +184,7 @@ impl Ctx<'_> {
             self.wait_for_human()?;
             self.check_cancelled()?;
             // press and fill act on the element itself, so their window may stay behind others
-            if !matches!(action.as_str(), "press" | "fill" | "goto") {
+            if !matches!(action.as_str(), "press" | "fill" | "goto" | "copy_text") {
                 prefix = self.restore_target(matches!(
                     action.as_str(),
                     "key" | "type" | "hold_key" | "read_text"
@@ -729,6 +729,7 @@ impl Ctx<'_> {
             "click_text" => self.click_text(step, &text)?,
             "press" => self.press_ref(step, &text)?,
             "fill" => self.fill(step)?,
+            "copy_text" => self.copy_text(step, &text)?,
             "replace_word" => self.replace_word(step, &text)?,
             "goto" => self.goto(step, &text)?,
             "type" | "key" | "hold_key" => self.keyboard(step, &action, &text)?,
