@@ -167,7 +167,9 @@ pub fn settle_with_frame(
     // Between two steps of a list the first look is taken at once: it is the screen as the input
     // found it, so whatever changes after it counts, and the calm run starts at the input instead
     // of a look later (2026-12-17: 85 ms to 65 ms per step; the calm time itself is unchanged).
-    if params.calm_needed > 1 {
+    // Only with fast looks: on a slower backend one calm look is 45 to 70 ms, too short a watch
+    // without the delay before it.
+    if params.calm_needed > 1 || interval >= FAST_LOOK {
         checked_sleep(clock, backend.settle_first_look_delay(), guard)?;
     }
     let mut image = look()?;
@@ -729,6 +731,16 @@ mod tests {
         let clock = FakeClock::new();
         let took = settle(&backend, &clock, rect, &params(1500).with_calm_needed(1)).unwrap();
         assert_eq!(took, Duration::from_millis(60));
+    }
+
+    // A backend with slow looks (macOS: 45 ms) keeps its pause before the first one.
+    #[test]
+    fn slow_looks_keep_the_first_delay_between_steps() {
+        let (backend, rect) = static_screen();
+        backend.set_look_timing(Duration::from_millis(45), Duration::from_millis(40));
+        let clock = FakeClock::new();
+        let took = settle(&backend, &clock, rect, &params(1500).with_calm_needed(1)).unwrap();
+        assert_eq!(took, Duration::from_millis(85));
     }
 
     // Mid-list: the first look is the page before it reacted, so a change that has already happened
