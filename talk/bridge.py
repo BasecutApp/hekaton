@@ -19,6 +19,13 @@ def ask_app(**q):
         s.settimeout(130); s.sendall((json.dumps({"key": os.environ["TALK_KEY"], **q}) + "\n").encode()); return json.loads(s.makefile().readline() or "{}")
 
 
+def trace(*what):
+    """For tests: with TALK_TRACE set to a file, every call and answer goes there."""
+    f = os.environ.get("TALK_TRACE")
+    if f:
+        with open(f, "a", encoding="utf-8") as o: print(f"{time.time():.2f}", *what, file=o)
+
+
 class Turn:
     """Our turn with the one mouse. It ends with `give`, or by itself when this program ends."""
     def __init__(self, name, act=""):
@@ -28,6 +35,16 @@ class Turn:
     def give(self):
         s, self.s = self.s, None
         if s: s.close()
+
+
+def unquote(a):
+    """Some models send a condition or a list of steps as text with JSON in it. Hekaton would look for that text on the screen."""
+    for k, v in list(a.items()) if isinstance(a, dict) else []:
+        if k in ("when", "until", "expect", "steps", "else", "actions") and isinstance(v, str) and v.lstrip()[:1] in ("{", "["):
+            try: a[k] = v = json.loads(v)
+            except ValueError: continue
+        for x in v if isinstance(v, list) else []: unquote(x)
+    return a
 
 
 def steps_in(args):
@@ -119,12 +136,13 @@ def main(session, server):
                 lists.discard(m["id"]); m["result"]["tools"] += [] if hand else ([SHOW, HANDS] if any(t["name"] == "computer" for t in m["result"]["tools"]) else []) + [REMEMBER]
             listed = re.findall(r"^(\d+) [A-Z]\w+ \"([^\"\n]{1,60})\"", "\n".join(str(c.get("text", "")) for c in m["result"].get("content", [])), re.M) if isinstance(m.get("result"), dict) else []; listed and (labels.clear(), labels.update(listed))
             if "method" not in m and m.get("id") in held: held.pop(m["id"]).give()
+            if "method" not in m and m.get("result", {}).get("content"): trace("BACK", m["id"], " | ".join(str(c.get("text") or "[picture]") for c in m["result"]["content"])[:1500])
             if m.get("result", {}).get("isError") and "paused" in json.dumps(m["result"].get("content", ""))[:400].lower(): ask_app(paused=True)
             out(m)
     threading.Thread(target=from_hekaton, daemon=True).start()
 
     def call(m):
-        a, name, i = m["params"].setdefault("arguments", {}), m["params"]["name"], m["id"]
+        a, name, i = unquote(m["params"].setdefault("arguments", {})), m["params"]["name"], m["id"]
         try:
             if name == "remember": ask_app(remember=str(a["text"])[:300]); return text(i, "kept")
             if name == "show":
@@ -146,7 +164,7 @@ def main(session, server):
         except Exception as e: return text(i, f"failed: {e}", True)
         if name == "computer":
             a["session_id"] = session
-            if not hand: a.setdefault("shot_long", 1440)  # every picture the same size, so the model never mixes two scales
+            if not hand: a["shot_long"] = 1440  # every picture the same size, so the model never mixes two scales
             if hwnd:
                 a["scope"] = f"hwnd:{hwnd}"
                 for x in [a, *(y for y in a.get("actions") or [] if isinstance(y, dict))]:  # a long wait would hold up every other hand
@@ -164,8 +182,10 @@ def main(session, server):
         if m.get("method") == "notifications/cancelled":  # the person changed their mind, and no answer will come for this one
             i = m["params"].get("requestId"); dead.add(i); down(m); t = held.pop(i, None); t and t.give(); continue
         if m.get("method") == "tools/list": lists.add(m["id"])
+        if m.get("method") == "tools/call": trace("CALL", m["id"], json.dumps(m["params"].get("arguments"), ensure_ascii=False)[:3000])
         if m.get("method") == "tools/call": threading.Thread(target=call, args=(m,), daemon=True).start()
         else: down(m)
+    for i in list(held): down({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": i}})  # closed in the middle of something: a rule must not go on clicking
     p.stdin.close(); p.wait(5)
 
 

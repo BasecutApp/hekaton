@@ -112,4 +112,8 @@ class Still:
     def tell(self, t): self.got.append(t); c.hands.setdefault(f"new{len(c.hands)}", crew.Hand("new")) if len(c.hands) < 5 else None
 c = crew.Crew(None); h = c.hands["a"] = crew.Hand("a"); h.brain = Still(); late = c.hands["b"] = crew.Hand("b"); c.tell("[talking] hi")
 assert h.brain.got == ["[talking] hi"] and late.missed == ["[talking] hi"], "words must reach every hand, also while a new one is added"
+import talk as T
+assert all(T.TERMS.match(x) for x in ("The second this says click,", "Okay, as soon as it opens", "When it is done,", "and if it fails")) and not any(T.TERMS.match(x) for x in ("Plan my weekend in Chicago.", "Open the second file", "Iffy", "Oh, actually, wait", "The weather"))
+import bridge
+assert bridge.unquote({"action": "loop", "when": '{"text":"Go"}', "until": "Done", "steps": '[{"action":"if","when":"{\\"text\\":\\"a\\"}","steps":[]}]'}) == {"action": "loop", "when": {"text": "Go"}, "until": "Done", "steps": [{"action": "if", "when": {"text": "a"}, "steps": []}]}
 print("all parts pass")

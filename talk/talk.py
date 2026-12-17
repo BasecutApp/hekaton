@@ -20,6 +20,7 @@ from crew import Crew
 RATE, HOME, HEKATON, QUIET = 16000, Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk", brains.HEKATON, brains.QUIET
 BROWSERS = "brave.exe,chrome.exe,msedge.exe,firefox.exe"
 CFG = {"brain": "sonnet", "apps": BROWSERS, "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto"}
+TERMS = re.compile(r"\W*(?:(?:and|so|now|then|okay|ok)\W+)*(?:the (?:second|moment|minute|instant)|as soon as|when|whenever|once|if|every time|each time)\b", re.I)  # an order with a condition: only the whole of it is safe to act on
 CLOSING = re.compile(r"\b(save|send|submit|post|book|order|delete|close) (it|that|this|them)\b.{0,24}$|\b(that's it|that is it|that's all|go ahead|thank you|thanks)$", re.I)
 GO = re.compile(r"^\W*(?:hekaton\W+)?(?:resume|go on|continue|keep going|carry on)\b[\s,.!]*(?:and|but)?\s*", re.I)
 TURN = re.compile(r"^(no|nope|wait|hold on|hang on|actually|not that|never ?mind|scratch that|oops|sorry|i mean|instead|change that|undo)\b")
@@ -146,7 +147,7 @@ def listen(a, app, show, hear):
             if not head and app.brake(norm(breath)): keep, talking = [], False; continue  # stop, yes and no never wait for the model
             if breath: show("partial", head + breath)
             if turned != sent and app.turn(norm(" ".join(words[sent:]))): turned = sent
-            if live and len(words) > sent and len(norm(breath)) > 2 and quiet < a.pause:
+            if live and len(words) > sent and len(norm(breath)) > 2 and quiet < a.pause and not TERMS.match(" ".join(words[sent:])):
                 piece = " ".join(words[sent:]); sent = len(words); prev = []; show("hears", piece); app.tell("[talking] " + piece)
             if len(audio) > 15 * RATE and quiet < a.pause and words:  # start a new stretch at a breath, the reader only takes 28 s at once
                 head += breath + " "; keep, sent, prev, breath = [], 0, [], ""; continue
@@ -164,7 +165,7 @@ def listen(a, app, show, hear):
                 if i < len(prev) and norm(prev[i]) == norm(x): ready = i + 1
                 else: break
             prev = parts; words = " ".join(parts[:ready]).split()
-            if len(words) > sent:
+            if len(words) > sent and not TERMS.match(" ".join(words[sent:])):
                 piece = " ".join(words[sent:]); sent = len(words); show("hears", piece); app.tell("[talking] " + piece)
 
 
