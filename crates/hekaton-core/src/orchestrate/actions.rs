@@ -1852,6 +1852,20 @@ impl Ctx<'_> {
         };
         // a list row's name cell is a child of the row: report the row. Python walks the element and
         // two parents looking for one.
+        // 2026-12-17: a button, link or box in a row goes before the row. A click that hit the bin
+        // of a product table was reported as "on data item 'Edit Delete'", and the model searched
+        // for the product it had just deleted for six more replies.
+        let control = |e: &crate::backend::Element| {
+            !e.name.trim().is_empty()
+                && matches!(
+                    e.role,
+                    Role::Button
+                        | Role::SplitButton
+                        | Role::Hyperlink
+                        | Role::CheckBox
+                        | Role::RadioButton
+                )
+        };
         let chain = [
             Some(&hit.element),
             hit.ancestors.first(),
@@ -1860,7 +1874,7 @@ impl Ctx<'_> {
         let pick = chain
             .iter()
             .flatten()
-            .find(|e| e.role.is_item())
+            .find(|e| control(e) || e.role.is_item())
             .copied()
             .unwrap_or(&hit.element);
         let name = pick.name.trim();

@@ -576,7 +576,7 @@ impl Ctx<'_> {
     }
 
     /// The window's named elements in document order, one tree read, no hidden-text judgement.
-    fn named_raw(&self, window: WindowRef) -> Option<Vec<Element>> {
+    pub(super) fn named_raw(&self, window: WindowRef) -> Option<Vec<Element>> {
         let limits = TreeLimits {
             max_items: TEXT_READ_ITEMS,
             ..TreeLimits::named(TEXT_READ_BUDGET)

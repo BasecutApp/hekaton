@@ -34,6 +34,7 @@ mod find;
 mod folder;
 mod guard;
 mod hidden;
+mod hover;
 mod many;
 mod open;
 mod owner_rules;
@@ -68,6 +69,8 @@ mod tests_frames;
 mod tests_guard;
 #[cfg(test)]
 mod tests_hidden;
+#[cfg(test)]
+mod tests_hover;
 #[cfg(test)]
 mod tests_improvements;
 #[cfg(test)]

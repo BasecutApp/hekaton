@@ -832,9 +832,16 @@ fn a_click_says_what_it_landed_on() {
     let row = Element::new("row", Role::ListItem, "invoice-541.txt")
         .at(Rect::new(10, 20, 200, 40))
         .with_child(cell);
+    let bin = Element::new("bin", Role::Button, "Delete")
+        .at(Rect::new(60, 50, 80, 70))
+        .with_child(Element::new("bin-t", Role::Text, "Delete").at(Rect::new(62, 52, 78, 68)));
+    let row2 = Element::new("row2", Role::DataItem, "Edit Delete")
+        .at(Rect::new(10, 50, 200, 70))
+        .with_child(bin);
     let list = Element::new("list", Role::List, "Items View")
         .at(Rect::new(10, 10, 300, 150))
-        .with_child(row);
+        .with_child(row)
+        .with_child(row2);
     let pane = Element::new("pane", Role::Pane, "Slay the Spire 2").at(Rect::new(0, 0, 10, 10));
     kit.fake.set_tree(
         w,
@@ -849,6 +856,11 @@ fn a_click_says_what_it_landed_on() {
         note,
         "left click at [30, 30] (on list item 'invoice-541.txt')"
     );
+    // a button in a row is named, not the row with all its buttons
+    let (note, _) = kit
+        .step(json!({"action": "left_click", "coordinate": [70, 60]}))
+        .unwrap();
+    assert_eq!(note, "left click at [70, 60] (on button 'Delete')");
     // the empty part of the list
     let (note, _) = kit
         .step(json!({"action": "left_click", "coordinate": [250, 100]}))

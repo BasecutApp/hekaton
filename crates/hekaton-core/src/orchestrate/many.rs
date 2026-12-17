@@ -813,6 +813,15 @@ impl Ctx<'_> {
         if copies_after_a_change(&steps) {
             *self.o.text_before.lock().unwrap_or_else(|e| e.into_inner()) = text_watch.clone();
         }
+        // what a hover opens is named in its own line (see `hover`); not while a button is held down
+        let mut hover = text_watch
+            .as_ref()
+            .filter(|_| {
+                steps.iter().any(|s| step_name(s) == "mouse_move")
+                    && !steps.iter().any(|s| step_name(s) == "left_mouse_down")
+            })
+            .and_then(|(w, _)| self.hover_watch(*w));
+        let mut hovered: Option<usize> = None; // the line of a hover the trailing settle reports on
         let mut saw_new = false;
         let mut shots: Vec<String> = resume.map(|r| r.shots.clone()).unwrap_or_default();
         let mut failure = None;
@@ -1137,6 +1146,17 @@ impl Ctx<'_> {
                 });
                 break;
             }
+            if hover.is_some() && step_action == "mouse_move" {
+                let line = notes.iter().rposition(|n| *n == note);
+                if i + 1 < items.len() {
+                    let shows = self.hover_shows(&mut hover);
+                    if let Some(n) = line.and_then(|l| notes.get_mut(l)) {
+                        n.push_str(&shows);
+                    }
+                } else {
+                    hovered = line;
+                }
+            }
             if let Some((w, sig)) = land
                 && let Err(error) = self.wait_landed(w, sig, LAND_WAIT_S)
             {
@@ -1183,6 +1203,15 @@ impl Ctx<'_> {
                     let settled = self.settle_looks(None, min_s, 2)?;
                     let waited = settled.elapsed.as_secs_f64();
                     self.remember_target();
+                    if let Some(line) = hovered.take() {
+                        let shows = self.hover_shows(&mut hover);
+                        if steps.len() == 1 && !shows.is_empty() {
+                            notes.push(HOVER_TIP.into());
+                        }
+                        if let Some(n) = notes.get_mut(line) {
+                            n.push_str(&shows);
+                        }
+                    }
                     let changed = text_watch
                         .take()
                         .map(|(w, before)| self.changed_lines(w, &before))
@@ -1882,6 +1911,9 @@ const NEW_TEXT_BEFORE_CAP: std::time::Duration = std::time::Duration::from_milli
 /// Most lines and characters a "new text" report holds.
 const NEW_TEXT_LINES: usize = 8;
 const NEW_TEXT_CHARS: usize = 400;
+
+/// After a call that only hovered one spot and opened something there.
+const HOVER_TIP: &str = "tip: several mouse_move steps in one actions list each name what they open, with no reply in between";
 
 /// A `copy_text` that comes after a step which can change what the page says (a click, a key), not
 /// only which part of it is in view.
