@@ -59,7 +59,7 @@ pub(crate) fn risky(name: &str) -> bool {
         && !DROP_DOWN.is_match(name)
 }
 
-fn pressable(role: &Role) -> bool {
+pub(crate) fn pressable(role: &Role) -> bool {
     matches!(
         role,
         Role::Button

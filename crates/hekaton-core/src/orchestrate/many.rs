@@ -727,6 +727,10 @@ impl Ctx<'_> {
                 super::reflex::check(m, own_args)
                     .map_err(|e| StepError::value(format!("step {}: {e}", index + 1)))?;
             }
+            if let Some(m) = step.as_object().filter(|m| super::chase::is_chase(m)) {
+                super::chase::check(m, own_args)
+                    .map_err(|e| StepError::value(format!("step {}: {e}", index + 1)))?;
+            }
         }
         let requested_images = steps
             .iter()
@@ -1055,9 +1059,10 @@ impl Ctx<'_> {
                         exc
                     ));
                     // a refusal the person could approve, raised before this step sent anything
-                    // (never a loop or if: one yes is for one press, see `reflex`)
+                    // (never a loop, an if or a chase: one yes is for one press, see `reflex`)
                     if asking
                         && !super::reflex::is_reflex(&step_action_text(step))
+                        && !super::chase::is_chase(step)
                         && self.be().input_events() == events_before_step
                         && let Some(need) = self.need_for(&exc)
                     {

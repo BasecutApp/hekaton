@@ -182,13 +182,28 @@ impl Ctx<'_> {
             .filter(|_| now.saturating_sub(mem.last_point_at) <= super::MARK_MAX_AGE)
     }
 
+    /// Keep the picture that goes out, for a later `chase`. [`Ctx::note_picture`] stamps it.
+    fn keep_view(&self, img: &Image) {
+        *self.c.last_view.lock().unwrap_or_else(|e| e.into_inner()) = Some(super::LastView {
+            at: std::time::Duration::MAX,
+            area: self.scale().display,
+            img: img.clone(),
+        });
+    }
+
     fn encode_frame(&self, img: &Image, out_w: u32, out_h: u32, whole: bool) -> StepResult<String> {
         self.check_cancelled()?;
         if !self.cfg().mark() && img.width() == out_w && img.height() == out_h {
+            if whole {
+                self.keep_view(img);
+            }
             return Ok(imaging::base64(&imaging::encode(img, self.image_format())?));
         }
         let display = self.scale().display;
         let mut img = imaging::resize(img, out_w, out_h)?;
+        if whole {
+            self.keep_view(&img);
+        }
         if whole
             && self.cfg().mark()
             && let Some(p) = self.recent_point()

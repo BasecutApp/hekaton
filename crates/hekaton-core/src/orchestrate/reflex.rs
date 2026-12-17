@@ -160,6 +160,11 @@ pub(crate) struct Cond {
 }
 
 impl Cond {
+    /// Does it compare pictures of a part of the screen?
+    pub(super) fn has_region(&self) -> bool {
+        self.changed.is_some()
+    }
+
     /// The condition in words, for the reply.
     fn words(&self) -> String {
         let mut out = Vec::new();
@@ -689,14 +694,29 @@ struct Seen {
 }
 
 /// A condition of a running loop, with the region it compares against.
-struct Live {
+pub(super) struct Live {
     cond: Cond,
     rect: Option<Rect>,
     base: Option<Image>,
 }
 
+impl Live {
+    /// A condition that compares with no region.
+    pub(super) fn of(cond: Cond) -> Self {
+        Live {
+            cond,
+            rect: None,
+            base: None,
+        }
+    }
+
+    pub(super) fn words(&self) -> String {
+        self.cond.words()
+    }
+}
+
 /// What a loop (or a lone if) knows about the window it watches.
-struct Watch {
+pub(super) struct Watch {
     /// The process it watches. Another app in front is "cannot tell", not "the text is gone".
     pid: u32,
     seen: HashMap<String, Seen>,
@@ -708,7 +728,7 @@ struct Watch {
 
 /// One look at the window in front. The page is read once for all conditions, and only when one of
 /// them needs it.
-struct Look {
+pub(super) struct Look {
     at: f64,
     window: WindowRef,
     page: OnceCell<Option<PageElems>>,
@@ -765,7 +785,7 @@ fn differs(a: &Image, b: &Image) -> bool {
 
 impl Ctx<'_> {
     /// Bring the window to watch to the front, the way an acting step does, and start watching it.
-    fn start_watch(&self) -> StepResult<(Watch, String)> {
+    pub(super) fn start_watch(&self) -> StepResult<(Watch, String)> {
         self.wait_for_human()?;
         self.check_cancelled()?;
         let mut note = self.restore_target(false);
@@ -794,7 +814,7 @@ impl Ctx<'_> {
     }
 
     /// `None` while another app is in front or the window may not be read.
-    fn look(&self, watch: &mut Watch) -> Option<Look> {
+    pub(super) fn look(&self, watch: &mut Watch) -> Option<Look> {
         let window = self
             .fg_root()
             .filter(|w| self.info(*w).is_some_and(|i| i.pid == watch.pid) && self.text_allowed(*w));
@@ -913,7 +933,7 @@ impl Ctx<'_> {
     }
 
     /// Does the condition hold at this look? `None` = cannot tell, which neither fires nor re-arms.
-    fn holds(
+    pub(super) fn holds(
         &self,
         watch: &mut Watch,
         look: &Look,
@@ -1384,7 +1404,7 @@ impl Ctx<'_> {
     }
 
     /// A box of the last full picture as a place on the screen.
-    fn region_rect(&self, r: [f64; 4]) -> StepResult<Rect> {
+    pub(super) fn region_rect(&self, r: [f64; 4]) -> StepResult<Rect> {
         let frame: Scale = self.read_scale();
         Ok(frame.zoom_box_in(&frame, r)?.0)
     }

@@ -104,7 +104,14 @@ fn between(step: &Value) -> bool {
 }
 
 /// Digits as `#`, so that "12 points" and "13 points" are the same line with another number.
-fn mask(line: &str) -> String {
+/// One thing of a page as a line: its name, its value and its state. Never a password.
+pub(super) fn line_of(e: &crate::backend::Element) -> String {
+    let value = e.value.as_deref().filter(|_| !e.password).unwrap_or("");
+    let words = format!("{} {value} {}", e.name, e.state.flags().join(" "));
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(super) fn mask(line: &str) -> String {
     static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").expect("valid"));
     DIGITS.replace_all(line, "#").into_owned()
 }
@@ -364,17 +371,18 @@ impl Ctx<'_> {
         Ok(())
     }
 
+    /// What the window says: one line for each thing that has a name, with its value and its state.
+    pub(super) fn page_lines(&self, window: WindowRef) -> Vec<String> {
+        let named = self.named_raw(window).unwrap_or_default();
+        named.iter().map(line_of).collect()
+    }
+
     fn evidence(&self) -> Option<Evidence> {
         let window = self.fg_root().filter(|w| self.text_allowed(*w))?;
         let info = self.info(window)?;
         let area = info.rect.intersect(&self.display_rect())?;
         let t0 = std::time::Instant::now();
-        let mut lines = Vec::new();
-        for e in self.named_raw(window).unwrap_or_default() {
-            let value = e.value.as_deref().filter(|_| !e.password).unwrap_or("");
-            let words = format!("{} {value} {}", e.name, e.state.flags().join(" "));
-            lines.push(words.split_whitespace().collect::<Vec<_>>().join(" "));
-        }
+        let lines = self.page_lines(window);
         let p = self.c.mem().last_point;
         let hit = p.and_then(|p| self.be().element_at(p, 0, super::secs(0.25)).ok().flatten());
         let control = hit.map(|h| {

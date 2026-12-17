@@ -605,7 +605,8 @@ fn an_unknown_action_returns_text_only() {
         out.text
     );
     assert!(
-        out.text.contains("one of: click_text, clipboard_get,"),
+        out.text
+            .contains("one of: chase, click_text, clipboard_get,"),
         "{}",
         out.text
     );

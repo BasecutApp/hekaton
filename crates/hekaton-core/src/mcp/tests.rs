@@ -35,7 +35,9 @@ fn payload(v: Value) -> Map<String, Value> {
 #[test]
 fn the_description_is_cross_platform_and_stays_whole_when_loaded_up_front() {
     let tool = python_tool();
-    assert!(TOOL_DESCRIPTION.contains("Windows/macOS"));
+    // 2026-12-17: it named "Windows/macOS" until chase needed the room. It names no system now,
+    // which says the same thing.
+    assert!(!TOOL_DESCRIPTION.contains("Windows") && !TOOL_DESCRIPTION.contains("macOS"));
     // 2026-12-07 round 1b: the description outgrew the legacy Python one (2,527) on purpose (batch
     // example, goto, frame rule; see tool_schema.rs). The bound now is Claude Code's 4,096-character
     // cut for a tool loaded up front, with room to spare.

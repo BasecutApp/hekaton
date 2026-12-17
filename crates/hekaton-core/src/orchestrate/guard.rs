@@ -78,6 +78,15 @@ static WARY_MATCHERS: LazyLock<Vec<(&'static str, Regex)>> =
 static IRREVERSIBLE_MATCHERS: LazyLock<Vec<(&'static str, Regex)>> =
     LazyLock::new(|| word_matchers(IRREVERSIBLE_WORDS));
 
+/// The word that makes a name look like an action that cannot be undone, if it does.
+pub(crate) fn irreversible_word(name: &str) -> Option<&'static str> {
+    let low = name.to_lowercase();
+    IRREVERSIBLE_MATCHERS
+        .iter()
+        .find(|(_, rx)| rx.is_match(&low))
+        .map(|(word, _)| *word)
+}
+
 fn word_matchers(words: &'static [&'static str]) -> Vec<(&'static str, Regex)> {
     words
         .iter()

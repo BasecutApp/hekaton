@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+**`chase`: press a thing that moves.** A click goes where the last picture showed the thing, and by the time the reply arrives it is somewhere else. A model that keeps clicking where it was wastes many presses on empty ground.
+
+```json
+{"action": "chase", "coordinate": [412, 300], "repeat": 3, "until": "You win"}
+```
+
+- The model names the thing once, by a point on it in the last picture or by its words. Hekaton then finds it again many times a second, aims where it will be when the press arrives, and looks after each press whether the thing jumped or vanished, or the page said something new. The reply counts presses sent and presses answered, and quotes the last thing the page said.
+- A control that takes the keyboard is pressed with it, as a person with Tab and Space would: it cannot run away from that. The reply says "with the keyboard" or "with the mouse", so a number from a game about aiming can say how it was reached.
+- It stops by itself: enough presses answered, `until` met, the thing gone for 1.5 s, another window in front, or `timeout` (15 s unless set, 60 at most). Without `repeat` it sends 3 presses and stops if nothing answered. A ball that bounces is aimed at behind the wall it has been seen to turn at.
+- A button that cannot be undone (Delete, Send, Buy, Submit and the like) is never pressed this way, by name or because the thing flies over it, and the person is not asked to approve one inside a chase. The person at the mouse, the stop key and `only_apps` hold for every press, as for a click.
+- Nothing is trained and no model is asked while it runs: it compares colours in places, on this computer.
+
 **`copy_text`: type a value the page shows, in the same call as the click that shows it.** A model often spends a whole reply only to copy a code, an order number or a total it was just shown.
 
 ```json

@@ -25,6 +25,7 @@ mod actions;
 mod args;
 mod ask_first;
 mod cells;
+mod chase;
 mod copy;
 mod ctx;
 mod error;
@@ -50,6 +51,7 @@ mod sessions;
 mod shortcuts;
 mod shots;
 mod snapshot;
+mod track;
 mod waste;
 
 #[cfg(test)]
@@ -58,6 +60,8 @@ mod testkit;
 mod tests_actions;
 #[cfg(test)]
 mod tests_approval;
+#[cfg(test)]
+mod tests_chase;
 #[cfg(test)]
 mod tests_copy;
 #[cfg(test)]
@@ -251,6 +255,18 @@ pub struct Computer {
     /// text before the click, when the call ended). A look call right after it waits a moment for
     /// the click to land first.
     pub(crate) landing: Mutex<Option<(crate::backend::WindowRef, u64, std::time::Duration)>>,
+    /// The pixels of the last full picture that was sent, so that a thing named on it can be found
+    /// again when it has moved (see `chase`). One picture for all sessions: it is 4 to 5 MB.
+    pub(crate) last_view: Mutex<Option<LastView>>,
+}
+
+/// See [`Computer::last_view`].
+pub(crate) struct LastView {
+    /// When it was sent; the same moment as its session's `last_frame`.
+    pub at: Duration,
+    /// The part of the screen it shows.
+    pub area: Rect,
+    pub img: crate::backend::Image,
 }
 
 impl Computer {
@@ -333,6 +349,7 @@ impl Computer {
             pending_settle: Mutex::new(None),
             game_scan: Mutex::new(None),
             approvals: Mutex::new(crate::approval::Store::default()),
+            last_view: Mutex::new(None),
             landing: Mutex::new(None),
         }
     }
@@ -610,6 +627,16 @@ impl Ctx<'_> {
             owner: self.owner_pid(),
             at: self.clock().now(),
         };
+        if let Some(v) = self
+            .c
+            .last_view
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+            && v.at == Duration::MAX
+        {
+            v.at = frame.at;
+        }
         let mut mem = self.c.mem();
         mem.last_frame = Some(frame);
         if explicit {

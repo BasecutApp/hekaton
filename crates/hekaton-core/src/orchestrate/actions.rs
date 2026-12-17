@@ -152,6 +152,8 @@ impl Ctx<'_> {
             // a rule: its steps run through here one by one, with all of the checks below
             "loop" => return self.run_loop(step),
             "if" => return self.run_if(step),
+            // it follows its target and waits for the person itself, press by press
+            "chase" => return self.run_chase(step),
             // Excel is reached through its own interface, not the screen: no person to wait for,
             // no window to bring back, no picture afterwards.
             "excel" => return self.run_excel(step).map(|note| (note, None)),
