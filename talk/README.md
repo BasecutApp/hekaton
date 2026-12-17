@@ -41,7 +41,7 @@ All of Hekaton's own checks stay on. When Hekaton needs your approval, the bar s
 
 ## Which Claude
 
-The menu picks between a quick model and a strong one. The quick one, Sonnet, is the default and right for browsing and clicking. Pick Opus for making things: asked for a city in Blender, Sonnet made grey boxes in half a minute, and Opus made a lit skyline in a bit over a minute.
+The menu picks between a quick model and a strong one. The quick one, Sonnet, is the default and right for browsing and clicking. Pick Opus for making things: asked for a city in Blender, Sonnet made grey boxes, and Opus wrote about 300 lines and had a lit skyline growing about a minute and a half after the request.
 
 ```bat
 Start-Talking.cmd --brain opus --apps blender.exe
