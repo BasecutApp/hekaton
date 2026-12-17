@@ -8,8 +8,9 @@ You can change your mind halfway. Speak up while it works and the newest words w
 
 1. Install Hekaton 0.6.0 or later and run `hekaton acknowledge` once. See the [main page](../README.md#install).
 2. Install Python 3.11 or later from python.org.
-3. Pick the AI. Claude works through [Claude Code](https://code.claude.com), signed in with your own plan. A model on your own PC works through any server that speaks the OpenAI chat format, such as llama.cpp, LM Studio or Ollama.
-4. Open `Start-Talking.cmd`. The first start sets up its Python packages and downloads the speech reader: about 1.6 GB for a graphics card, about 150 MB for the processor.
+3. Pick the AI. Claude works through [Claude Code](https://code.claude.com), signed in with your own plan. Talk looks for `claude.exe`, so use the Windows installer of Claude Code: a copy installed with npm may not be found. A model on your own PC works through any server that speaks the OpenAI chat format, such as llama.cpp, LM Studio or Ollama.
+4. Get this folder: on the [main page](https://github.com/BasecutApp/hekaton) choose Code > Download ZIP and unzip it. It is not part of the release download.
+5. Open `talk\Start-Talking.cmd`. The first start sets up its Python packages and downloads the speech reader: about 1.6 GB for a graphics card, about 150 MB for the processor.
 
 A small bar opens. Ctrl+Shift+Space shows and hides it. Talk, or type in the bar.
 
@@ -32,7 +33,7 @@ It starts with browsers only: Edge, Chrome, Brave and Firefox. The menu on the b
 Start-Talking.cmd --apps mspaint.exe,msedge.exe
 ```
 
-All of Hekaton's own checks stay on. When Hekaton needs your approval, the bar shows the question, and silence means no. On top of that, the bar waits 3 seconds before it presses Send, Buy or Delete, so that you can say "no". Silence means yes to that one.
+All of Hekaton's own checks stay on. When Hekaton needs your approval, the bar shows the question, and silence means no. On top of that, the bar waits 3 seconds before it presses a button named Send, Buy, Delete or the like, so that you can say "no". Silence means yes to that one. A click on a spot in the picture, without the button's name, does not start this wait.
 
 ## Use a model on your own PC
 
@@ -52,7 +53,7 @@ Your voice is turned into words on your PC and is never saved. The words, and pi
 
 - Windows only for now.
 - Long jobs still take minutes. Three supplier invoices took 95 seconds.
-- Speech is tested in English only.
+- Tested so far with recorded speech, in English only. If your microphone gives you trouble, please open an issue.
 - In a loud room it can hear words you did not mean for it. Mute it with the microphone button.
 
 Tests, with no model and no microphone: `python test_parts.py`.
