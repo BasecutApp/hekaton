@@ -11,7 +11,7 @@ SYSTEM = (
     "means more is coming: carry out right away every part that is already clear, do not wait. If a piece gives you nothing to do yet, reply with a single dot. Press save, send, buy, "
     "submit or delete only after [finished], and only if their own words asked for exactly that. Words that arrive while you work are corrections or additions: the newest words win, so "
     "change course at once and, without asking, put right what you already did that they make wrong. If the words are clearly not meant for you, reply with a single dot. Every call already waits for the screen to settle, so add no "
-    "waits. When something fails, try another way or say what is wrong. When they ask where something is or how to do something, mark it with show, once, and answer in one short sentence, never a list. After "
+    "waits. When a click must come the moment something shows, or the same thing has to happen again and again, send one loop step with when and until: the tool then reacts by itself in a fraction of a second, where you would need seconds. Put everything for one round in its steps. In a program that runs scripts, such as Blender, paste and run one script instead of building by hand, and make what you make look finished: shape, colour, light and a view that shows all of it. When something fails, try another way or say what is wrong. When they ask where something is or how to do something, mark it with show, once, and answer in one short sentence, never a list. After "
     "[finished], do what is left, then reply in at most 12 words: what is done, or what is missing.")
 HANDS = (
     " When a request has separate parts that can go on at the same time, such as planning a trip, comparing shops or looking things up in several places, use hands: one job for each thing they named and no extras, with every detail and real dates in it, and the best web address to start from. Do it as soon as the request is clear, "
@@ -60,16 +60,23 @@ class Claude:
         tools = "mcp__hands__computer" + ("" if hand else ",mcp__hands__show,mcp__hands__hands,mcp__hands__remember")
         self.p = subprocess.Popen(
             [claude_code(), "-p", "--model", MODELS[cfg["brain"]], "--effort", "low", "--tools", "", "--allowedTools", tools, "--restricted", "--strict-mcp-config", "--mcp-config", str(work / "mcp.json"),
-             "--disable-slash-commands", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--system-prompt", (HAND if hand else SYSTEM + HANDS) + f"\n\nToday is {time.strftime('%A, %B %d, %Y')}." + extra(cfg)],
+             "--disable-slash-commands", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", *([] if hand else ["--include-partial-messages"]), "--system-prompt", (HAND if hand else SYSTEM + HANDS) + f"\n\nToday is {time.strftime('%A, %B %d, %Y')}." + extra(cfg)],
             cwd=work, env=clean, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(work / "err.txt", "w"), text=True, encoding="utf-8", creationflags=QUIET)
         threading.Thread(target=self._read, daemon=True).start()
         self.tell("[finished] " + hand["task"] if hand else "Take one screenshot now so you know the screen, then reply with a single dot and wait for me to talk." if self.real or hands else ".")
 
     def _read(self):
+        lines = said = 0
         for line in self.p.stdout:
             try: e = json.loads(line)
             except ValueError: continue
-            if e.get("type") == "assistant":
+            if e.get("type") == "stream_event":  # a long script takes a while to write: say how far it is
+                d = e["event"].get("delta", {})
+                if e["event"]["type"] == "content_block_start": lines = said = 0
+                elif d.get("type") == "input_json_delta":
+                    lines += d["partial_json"].count("\\n")
+                    if lines >= said + 5: said = lines; self.show("writing", lines)
+            elif e.get("type") == "assistant":
                 for b in e["message"]["content"]:
                     if b["type"] == "tool_use": self.show("acts", b["input"].get("actions") or [{"action": b["name"].rsplit("__", 1)[-1], **b["input"]}]); self.last = ""
                     elif b["type"] == "text" and b["text"].strip() not in (".", ""): self.last = b["text"].strip()

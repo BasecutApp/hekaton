@@ -55,6 +55,8 @@ class Ear:
         except Exception: return 0
 
     def load(self, name, device, kind):
+        for d in [HOME / "cuda", *Path(sys.prefix).glob("Lib/site-packages/nvidia/*/bin")]:  # where the card's maths files (cublas64_12.dll) can live
+            if device == "cuda" and d.is_dir(): os.add_dll_directory(str(d)); os.environ["PATH"] = f"{d};{os.environ['PATH']}"
         from faster_whisper import WhisperModel
         for here in (True, False):
             try: self.m = WhisperModel(name, device=device, compute_type=kind, cpu_threads=8, local_files_only=here); self.device = device; return
@@ -208,12 +210,13 @@ class App:
     def show(self, kind, v):
         if kind == "acts": self.acts += 1
         if kind == "says": v = re.sub(r"[*`]+|^#+ ", "", v)  # the bar shows plain words, not Markdown
-        if kind not in ("loud", "partial", "idle"): self.log(kind, plain(v) if kind == "acts" else v)
+        if kind not in ("loud", "partial", "idle", "writing"): self.log(kind, plain(v) if kind == "acts" else v)
         b = self.bar
         if not b: return
         if kind == "loud": return b.put("loud", v)
         if kind in ("partial", "heard"): self.words = v; b.put("caption", (v, self.sub(), True)); b.put("state", "listening")
         elif kind == "acts": b.put("state", "working"); v[0].get("action") == "hands" or self.crew.busy or b.put("caption", (plain(v), ""))
+        elif kind == "writing": b.put("caption", (f"Writing it, {v} lines so far", ""))
         elif kind == "says": b.put("caption", (brief(v), "")); self.words = ""
         elif kind in ("note", "gone"): b.put("caption", (v, ""))
         self.mood()
