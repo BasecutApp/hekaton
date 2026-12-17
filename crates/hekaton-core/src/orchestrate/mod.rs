@@ -175,6 +175,8 @@ pub(crate) struct Memory {
     pub click_streak: Option<(Point, u32)>,
     /// The tip for that streak was given in this session.
     pub click_tip_given: bool,
+    /// How often this session was told that `copy_text` saves a reply (at most twice).
+    pub copy_tips: u8,
 }
 
 /// A background settle still running: its thread and the flag that tells it to stop.

@@ -822,6 +822,10 @@ impl Ctx<'_> {
             })
             .and_then(|(w, _)| self.hover_watch(*w));
         let mut hovered: Option<usize> = None; // the line of a hover the trailing settle reports on
+        let page_before: Option<Vec<String>> = text_watch
+            .as_ref()
+            .filter(|_| steps.iter().any(|s| step_name(s) == "type"))
+            .map(|(_, lines)| lines.clone());
         let mut saw_new = false;
         let mut shots: Vec<String> = resume.map(|r| r.shots.clone()).unwrap_or_default();
         let mut failure = None;
@@ -1249,6 +1253,12 @@ impl Ctx<'_> {
                     }
                 }
             }
+        }
+        if failure.is_none()
+            && let Some(page) = &page_before
+            && let Some(t) = self.copy_tip(&steps, page, &notes.join("\n"))
+        {
+            notes.push(t);
         }
         // a batch that ended in a wait (or a call the trailing observation skipped): the wait has
         // already let the page settle, so report what is new now

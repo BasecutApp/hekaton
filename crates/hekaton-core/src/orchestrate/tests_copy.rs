@@ -30,7 +30,7 @@ fn page(lines: &[&str]) -> Element {
         Element::new("check", Role::Button, "Check").at(Rect::from_xywh(20, 160, 60, 20));
     check.affordances.push(Affordance::Invoke);
     root.with_child(check)
-        .with_child(edit("code", "Code", 8, ""))
+        .with_child(edit("code", "Code", 5, ""))
 }
 
 fn shop(lines: &[&str]) -> (Kit, WindowRef) {
@@ -285,4 +285,40 @@ fn old_text_in_the_box_is_replaced() {
         crate::backend::Backend::element(&*kit.fake, &crate::backend::ElementId("code".into()))
             .unwrap();
     assert_eq!(now.value.as_deref(), Some("1001"));
+}
+
+// The reply that only copies a code it was just shown learns the one-call form, twice a session.
+#[test]
+fn typing_what_the_page_already_shows_teaches_the_one_call_form() {
+    for lines in [
+        &["Your cart", "The order code is: OAK-7741"][..],
+        &["Your cart", "The order code is:", "OAK-7741"][..],
+    ] {
+        let (kit, _) = shop(lines);
+        let go = || {
+            kit.run(json!({"actions": [
+                {"action": "left_click", "coordinate": [100, 150]},
+                {"action": "type", "text": "OAK-7741"}
+            ]}))
+            .unwrap()
+            .text
+        };
+        let tip = r#"{"action":"copy_text","text":"order code is","into":"Code"}"#;
+        for _ in 0..2 {
+            let text = go();
+            assert!(text.contains(tip), "{text}");
+        }
+        assert!(!go().contains("tip:"), "told often enough");
+    }
+    // text of the model's own, or a value the replies hide, teaches nothing
+    let (kit, _) = shop(&["Password: hunter2222", "Order number: 1001"]);
+    for text in ["hello there", "1002"] {
+        let r = kit
+            .run(json!({"actions": [
+                {"action": "left_click", "coordinate": [100, 150]},
+                {"action": "type", "text": text}
+            ]}))
+            .unwrap();
+        assert!(!r.text.contains("copy_text"), "{}", r.text);
+    }
 }

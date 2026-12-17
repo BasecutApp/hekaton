@@ -134,6 +134,33 @@ fn sits_after(label: Option<Rect>, next: Option<Rect>) -> (bool, bool) {
     (beside, under)
 }
 
+/// The words right before `value` on the page, when the page shows it the way `copy_text` finds it:
+/// the last few words of its line, or of the line above it.
+fn words_before(lines: &[String], value: &str) -> Option<String> {
+    let label = |text: &str| -> Option<String> {
+        let text =
+            text.trim_end_matches(|c: char| c.is_whitespace() || ":=-\u{2013}\u{2014}".contains(c));
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let tail = words[words.len().saturating_sub(3)..].join(" ");
+        tail.chars().any(char::is_alphabetic).then_some(tail)
+    };
+    lines.iter().enumerate().find_map(|(i, line)| {
+        let at = line.rfind(value)?;
+        let before = &line[..at];
+        if tidy(&line[at..]).as_deref() != Some(value) {
+            return None;
+        }
+        if !before.trim().is_empty() {
+            let words = label(before)?;
+            let rest = &line[line.to_lowercase().find(&words.to_lowercase())? + words.len()..];
+            return (value_on_line(rest, false).as_deref() == Some(value)).then_some(words);
+        }
+        let above = lines.get(i.checked_sub(1)?)?.trim_end();
+        let coming = above.ends_with([':', '=']) || above.ends_with(" is");
+        coming.then(|| label(above)).flatten()
+    })
+}
+
 /// Every value that follows the words on this page. `fresh[i]`: element i is new since the call
 /// began.
 fn values_after(elems: &[Element], fresh: &[bool], words: &str) -> Vec<Found> {
@@ -247,6 +274,36 @@ impl Ctx<'_> {
             py_repr(&found.value),
             py_repr(words.trim()),
             py_repr(into.trim()),
+        ))
+    }
+
+    /// After a call that typed text the page was already showing: the same thing in one call, with
+    /// the click that brought it up. Told twice a session at most.
+    pub(super) fn copy_tip(&self, steps: &[Value], page: &[String], notes: &str) -> Option<String> {
+        static BOX: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\(on edit '([^']+)'\)").expect("BOX"));
+        if self.c.mem().copy_tips >= 2 {
+            return None;
+        }
+        let words = steps.iter().find_map(|s| {
+            let value = s.get("text").and_then(Value::as_str)?.trim();
+            let typed = s.get("action").and_then(Value::as_str) == Some("type");
+            let fits = (3..=VALUE_CHARS).contains(&value.chars().count());
+            if !typed || !fits || value.contains('\n') || crate::redact::has_secret(value) {
+                return None;
+            }
+            words_before(page, value)
+        })?;
+        let into = BOX
+            .captures_iter(notes)
+            .last()
+            .map_or_else(|| "box label".to_string(), |c| c[1].to_string());
+        self.c.mem().copy_tips += 1;
+        Some(format!(
+            "tip: the page showed this text; type it in the same call as the click that shows it: \
+             {{\"action\":\"copy_text\",\"text\":{},\"into\":{}}}",
+            json!(words),
+            json!(into)
         ))
     }
 
