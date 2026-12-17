@@ -63,6 +63,8 @@ pub struct ManyResult {
     /// A step stopped for a refusal the person could approve, and the call can ask (see
     /// [`crate::approval`]).
     pub approval: Option<Pending>,
+    /// Which part of the screen the model's coordinates mean, and at what scale (see [`Ctx::frame`]).
+    pub frame: Value,
 }
 
 /// What the daemon sends back for a `computer` call (Python `_execute_tool`'s dict).
@@ -89,6 +91,9 @@ pub struct ToolOutcome {
     /// The failed step could go ahead if the person agrees on a card: a single-use token and the
     /// card sentence. Only for a call marked `approvable: "card"`.
     pub offer: Option<Offer>,
+    /// Where the pixels of the last picture are on the screen: `left`, `top`, `width`, `height` and
+    /// `scale`. A program between the model and Hekaton needs it to point at what the model means.
+    pub frame: Option<Value>,
 }
 
 impl ToolOutcome {
@@ -122,6 +127,9 @@ impl ToolOutcome {
         }
         if let Some(offer) = &self.offer {
             out.insert("approval".into(), offer.to_json());
+        }
+        if let Some(frame) = &self.frame {
+            out.insert("frame".into(), frame.clone());
         }
         Value::Object(out)
     }
@@ -216,6 +224,7 @@ impl CallOpts {
             shot_long_set: args.get("shot_long").is_some_and(truthy),
             display,
             only_apps,
+            ask_first: args.get("ask_first").is_some_and(truthy) || truthy(&c.cfg.get("ask_first")),
             snap_call: args.get("snap").is_some_and(truthy),
             no_picture_view: resolve_view(args, args.get("compact").is_some_and(truthy), &c.cfg)
                 .is_ok_and(|v| v == View::Text),
@@ -249,6 +258,7 @@ impl CallOpts {
             shot_long_set: false,
             display: None,
             only_apps: BTreeSet::new(),
+            ask_first: truthy(&cfg.get("ask_first")),
             snap_call: false,
             no_picture_view: false,
             policy,
@@ -1318,6 +1328,7 @@ impl Ctx<'_> {
                 .as_millis()
                 .min(u64::MAX as u128) as u64,
             approval: pending,
+            frame: self.frame(),
         })
     }
 
@@ -1503,6 +1514,7 @@ impl Computer {
                 snapshot_id: None,
                 metrics: None,
                 offer: None,
+                frame: None,
             };
         }
         let _one_at_a_time = match self.lock_tool(only_observes(args)) {
@@ -1578,6 +1590,7 @@ impl Computer {
             snapshot_id: None,
             metrics: None,
             offer: None,
+            frame: None,
         }
     }
 
@@ -1638,6 +1651,8 @@ impl Computer {
             log_summary: p.need.log_summary(),
             kind: p.need.kind.tag(),
             step: p.index,
+            name: p.need.subject.clone(),
+            rect: p.need.rect,
         })
     }
 
@@ -1912,6 +1927,7 @@ impl Computer {
                     snapshot_id,
                     metrics,
                     offer,
+                    frame: Some(done.frame),
                 }
             }
         }

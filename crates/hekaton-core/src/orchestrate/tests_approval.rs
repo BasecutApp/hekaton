@@ -284,6 +284,7 @@ fn from_mcp(args: Value) -> Value {
     let defaults = crate::mcp::ShimDefaults {
         coords: "pixels".into(),
         only_apps: vec!["app.exe".into()],
+        ask_first: false,
     };
     let mut payload = crate::mcp::build_payload(args.as_object().unwrap(), &defaults).unwrap();
     payload["approvable"] = json!("chat");

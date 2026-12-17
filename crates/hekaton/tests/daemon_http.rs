@@ -552,6 +552,7 @@ fn the_shim_forwards_a_call_and_returns_text_and_image_blocks() {
     let defaults = ShimDefaults {
         coords: "pixels".into(),
         only_apps: Vec::new(),
+        ask_first: false,
     };
     let reply = forward(
         &link,
@@ -598,6 +599,7 @@ fn a_panicking_core_call_is_an_error_over_the_wire_and_the_daemon_keeps_serving(
     let defaults = ShimDefaults {
         coords: "pixels".into(),
         only_apps: Vec::new(),
+        ask_first: false,
     };
     let link = live.link();
     let reply = forward(&link, &defaults, click.as_object().unwrap());

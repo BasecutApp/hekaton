@@ -28,7 +28,7 @@ pub const ACK_COMMAND: &str = "hekaton acknowledge";
 pub const LOOPBACK_ADDRESSES: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
 
 /// Every key this module knows, in the order of the Python `DEFAULTS` table.
-pub const KEYS: [&str; 38] = [
+pub const KEYS: [&str; 39] = [
     "port",
     "bind",
     "allow_remote_bind",
@@ -38,6 +38,7 @@ pub const KEYS: [&str; 38] = [
     "idle_timeout_seconds",
     "no_tray",
     "only_apps",
+    "ask_first",
     "coords",
     "shot_long",
     "auto_shot",
@@ -92,6 +93,9 @@ pub fn default_value(key: &str) -> Option<Value> {
         "no_tray" => Value::from(false),
         // comma list, default allowlist when a call sends none
         "only_apps" => Value::from(""),
+        // "1": put every press that sends, buys, deletes, enrolls and the like to the person first, in
+        // every safety profile (see orchestrate::guard)
+        "ask_first" => Value::from(false),
         // "pixels" or "norm1000" coordinate convention
         "coords" => Value::from("pixels"),
         // long edge (px) screenshots are scaled down to; 2026-10-08: 1024 (was 1280)
@@ -968,7 +972,7 @@ mod tests {
 
     #[test]
     fn every_default_in_the_table_matches_config_py() {
-        let expect: [(&str, Value); 37] = [
+        let expect: [(&str, Value); 38] = [
             ("port", Value::from(47811)),
             ("bind", Value::from("127.0.0.1")),
             ("allow_remote_bind", Value::from(false)),
@@ -978,6 +982,7 @@ mod tests {
             ("idle_timeout_seconds", Value::Null),
             ("no_tray", Value::from(false)),
             ("only_apps", Value::from("")),
+            ("ask_first", Value::from(false)),
             ("coords", Value::from("pixels")),
             ("shot_long", Value::from(1024)),
             ("auto_shot", Value::from(true)),

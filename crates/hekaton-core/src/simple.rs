@@ -419,6 +419,7 @@ impl Simple {
                     call.note.as_deref(),
                 ))],
                 is_error: false,
+                frame: None,
             }),
             Kind::Plain => {
                 let profile = self.profile;
@@ -434,6 +435,7 @@ impl Simple {
                 Ok(Reply {
                     blocks,
                     is_error: false,
+                    frame: None,
                 })
             }
             Kind::Act => Err(simplify(&outcome_line(&reply_text(&reply)), self.profile)),
@@ -455,6 +457,7 @@ impl Simple {
         Reply {
             blocks: vec![Block::Text(format!("{head}\n{tail}"))],
             is_error: false,
+            frame: None,
         }
     }
 }

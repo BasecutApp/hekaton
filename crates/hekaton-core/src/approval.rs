@@ -30,6 +30,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::backend::Rect;
 use crate::destructive::Category;
 
 /// How long a card token stays valid after the daemon issued it.
@@ -99,6 +100,8 @@ pub struct Need {
     pub place: String,
     /// The full refusal text, exactly what the caller gets when nobody approves.
     pub reason: String,
+    /// Where the button is on the screen, so a question can point at it.
+    pub rect: Option<Rect>,
 }
 
 impl Need {
@@ -117,6 +120,7 @@ impl Need {
             why: why.into(),
             place: String::new(),
             reason: reason.into(),
+            rect: None,
         }
     }
 
@@ -226,6 +230,10 @@ pub struct Offer {
     pub kind: String,
     /// The 1-based step that is waiting.
     pub step: usize,
+    /// The button itself, as it names itself.
+    pub name: String,
+    /// Where it is on the screen, when known.
+    pub rect: Option<Rect>,
 }
 
 impl Offer {
@@ -237,6 +245,8 @@ impl Offer {
             "log_summary": self.log_summary,
             "kind": self.kind,
             "step": self.step,
+            "name": self.name,
+            "rect": self.rect.map(|r| [r.left, r.top, r.right, r.bottom]),
         })
     }
 
@@ -249,6 +259,11 @@ impl Offer {
             log_summary: s("log_summary").unwrap_or_default(),
             kind: s("kind").unwrap_or_default(),
             step: v.get("step").and_then(Value::as_u64).unwrap_or(0) as usize,
+            name: s("name").unwrap_or_default(),
+            rect: v
+                .get("rect")
+                .and_then(|r| serde_json::from_value::<[i32; 4]>(r.clone()).ok())
+                .map(|[l, t, r, b]| Rect::new(l, t, r, b)),
         })
     }
 }
@@ -796,6 +811,8 @@ mod tests {
             log_summary: "l".into(),
             kind: "k".into(),
             step: 3,
+            name: "Send".into(),
+            rect: Some(Rect::new(1, 2, 3, 4)),
         };
         assert_eq!(Offer::from_json(&o.to_json()), Some(o));
         assert_eq!(Offer::from_json(&json!({"token": ""})), None);

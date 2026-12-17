@@ -23,6 +23,7 @@
 
 mod actions;
 mod args;
+mod ask_first;
 mod copy;
 mod ctx;
 mod error;
@@ -165,6 +166,8 @@ pub(crate) struct Memory {
     pub last_point_at: std::time::Duration,
     /// The app window that was in front when the model last looked (`_TARGET`).
     pub target: Option<WindowRef>,
+    /// Browser windows that were asked to name what is on their page (see `ask_first`).
+    pub woken: std::collections::HashSet<WindowRef>,
     /// Foreground window and focus token just before the last key combo (`_PRE_KEY`).
     pub pre_key: (Option<WindowRef>, u64),
     /// `[when, monitors]` so the display lookup does not re-enumerate (`_MON_CACHE`).
@@ -514,6 +517,8 @@ pub(crate) struct CallOpts {
     pub display: Option<Rect>,
     /// The `only_apps` allowlist, entries normalised (process part lowercased). Empty = no limit.
     pub only_apps: BTreeSet<String>,
+    /// The owner's `ask_first` setting (see [`ask_first`]).
+    pub ask_first: bool,
     /// `snap: true` for this call.
     pub snap_call: bool,
     /// The call is in text view: its replies carry no full picture (round 1g).
@@ -577,6 +582,17 @@ impl Ctx<'_> {
 
     fn owner_pid(&self) -> u32 {
         self.who.owner_pid()
+    }
+
+    /// The frame the model's coordinates are read in, for a caller that has to find the same spot.
+    pub(crate) fn frame(&self) -> serde_json::Value {
+        let s = self.read_scale();
+        let norm = s.coords == crate::scale::Coords::Norm1000;
+        serde_json::json!({
+            "left": s.display.left, "top": s.display.top,
+            "width": s.display.width(), "height": s.display.height(),
+            "scale": if norm { 0.0 } else { s.factor() },
+        })
     }
 
     /// Remember the picture just sent; `explicit` for a `screenshot` action.

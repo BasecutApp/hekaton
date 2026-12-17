@@ -259,12 +259,14 @@ fn an_acting_reply_has_an_outcome_line_then_the_list() {
             },
         ],
         is_error: false,
+        frame: None,
     };
     let outcome = s.finish(&c, daemon).unwrap_err();
     assert_eq!(outcome, "pressed 3 Button 'Go'");
     let list = Reply {
         blocks: vec![Block::Text("window A (B)\n1 Button \"Next\"".into())],
         is_error: false,
+        frame: None,
     };
     let r = s.with_list(&c, &outcome, &list);
     assert_eq!(
@@ -455,6 +457,7 @@ fn an_ambiguous_label_lists_the_numbers_press_takes() {
                 .into(),
         )],
         is_error: false,
+        frame: None,
     };
     let r = simple.with_candidates(&c, "Save", &list).unwrap();
     let t = text(&r);
@@ -485,6 +488,7 @@ fn an_ambiguous_label_lists_the_numbers_press_takes() {
     let none = Reply {
         blocks: vec![Block::Text("window \"Doc\"".into())],
         is_error: false,
+        frame: None,
     };
     assert!(simple.with_candidates(&c, "Save", &none).is_none());
     // an ordinary error is not an ambiguity

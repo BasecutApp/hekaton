@@ -18,6 +18,7 @@ fn defaults() -> ShimDefaults {
     ShimDefaults {
         coords: "pixels".into(),
         only_apps: Vec::new(),
+        ask_first: false,
     }
 }
 
@@ -473,6 +474,7 @@ fn the_owner_allowlist_is_a_ceiling_a_call_may_only_narrow() {
     let d = ShimDefaults {
         coords: "norm1000".into(),
         only_apps: vec!["calc.exe".into(), "msedge.exe".into()],
+        ask_first: false,
     };
     let build = |v: Value| {
         build_payload(v.as_object().unwrap(), &d).map(|p| match p {
@@ -509,6 +511,7 @@ fn the_owner_allowlist_is_a_ceiling_a_call_may_only_narrow() {
     let open = ShimDefaults {
         coords: "pixels".into(),
         only_apps: Vec::new(),
+        ask_first: false,
     };
     let p = build_payload(
         json!({"only_apps": ["notepad.exe"]}).as_object().unwrap(),
@@ -648,7 +651,8 @@ fn an_empty_answer_is_ok_or_an_http_error() {
         reply_from_daemon("computer", 200, b""),
         Reply {
             blocks: vec![Block::Text("ok".into())],
-            is_error: false
+            is_error: false,
+            frame: None,
         }
     );
     let r = reply_from_daemon("computer", 500, b"{}");
@@ -740,4 +744,22 @@ fn a_lone_loop_or_if_keeps_its_condition() {
     // a misspelt key goes along, so the daemon can refuse it
     let p = payload(json!({"action": "if", "wen": {"text": "Cue"}, "steps": [{"action": "wait"}]}));
     assert_eq!(p["actions"][0]["wen"], json!({"text": "Cue"}));
+}
+
+#[test]
+fn only_the_owners_setting_turns_ask_first_on() {
+    let args = |v: serde_json::Value| v.as_object().unwrap().clone();
+    let click = args(json!({"action": "left_click", "coordinate": [1, 2], "ask_first": true}));
+    let plain = build_payload(&click, &defaults()).unwrap();
+    assert_eq!(plain.get("ask_first"), None, "a call cannot ask for it");
+    let on = ShimDefaults {
+        ask_first: true,
+        ..defaults()
+    };
+    let click = args(json!({"action": "left_click", "coordinate": [1, 2], "ask_first": false}));
+    assert_eq!(
+        build_payload(&click, &on).unwrap()["ask_first"],
+        true,
+        "nor turn it off"
+    );
 }

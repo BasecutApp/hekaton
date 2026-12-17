@@ -258,12 +258,22 @@ pub fn card_schema() -> Value {
     })
 }
 
+/// The `_meta` key of a card: `{kind, name, rect}` of what waits, `rect` as `[left, top, right, bottom]`.
+pub const OFFER_META: &str = "hekaton/press";
+
+/// The `_meta` key with which a client asks for the frame of the last picture, and gets it back on
+/// that answer. Other clients never see it, so it cannot reach a model by accident.
+pub const FRAME_META: &str = "hekaton/frame";
+
 /// The `elicitation/create` params for a card.
 pub fn card_params(offer: &Offer) -> Option<ElicitRequestParams> {
     serde_json::from_value(json!({
         "mode": "form",
         "message": card_message(&offer.summary),
         "requestedSchema": card_schema(),
+        // for a client that draws its own question: which button, and where it is on the screen
+        "_meta": {OFFER_META: {"kind": offer.kind, "name": offer.name,
+            "rect": offer.rect.map(|r| [r.left, r.top, r.right, r.bottom])}},
     }))
     .ok()
 }
@@ -563,12 +573,25 @@ impl Shim {
 
 impl ServerHandler for Shim {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new(
-                mcp::SERVER_NAME,
-                env!("CARGO_PKG_VERSION"),
-            ))
-            .with_instructions(hekaton_core::tool_schema::SERVER_INSTRUCTIONS)
+        // what a program between the model and this server may count on
+        let mut own = serde_json::Map::new();
+        own.insert(
+            "hekaton".into(),
+            json!({"askFirst": self.defaults.ask_first, "frame": true}),
+        );
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_experimental_with(
+                    serde_json::from_value(Value::Object(own)).unwrap_or_default(),
+                )
+                .enable_tools()
+                .build(),
+        )
+        .with_server_info(Implementation::new(
+            mcp::SERVER_NAME,
+            env!("CARGO_PKG_VERSION"),
+        ))
+        .with_instructions(hekaton_core::tool_schema::SERVER_INSTRUCTIONS)
     }
 
     async fn list_tools(
@@ -648,7 +671,16 @@ impl ServerHandler for Shim {
             }
         };
         self.activity.touch();
-        Ok(to_result(reply).into())
+        let frame = (context.meta.0.0.contains_key(FRAME_META))
+            .then(|| reply.frame.clone())
+            .flatten();
+        let mut result = to_result(reply);
+        if let Some(frame) = frame {
+            let mut meta = Map::new();
+            meta.insert(FRAME_META.into(), frame);
+            result.meta = Some(MetaObject(meta));
+        }
+        Ok(result.into())
     }
 }
 
@@ -788,6 +820,7 @@ mod tests {
         ShimDefaults {
             coords: "pixels".into(),
             only_apps: Vec::new(),
+            ask_first: false,
         }
     }
 
@@ -904,6 +937,7 @@ mod tests {
                 },
             ],
             is_error: false,
+            frame: None,
         }))
         .unwrap();
         assert_eq!(ok["content"][0], json!({"type": "text", "text": "hi"}));
@@ -929,6 +963,8 @@ mod tests {
             log_summary: "Click \"Send\" in Mail".into(),
             kind: "irreversible_button".into(),
             step: 1,
+            name: "Send".into(),
+            rect: Some(hekaton_core::backend::Rect::new(1, 2, 3, 4)),
         }
     }
 
@@ -946,6 +982,7 @@ mod tests {
                 Exchange::plain(Reply {
                     blocks: vec![Block::Text("clicked Send".into())],
                     is_error: false,
+                    frame: None,
                 })
             } else {
                 let offer = (payload.get("approvable").and_then(Value::as_str) == Some("card"))
@@ -954,6 +991,7 @@ mod tests {
                     reply: Reply {
                         blocks: vec![Block::Text(REFUSAL.into())],
                         is_error: true,
+                        frame: None,
                     },
                     offer,
                 }
@@ -966,6 +1004,16 @@ mod tests {
                 .unwrap()
                 .push((action.to_string(), args.clone()));
         }
+    }
+
+    #[test]
+    fn a_card_tells_the_client_which_button_waits_and_where() {
+        let v = serde_json::to_value(card_params(&test_offer()).unwrap()).unwrap();
+        assert_eq!(
+            v["_meta"][OFFER_META],
+            json!({"kind": "irreversible_button", "name": "Send", "rect": [1, 2, 3, 4]}),
+            "{v}"
+        );
     }
 
     struct FixedAsker(Mutex<VecDeque<Decision>>, Mutex<Vec<String>>);
@@ -1329,6 +1377,7 @@ mod tests {
                     },
                 ],
                 is_error: false,
+                frame: None,
             })
         }
     }

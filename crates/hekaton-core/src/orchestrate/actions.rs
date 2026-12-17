@@ -1507,6 +1507,7 @@ impl Ctx<'_> {
             .filter(|r| !r.is_empty())
             .map_or(el.center, |r| (r.center().x, r.center().y));
         let p = Point { x: cx, y: cy };
+        self.ask_about_press(p, step, Some((&el.name, live.rect)))?;
         self.check_irreversible(p, step)?;
         let why = match self.be().perform(&el.id, ElementAction::Press) {
             Ok(true) => {
@@ -1659,6 +1660,9 @@ impl Ctx<'_> {
                     return Err(StepError::value("type needs text"));
                 }
                 self.check_outgoing(step, text)?;
+                if text.contains('\n') || text.contains("\\n") {
+                    self.ask_about_keys("enter")?;
+                }
                 // round 1h (V): a model sent "demo\\ts3cret\\n" (backslash and t, not a tab) and
                 // all 14 characters went into the Username field. In a one-line field the
                 // two-character forms mean Tab and Enter; anywhere else they stay text (code such as
@@ -1739,6 +1743,9 @@ impl Ctx<'_> {
                     // computer-use takes) and got "unknown key", then spent a step per digit.
                     // Space-separated keys are pressed one after another; "ctrl shift s" is still
                     // one chord.
+                    for p in &pieces {
+                        self.ask_about_keys(p)?;
+                    }
                     for _ in 0..reps {
                         for p in &pieces {
                             if p.chars().count() == 1 && key_from_name(p).is_none() {
@@ -1752,6 +1759,7 @@ impl Ctx<'_> {
                     }
                     return Ok(format!("pressed {} in turn", pieces.join(", ")));
                 }
+                self.ask_about_keys(&combo)?;
                 let focus = self.be().focus_token().unwrap_or(0);
                 self.c.mem().pre_key = (self.be().foreground_window().ok().flatten(), focus);
                 let seq0 = if COPY_COMBOS.contains(&combo.as_str()) {

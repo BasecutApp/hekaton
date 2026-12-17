@@ -651,6 +651,7 @@ fn click_text_near_clicks_the_match_in_the_same_row() {
         &crate::mcp::ShimDefaults {
             coords: "pixels".into(),
             only_apps: Vec::new(),
+            ask_first: false,
         },
     )
     .unwrap();

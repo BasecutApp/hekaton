@@ -37,6 +37,9 @@ pub struct ShimDefaults {
     /// The owner's `only_apps` allowlist: a ceiling (round 1k). A call's own list may only narrow
     /// it; with no owner list a call's list, even an empty one, stands.
     pub only_apps: Vec<String>,
+    /// `ask_first`: risky presses are put to the person first. The owner's setting; a call cannot
+    /// turn it on or off.
+    pub ask_first: bool,
 }
 
 impl ShimDefaults {
@@ -45,6 +48,7 @@ impl ShimDefaults {
         Self {
             coords: cfg.coords(),
             only_apps: cfg.only_apps_default(),
+            ask_first: truthy(&cfg.get("ask_first")),
         }
     }
 }
@@ -417,6 +421,9 @@ pub fn build_payload(
         payload.insert("approval_code".into(), Value::from(code));
     }
     payload.insert("coords".into(), Value::from(defaults.coords.clone()));
+    if defaults.ask_first {
+        payload.insert("ask_first".into(), Value::Bool(true));
+    }
     let display = opt_int(args, "display")?.unwrap_or(0);
     if display != 0 {
         payload.insert("display".into(), Value::from(display));
@@ -498,6 +505,8 @@ pub struct Reply {
     pub blocks: Vec<Block>,
     /// `isError`.
     pub is_error: bool,
+    /// Where the last picture is on the screen (see `ToolOutcome::frame`).
+    pub frame: Option<Value>,
 }
 
 impl Reply {
@@ -506,6 +515,7 @@ impl Reply {
         Self {
             blocks: vec![Block::Text(message.into())],
             is_error: true,
+            frame: None,
         }
     }
 }
@@ -615,6 +625,7 @@ pub fn reply_and_approval(path: &str, code: u16, body: &[u8]) -> (Reply, Option<
     let reply = Reply {
         blocks,
         is_error: failed,
+        frame: data.get("frame").filter(|f| f.is_object()).cloned(),
     };
     (
         reply,
