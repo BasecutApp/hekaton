@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+**`copy_text`: type a value the page shows, in the same call as the click that shows it.** A model often spends a whole reply only to copy a code, an order number or a total it was just shown.
+
+```json
+{"actions": [
+  {"action": "click_text", "text": "Place order"},
+  {"action": "copy_text", "text": "order number", "into": "Order no"}
+]}
+```
+
+- It waits briefly for a value after the given words and types it into the one box that is named. Text that came up during the call goes before text that was already there.
+- It types nothing when no value, or more than one different value, follows the words. It takes one line of at most 200 characters, never fills a password field and never presses Enter.
+- A value that replies hide as a secret is refused, as it is for `type`. Text a person cannot see on the page does not count. The typing is an ordinary `type` step, so the allowlist and every other rule apply.
+
+**A hover says what it opened.** `mouse_move` now names the menu entries or the tooltip that came up and where they are, step by step, so one call can walk along a whole menu bar. Two moves in a row that open nothing end this for the rest of the call.
+
+**A click on a button inside a table or list row names the button.** It used to name the row, so a click on the bin read as `on data item 'Edit Delete'`.
+
+**Windows: 40 ms less per click in a list.** On a page of buttons a click took 162 ms and now takes 121 ms. The checks before each click are unchanged.
+
+**Typing: no pause and no false warning when the page moves the focus on.** A code field that submits itself left the check of the typed text looking at another element for 0.4 s, and the reply then said that the box did not show the text.
+
 ## 0.6.0 (2026-12-16)
 
 **Rules that run without the model.** A model spends most of a task waiting for its own next reply. `loop` and `if` let it write a rule once, and Hekaton then runs it with no reply in between.
