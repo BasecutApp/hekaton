@@ -3,6 +3,18 @@ import base64, json, os, queue, re, subprocess, sys, threading, time, urllib.req
 from pathlib import Path
 
 HEKATON = Path(os.environ["LOCALAPPDATA"]) / "Programs/Hekaton/hekaton.exe"
+TRACE = Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk" / "trace"
+
+
+def trace(way, line):
+    """Keep what went to and from the model, on this PC only, for finding problems later. Pictures are cut short."""
+    try:
+        TRACE.mkdir(parents=True, exist_ok=True)
+        line = line.strip()
+        if len(line) > 4000: line = line[:4000] + f"...(+{len(line) - 4000} chars)"
+        with open(TRACE / time.strftime("%Y-%m-%d.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": round(time.time(), 3), "way": way, "line": line}, ensure_ascii=False) + "\n")
+    except OSError: pass
 MODELS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
 QUIET = 0x08000000
 SYSTEM = (
@@ -75,6 +87,7 @@ class Claude:
     def _read(self):
         lines = said = 0
         for line in self.p.stdout:
+            if '"stream_event"' not in line[:60]: trace("from model", line)
             try: e = json.loads(line)
             except ValueError: continue
             if e.get("type") == "stream_event":  # a long script takes a while to write: say how far it is
@@ -110,6 +123,7 @@ class Claude:
         except OSError: self.gone, self.busy = True, False
 
     def tell(self, text):
+        trace("to model", text)
         content = [{"type": "text", "text": text}]
         if self.look:
             th, box = self.look; self.look = None; th.join(1.5)
