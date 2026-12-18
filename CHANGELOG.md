@@ -8,7 +8,8 @@
 - A lone "stop" pauses Hekaton as the stop key does; "go on" resumes it. Shift+Esc still works.
 - `listen(timeout)` waits for the next thing said, so a model can keep a voice loop going. `say(text)` answers aloud with the Windows voice, on this computer; what the ear hears while it speaks is ignored.
 - With no ear running, nothing changes. An ear posts `{"event": "ready" | "words" | "done" | "cancel" | "bye", "text": ...}` to `/voice` with the daemon's token; the route has the control lane, so words arrive while a call runs.
-- What the ear cannot do: tell the person from a television or someone else in the room. Anything the microphone hears as a sentence reaches the model.
+- `ear/` is a standalone ear that can stay on all day. It starts asleep: "hey Hekaton" wakes it, "go away" or "ignore me" (or 5 quiet minutes) puts it back to sleep, with a short chime each way. Asleep, a tiny speech reader on the processor listens only for its name: about 12 MB of memory, well under 1% of one core, nothing on the graphics card, and nothing said is sent anywhere except a lone "stop".
+- What the ear cannot do: tell the person from a television or someone else in the room. While it is awake, anything the microphone hears as a sentence reaches the model.
 
 **The live view: Hekaton keeps watching between looks.** A model sees the screen only when it asks: one picture, then nothing until the next call. What happened in between it had to guess, or pay another reply to find out.
 

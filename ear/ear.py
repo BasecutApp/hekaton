@@ -2,14 +2,20 @@
 
   Start-Ear.cmd                     listens on the default microphone
   Start-Ear.cmd --mic "Headset"     another microphone
-  python ear.py --wav line.wav      reads a recorded file instead of the microphone (for tests)
+  python ear.py --wav a.wav b.wav   reads recordings instead of the microphone (for tests)
 
-What you say is turned into words on this computer (Whisper) and sent to the Hekaton daemon on
-this computer. The sound is never saved or sent anywhere. Hekaton gives the words to whichever AI
-app is driving it: a running call stops when you start talking, and its reply carries what you
+It starts asleep: say "hey Hekaton" to wake it (a rising chime), and "go away" or "ignore me" to
+put it back to sleep (a falling chime). It also falls asleep after 5 quiet minutes. Asleep, only a
+tiny speech reader on the processor listens for the name, and nothing said is sent anywhere,
+except a lone "stop", which always pauses Hekaton. --awake keeps it awake from the start.
+
+Awake, what you say is turned into words on this computer (Whisper) and sent to the Hekaton daemon
+on this computer. The sound is never saved or sent anywhere. Hekaton gives the words to whichever
+AI app is driving it: a running call stops when you start talking, and its reply carries what you
 said. "stop" pauses Hekaton, as Shift+Esc does; "go on" resumes it.
 """
 import argparse
+import gc
 import json
 import os
 import queue
@@ -22,7 +28,10 @@ import urllib.request
 import wave
 from pathlib import Path
 
-import numpy as np
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy's maths threads hold 740 MB the ear never needs
+import numpy as np  # noqa: E402
+
+from wake import Spotter, dismissed, is_stop, may_dismiss, rest, trim, wake
 
 RATE = 16000
 CHUNK = RATE // 10  # 100 ms
@@ -73,6 +82,11 @@ class Reader:
             self.load("large-v3-turbo", "cuda", "int8_float16")
         self(np.zeros(RATE, np.float32))  # the first read is slow: do it before anyone talks
 
+    def close(self):
+        """Gives the memory back (on the graphics card too) while the ear sleeps."""
+        self.model = None
+        gc.collect()
+
     @staticmethod
     def room():
         try:
@@ -115,6 +129,26 @@ class Reader:
         return ""
 
 
+def chime(kind, on):
+    """A soft rising chime when the ear wakes, a falling one when it sleeps."""
+    if not on:
+        return
+    import winsound
+    path = HOME / f"{kind}.wav"
+    if not path.exists():
+        HOME.mkdir(parents=True, exist_ok=True)
+        notes = (660, 880) if kind == "wake" else (880, 587)
+        t = np.arange(int(0.11 * 22050)) / 22050
+        fade = np.minimum(1, np.minimum(t, t[::-1]) / 0.015)
+        x = np.concatenate([0.18 * np.sin(2 * np.pi * f * t) * fade for f in notes])
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(22050)
+            w.writeframes((x * 32767).astype(np.int16).tobytes())
+    winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+
+
 def microphone(name, out):
     import sounddevice as sd
     rate = int(sd.query_devices(name or None, "input")["default_samplerate"])
@@ -129,13 +163,16 @@ def microphone(name, out):
         threading.Event().wait()
 
 
-def recording(path, out):
-    """A 16 kHz mono wav, fed at the speed it was spoken, with a second of silence around it."""
-    w = wave.open(str(path))
-    if w.getframerate() != RATE or w.getnchannels() != 1:
-        raise SystemExit(f"{path}: needs 16 kHz mono")
-    x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
-    x = np.concatenate([np.zeros(RATE, np.float32), x, np.zeros(3 * RATE, np.float32)])
+def recording(paths, out):
+    """16 kHz mono wavs, fed one after another at the speed they were spoken, with silence around."""
+    x = [np.zeros(RATE, np.float32)]
+    for path in paths:
+        w = wave.open(str(path))
+        if w.getframerate() != RATE or w.getnchannels() != 1:
+            raise SystemExit(f"{path}: needs 16 kHz mono")
+        x += [np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768,
+              np.zeros(3 * RATE, np.float32)]
+    x = np.concatenate(x)
     start = time.time()
     for i in range(0, len(x), CHUNK):
         time.sleep(max(0.0, start + i / RATE - time.time()))
@@ -147,53 +184,114 @@ def letters(text):
     return sum(c.isalpha() for c in text)
 
 
-def cut(chunks, read, daemon, pause):
-    """Cut sound into sentences. While one is said, its words so far go to Hekaton about twice a
-    second (the first of them stops a running call); when it ends, the whole of it."""
-    keep, talking, quiet, floor, last, sent = [], False, 0.0, 0.004, 0.0, ""
-    while True:
-        c = chunks.get()
-        if c is None:
-            return
-        loud = float(np.sqrt(np.mean(c ** 2))) if len(c) else 0.0
-        if not talking:
-            floor = 0.95 * floor + 0.05 * min(loud, 0.02)
-        voiced = loud > max(0.008, floor * 3)
-        keep.append(c)
-        quiet = 0.0 if voiced else quiet + len(c) / RATE
-        if not talking:
-            keep = keep[-4:]  # a little sound from before, so the first word is whole
-            if voiced:
-                talking, last, sent = True, 0.0, ""
-            continue
-        audio = np.concatenate(keep)
-        if quiet >= pause or len(audio) > 25 * RATE:
-            text = read(audio)
-            keep, talking = [], False
-            if letters(text) >= 2:
-                log(f"said: {text}  -> {daemon.send('done', text)}")
-            elif sent:
-                daemon.send("cancel")
-        elif chunks.empty() and time.time() - last > 0.5 and len(audio) > 0.6 * RATE:
-            last = time.time()
-            now = read(audio)
-            if letters(now) >= 2 and now != sent:
-                sent = now
-                daemon.send("words", now)
+class Ear:
+    """Cuts sound into sentences. Awake, a sentence's words so far go to Hekaton about twice a
+    second while it is said (the first of them stops a running call), and the whole of it when it
+    ends. Asleep, only the start of each sentence is read, for the name."""
+
+    def __init__(self, a, daemon):
+        self.a, self.daemon = a, daemon
+        self.sound = not a.wav and not a.no_sound
+        self.reader, self.spotter, self.awake = None, None, False
+        self.spoke = time.time()
+        if a.awake:
+            self.wake_up()
+        else:
+            self.fall_asleep("starting", quiet=True)
+
+    def wake_up(self):
+        if self.reader is None or self.reader.model is None:
+            self.reader = Reader(self.a.reader)
+        self.awake, self.spoke = True, time.time()
+        self.daemon.send("ready")
+        chime("wake", self.sound)
+        log("awake: listening. \"Go away\" or \"ignore me\" puts it back to sleep.")
+
+    def fall_asleep(self, why, quiet=False):
+        self.awake = False
+        if self.reader is not None:
+            self.reader.close()
+        if self.spotter is None:
+            self.spotter = Spotter()
+        self.daemon.send("bye")  # nothing is listening for the AI app now
+        if not quiet:
+            chime("sleep", self.sound)
+        log(f"asleep ({why}): say \"hey Hekaton\" to wake it")
+        trim()
+
+    def read(self, audio):
+        return rest(self.reader(audio))
+
+    def run(self, chunks):
+        keep, talking, quiet, floor, last, sent, looked = [], False, 0.0, 0.004, 0.0, "", False
+        pause = self.a.pause
+        while True:
+            c = chunks.get()
+            if c is None:
+                return
+            loud = float(np.sqrt(np.mean(c ** 2))) if len(c) else 0.0
+            if not talking:
+                floor = 0.95 * floor + 0.05 * min(loud, 0.02)
+            voiced = loud > max(0.008, floor * 3)
+            keep.append(c)
+            quiet = 0.0 if voiced else quiet + len(c) / RATE
+            if not talking:
+                keep = keep[-4:]  # a little sound from before, so the first word is whole
+                if voiced:
+                    talking, last, sent, looked = True, 0.0, "", False
+                elif self.awake and not self.a.awake and time.time() - self.spoke > self.a.awake_minutes * 60:
+                    self.fall_asleep(f"{self.a.awake_minutes:g} quiet minutes")
+                continue
+            audio = np.concatenate(keep)
+            ended = quiet >= pause or len(audio) > 25 * RATE
+            if not self.awake:
+                if not looked and (quiet >= 0.5 or len(audio) >= 3 * RATE or ended):
+                    looked = True
+                    heard = self.spotter(audio)
+                    if wake(heard)[0]:
+                        self.wake_up()  # and this same sentence goes on, awake
+                    elif is_stop(heard) and quiet >= 0.5:
+                        log(f"stop -> {self.daemon.send('done', 'stop')}")
+                    if not self.awake:
+                        trim()
+                if not self.awake:
+                    if ended:
+                        keep, talking = [], False
+                    continue
+            if ended:
+                text = self.read(audio)
+                keep, talking, self.spoke = [], False, time.time()
+                if not self.a.awake and dismissed(text):
+                    if sent:
+                        self.daemon.send("cancel")
+                    self.fall_asleep("asked")
+                elif letters(text) >= 2:
+                    log(f"said: {text}  -> {self.daemon.send('done', text)}")
+                elif sent:
+                    self.daemon.send("cancel")
+            elif chunks.empty() and time.time() - last > 0.5 and len(audio) > 0.6 * RATE:
+                last = time.time()
+                now = self.read(audio)
+                if letters(now) >= 2 and now != sent and not (not self.a.awake and may_dismiss(now)):
+                    sent = now
+                    self.daemon.send("words", now)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--mic", help="part of the microphone's name; the default microphone if left out")
-    p.add_argument("--wav", help="read this recording instead of the microphone")
+    p.add_argument("--wav", nargs="+", help="read these recordings instead of the microphone")
     p.add_argument("--port", type=int, default=int(os.environ.get("HEKATON_PORT", "47811")))
     p.add_argument("--state", default=str(Path(os.environ.get("LOCALAPPDATA", ".")) / "hekaton"),
                    help="Hekaton's folder, where the daemon keeps its token")
     p.add_argument("--reader", choices=["auto", "gpu", "cpu"], default="auto")
     p.add_argument("--pause", type=float, default=1.2, help="seconds of silence that end a sentence")
+    p.add_argument("--awake", action="store_true", help="no wake word: listen from the start, never sleep")
+    p.add_argument("--awake-minutes", type=float, default=5, help="quiet minutes before it falls asleep")
+    p.add_argument("--no-sound", action="store_true", help="no chimes")
     a = p.parse_args()
     daemon = Daemon(a.port, a.state)
-    read = Reader(a.reader)
+    ear = Ear(a, daemon)
     chunks = queue.Queue()
     source = threading.Thread(target=(lambda: recording(a.wav, chunks)) if a.wav else (lambda: microphone(a.mic, chunks)),
                               daemon=True)
@@ -202,14 +300,13 @@ def main():
     def hello():
         while True:
             time.sleep(30)
-            daemon.send("ready")
-
-    daemon.send("ready")  # before anyone is told it listens: a listen step asks whether an ear is there
+            if ear.awake:
+                daemon.send("ready")
 
     threading.Thread(target=hello, daemon=True).start()
-    log("listening. Talk to any AI app that uses Hekaton; Ctrl+C here stops the ear.")
+    log("listening. Ctrl+C here stops the ear.")
     try:
-        cut(chunks, read, daemon, a.pause)
+        ear.run(chunks)
     except KeyboardInterrupt:
         pass
     finally:
