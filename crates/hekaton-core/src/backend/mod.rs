@@ -645,6 +645,11 @@ pub trait Backend: Send + Sync {
         Ok(None)
     }
 
+    /// The most time between two clicks that the system still takes for one double-click.
+    fn double_click_time(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(500)
+    }
+
     /// Set a file-manager window's view and sort through the OS's own interface (Windows: the Shell
     /// `IShellFolderViewDual`) and read them back. Waits up to `timeout` for a window that has only
     /// just opened to show up. `Ok(None)` when the window never appeared in that interface; an error

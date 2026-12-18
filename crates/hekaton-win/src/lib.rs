@@ -576,6 +576,12 @@ impl Backend for WindowsBackend {
         shell::window_folder(window)
     }
 
+    fn double_click_time(&self) -> std::time::Duration {
+        // SAFETY: no arguments; reads the person's mouse setting
+        let ms = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
+        std::time::Duration::from_millis(u64::from(ms.clamp(200, 5000)))
+    }
+
     fn set_folder_view(
         &self,
         window: WindowRef,

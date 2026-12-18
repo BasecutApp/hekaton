@@ -455,6 +455,31 @@ fn a_double_click_on_a_folder_in_explorer_goes_ahead_and_on_a_file_is_refused() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn two_quick_single_clicks_on_one_explorer_spot_stay_two_single_clicks() {
+    let kit = Kit::new();
+    let folder = add(&kit, "Folder test", "explorer.exe", 4, "CabinetWClass");
+    let mut info = WindowInfo::basic("Page", "msedge.exe", 5, Rect::from_xywh(100, 0, 50, 50));
+    info.class = "Chrome_WidgetWin_1".into();
+    let page = kit.fake.add_window(info);
+    let gap = |app: &str, w: WindowRef, x: i32| {
+        kit.fake.set_foreground(Some(w));
+        let ctx = kit.ctx(json!({ "only_apps": [app] }));
+        let step = |x| Kit::args(json!({"action": "left_click", "coordinate": [x, 20]}));
+        ctx.run(&step(x)).unwrap();
+        let t0 = crate::clock::Clock::now(&*kit.clock);
+        ctx.run(&step(x + 2)).unwrap();
+        crate::clock::Clock::now(&*kit.clock) - t0
+    };
+    let explorer = gap("explorer.exe", folder, 20);
+    let browser = gap("msedge.exe", page, 120);
+    // the second click in Explorer waited out the double-click time; elsewhere nothing changes
+    assert!(
+        explorer >= browser + std::time::Duration::from_millis(450),
+        "{explorer:?} vs {browser:?}"
+    );
+}
+
 // Ported from test_enter_on_explorer_file_list_refused_under_allowlist and
 // test_enter_in_explorer_menu_still_refused_with_menu_reason.
 #[test]

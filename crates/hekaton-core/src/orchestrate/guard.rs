@@ -445,8 +445,46 @@ impl Ctx<'_> {
         if double {
             let hit = self.be().window_at_point(point).ok().flatten();
             self.refuse_explorer_open_at(hit.map(|window| self.root_of(window)), Some(point))?;
+        } else {
+            self.no_double_from_two_singles(point)?;
         }
-        self.check_irreversible(point, args)
+        self.check_irreversible(point, args)?;
+        *self.c.last_left.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((point, self.clock().now()));
+        Ok(())
+    }
+
+    /// 2026-12-18: two single clicks on the same spot of File Explorer's list, close together, are a
+    /// double-click to Windows, and that opened an item the double-click guard would have checked
+    /// (on screen, a folder opened from two `left_click` calls). Under an allowlist, the second
+    /// single click there waits until the double-click time has passed, so it stays the single
+    /// click it was asked to be.
+    fn no_double_from_two_singles(&self, point: Point) -> StepResult<()> {
+        let Some((last, at)) = *self.c.last_left.lock().unwrap_or_else(|e| e.into_inner()) else {
+            return Ok(());
+        };
+        // the double-click box of Windows is 4 pixels wide; a little room on top of that
+        if (point.x - last.x).abs() > 4 || (point.y - last.y).abs() > 4 {
+            return Ok(());
+        }
+        // the time from this check to the press itself is on top: a moment's margin
+        let gap = self.be().double_click_time() + std::time::Duration::from_millis(80);
+        let since = self.clock().now().saturating_sub(at);
+        if since >= gap || self.o.only_apps.is_empty() {
+            return Ok(());
+        }
+        let in_explorer = self
+            .be()
+            .window_at_point(point)
+            .ok()
+            .flatten()
+            .and_then(|w| self.info(self.root_of(w)))
+            .as_ref()
+            .is_some_and(is_file_manager);
+        if in_explorer {
+            self.sleep_checked((gap - since).as_secs_f64())?;
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------------------ only_apps

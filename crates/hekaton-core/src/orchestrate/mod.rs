@@ -266,6 +266,9 @@ pub struct Computer {
     pub(crate) last_view: Mutex<Option<LastView>>,
     /// What the screen did lately (see `live`).
     pub(crate) live: Arc<live::Watcher>,
+    /// Where and when the last single left click was checked, so that a second one on the same
+    /// spot does not become a double-click (see `Ctx::check_click`).
+    pub(crate) last_left: Mutex<Option<(crate::backend::Point, Duration)>>,
 }
 
 /// See [`Computer::last_view`].
@@ -396,6 +399,7 @@ impl Computer {
             last_view: Mutex::new(None),
             live: Arc::default(),
             landing: Mutex::new(None),
+            last_left: Mutex::new(None),
         }
     }
 
