@@ -22,8 +22,8 @@ use super::files::expand_vars;
 use super::refs::WindowLine;
 use crate::approval::{Kind, Need};
 use crate::backend::{
-    AppTarget, BackendError, BackendResult, Point, Role, WindowInfo, WindowKind, WindowRef,
-    WindowState,
+    AppTarget, BackendError, BackendResult, Element, Point, Role, TreeLimits, WindowInfo,
+    WindowKind, WindowRef, WindowState,
 };
 use crate::caller::agent_host_refusal;
 use crate::textutil::py_repr;
@@ -1001,13 +1001,28 @@ impl Ctx<'_> {
     /// report.txt). Anything that cannot be told (no list item, a window the Shell does not list,
     /// This PC, a search, a library) stays refused.
     fn folder_at(&self, root: WindowRef, p: Point) -> bool {
-        let Some(hit) = self.be().element_at(p, 4, super::secs(0.35)).ok().flatten() else {
+        // On screen, Windows answered a point on Explorer's file list with the whole window, while
+        // a read of the window lists every item with its box: the item is looked up there.
+        let Ok(tree) = self
+            .be()
+            .element_tree(root, &TreeLimits::named(super::secs(1.5)))
+        else {
             return false;
         };
-        let Some(item) = std::iter::once(&hit.element)
-            .chain(hit.ancestors.iter())
-            .find(|e| e.role == Role::ListItem)
-        else {
+        fn items_at<'a>(e: &'a Element, p: Point, out: &mut Vec<&'a Element>) {
+            if e.role == Role::ListItem && e.rect.is_some_and(|r| r.contains(p)) {
+                out.push(e);
+            }
+            for c in &e.children {
+                items_at(c, p, out);
+            }
+        }
+        let mut found = Vec::new();
+        items_at(&tree.root, p, &mut found);
+        let Some(item) = found.into_iter().min_by_key(|e| {
+            e.rect
+                .map_or(i64::MAX, |r| i64::from(r.width()) * i64::from(r.height()))
+        }) else {
             return false;
         };
         let name = item.name.trim();
