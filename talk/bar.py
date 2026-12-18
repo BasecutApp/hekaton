@@ -4,7 +4,7 @@ from ctypes import wintypes as w
 from pathlib import Path
 os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "0"); os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.*=false")
 import numpy as np
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QImage, QPainter, QSurfaceFormat
 from PySide6.QtOpenGL import QOpenGLWindow
 from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QPushButton, QWidget
@@ -118,6 +118,11 @@ def fit(image, s):
     return None if w_ > W * .86 or h_ > 60 * s or w_ * h_ < 12 or x == 0 or x + w_ == W else (x, y, w_, h_)
 
 
+class Waker(QObject):
+    """Rings on the main thread when another thread puts something for a bar that sleeps."""
+    ring = Signal()
+
+
 class Bar:
     """Everything here runs on the main thread. Other threads only use `put`."""
     def __init__(self, app, film=False, at=None, record=None):
@@ -125,14 +130,23 @@ class Bar:
         screen = QGuiApplication.primaryScreen(); g, a = screen.geometry(), screen.availableGeometry(); self.s = s = at[2] if at else U.GetDpiForSystem() / 96; self.area = (a.x(), a.y(), a.width(), a.height()); self.start = time.time(); self.scene = Scene(self.area, s, at and tuple(at[:2])); self.grab = screen; self.scene.away.v = 1  # it rises from the edge of the screen
         self.file = open(record, "w", encoding="utf-8", buffering=1) if record else None; self.file and self.note(0, "head", {"screen": [g.width(), g.height()], "area": self.area, "scale": s, "home": self.scene.home, "start": self.start})
         self.wide = Pane(self, (g.x(), g.y(), g.width(), g.height() - 1), self.scene.draw_wide, film); self.low = Pane(self, self.strip(), self.scene.draw_bar, film); self.touch = Touch(self, film); self.low.show(); self.touch.fit(); self.touch.show()
-        self.timer = QTimer(); self.timer.setTimerType(Qt.TimerType.PreciseTimer); self.timer.timeout.connect(self.tick); self.timer.start(8); self.last = self.turned = 0; self.down = False
+        self.timer = QTimer(); self.timer.setTimerType(Qt.TimerType.PreciseTimer); self.timer.timeout.connect(self.tick); self.timer.start(8); self.last = self.turned = 0; self.down = self.asleep = False
+        self.waker = Waker(); self.waker.ring.connect(self.wake, Qt.ConnectionType.QueuedConnection)
 
     shown = property(lambda s: s.scene.shown)
     def now(self): return time.time() - self.start
     def strip(self): s, (x, y) = self.s, self.scene.home; return x - 500 * s, y - 170 * s, 1000 * s, 280 * s
     def move(self, x, y): self.scene.home = (x, y); self.low.setGeometry(*map(int, self.strip())); self.touch.fit(); self.file and self.note(self.now(), "home", [x, y])
     def run(self): self.q.exec()
-    def put(self, kind, value): self.events.put((kind, value))
+    def put(self, kind, value):
+        self.events.put((kind, value))
+        if self.asleep: self.waker.ring.emit()
+    def wake(self):
+        if self.asleep and not self.ended: self.asleep = False; self.timer.start(8)
+    def sleep(self):
+        """Hidden and still: no timer at all until something is put, so a hidden bar costs nothing. It used to look 125 times a second."""
+        self.asleep = True; self.timer.stop()
+        if not self.events.empty(): self.wake()  # put before it was asleep: it would not have rung
     def leave(self, e):
         """Windows or the person closes the bar: everything ends, like Quit in the menu."""
         if self.ended: return
@@ -157,6 +171,7 @@ class Bar:
         self.last = t; c.step(t); self.touch.fit(); self.low.update()
         if c.moving and not self.wide.isVisible(): self.wide.show(); self.low.raise_(); self.touch.raise_()
         if self.wide.isVisible(): self.wide.update() if c.moving else self.wide.hide()
+        if not c.shown and c.away.v > .99 and quiet and not hand and c.state != "working" and not self.wide.isVisible(): self.sleep()
 
     def handle(self, kind, v):
         if kind == "mark":

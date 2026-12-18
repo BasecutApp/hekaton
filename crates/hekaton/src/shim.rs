@@ -662,8 +662,11 @@ pub struct ReaperSetup {
     pub activity: Activity,
 }
 
-/// How often the reaper looks (`time.sleep(30)`).
-pub const REAPER_PERIOD: Duration = Duration::from_secs(30);
+/// How often the reaper looks. Each look reads the whole process table, which is most of what an idle
+/// shim costs, and an AI app can keep a shim for days. The look is only a fallback: a shim whose host
+/// ends sees its input close and leaves at once. So it looks every 2 minutes, not every 30 s as the
+/// Python shim did (`time.sleep(30)`); a shim with no host, or superseded, leaves at most 2 minutes later.
+pub const REAPER_PERIOD: Duration = Duration::from_secs(120);
 
 /// Removes this shim's record when it exits normally (the reaper removes it when it exits abnormally).
 pub struct Cleanup {

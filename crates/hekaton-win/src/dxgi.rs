@@ -10,7 +10,7 @@
 //! driver that refuses duplication) returns `None` and the caller uses GDI. The duplication is
 //! dropped after [`IDLE_RELEASE`] without use so an idle daemon holds nothing while a game runs.
 
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hekaton_core::backend::{Image, Point, Rect};
@@ -58,21 +58,14 @@ struct State {
     outputs: Option<Vec<Output>>,
     retry_at: Option<Instant>,
     last_used: Option<Instant>,
+    /// A reaper thread is waiting to drop `outputs`.
+    reaper_running: bool,
 }
 
 /// Lazily opened Desktop Duplication of every monitor.
+#[derive(Default)]
 pub(crate) struct Duplicator {
     state: Arc<Mutex<State>>,
-    reaper: Once,
-}
-
-impl Default for Duplicator {
-    fn default() -> Self {
-        Self {
-            state: Arc::default(),
-            reaper: Once::new(),
-        }
-    }
 }
 
 impl Duplicator {
@@ -154,7 +147,7 @@ impl Duplicator {
         let mut st = self.state.lock().ok()?;
         let now = Instant::now();
         st.last_used = Some(now);
-        self.start_reaper();
+        self.start_reaper(&mut st);
         for attempt in 0..2 {
             if st.outputs.is_none() {
                 if st.retry_at.is_some_and(|t| now < t) {
@@ -185,25 +178,45 @@ impl Duplicator {
         None
     }
 
-    /// One background thread that drops an idle duplication.
-    fn start_reaper(&self) {
+    /// A background thread that drops the duplication once it has gone unused for [`IDLE_RELEASE`],
+    /// then ends. It sleeps until that moment instead of looking every few seconds, and none runs
+    /// while nothing is held, so an idle daemon has no thread waking up for screen capture.
+    fn start_reaper(&self, st: &mut State) {
+        if st.reaper_running {
+            return;
+        }
         let state = Arc::clone(&self.state);
-        self.reaper.call_once(move || {
-            let _ = std::thread::Builder::new()
-                .name("dxgi-reaper".into())
-                .spawn(move || {
-                    loop {
-                        std::thread::sleep(Duration::from_secs(5));
-                        if let Ok(mut st) = state.lock()
-                            && st.outputs.is_some()
-                            && st.last_used.is_none_or(|t| t.elapsed() > IDLE_RELEASE)
-                        {
-                            st.outputs = None;
-                        }
+        st.reaper_running = std::thread::Builder::new()
+            .name("dxgi-reaper".into())
+            .spawn(move || {
+                loop {
+                    let wait = match state.lock() {
+                        Ok(mut st) => reap(&mut st, Instant::now()),
+                        Err(_) => None,
+                    };
+                    match wait {
+                        Some(d) => std::thread::sleep(d),
+                        None => return,
                     }
-                });
-        });
+                }
+            })
+            .is_ok();
     }
+}
+
+/// One look of the reaper: drop the duplication when it has gone unused for [`IDLE_RELEASE`]. Returns
+/// how long to sleep before the next look, or `None` when nothing is held any more and the reaper
+/// ends (it is marked as not running, so the next capture starts a new one).
+fn reap(st: &mut State, now: Instant) -> Option<Duration> {
+    let idle = st
+        .last_used
+        .map_or(IDLE_RELEASE, |t| now.saturating_duration_since(t));
+    if st.outputs.is_some() && idle < IDLE_RELEASE {
+        return Some(IDLE_RELEASE - idle + Duration::from_millis(50));
+    }
+    st.outputs = None;
+    st.reaper_running = false;
+    None
 }
 
 fn contains(outer: Rect, inner: Rect) -> bool {
@@ -399,4 +412,41 @@ fn open() -> windows::core::Result<Vec<Output>> {
         }
     }
     Ok(outputs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_reaper_sleeps_until_the_release_and_then_ends() {
+        let t0 = Instant::now();
+        let mut st = State {
+            outputs: Some(Vec::new()),
+            last_used: Some(t0),
+            reaper_running: true,
+            ..State::default()
+        };
+        // held and used 30 s ago: sleep the 90 s that are left, not a short poll
+        let wait = reap(&mut st, t0 + Duration::from_secs(30)).expect("keeps it");
+        assert!(
+            wait >= Duration::from_secs(90) && wait < Duration::from_secs(91),
+            "{wait:?}"
+        );
+        assert!(st.outputs.is_some() && st.reaper_running);
+        // unused for the whole release time: dropped, and the reaper ends
+        assert_eq!(reap(&mut st, t0 + IDLE_RELEASE), None);
+        assert!(st.outputs.is_none() && !st.reaper_running);
+    }
+
+    #[test]
+    fn with_nothing_held_the_reaper_ends_at_once() {
+        let mut st = State {
+            last_used: Some(Instant::now()),
+            reaper_running: true,
+            ..State::default()
+        };
+        assert_eq!(reap(&mut st, Instant::now()), None);
+        assert!(!st.reaper_running);
+    }
 }
