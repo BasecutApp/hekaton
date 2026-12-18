@@ -475,8 +475,20 @@ impl<'a> Ctx<'a> {
         let chunk = if burst { BROWSER_BURST } else { 1 };
         let last_full = Cell::new(self.clock().now());
         let title_scoped = self.o.only_apps.iter().any(|a| a.contains(':'));
+        let page_text = self.uses_page_text();
         let guard = || {
             self.typing_target_guard(target)?;
+            // a page that hands the focus on while its own text goes in (a box that is full)
+            if page_text
+                && let Some(e) = self.be().focused_element().ok().flatten()
+                && e.password
+            {
+                return Err(crate::backend::BackendError::Denied(format!(
+                    "refused: the focus went to the password field {} while a value read from the \
+                     page was being typed; the rest of it was not typed",
+                    crate::textutil::py_repr(e.name.trim())
+                )));
+            }
             let now = self.clock().now();
             // Identity (same foreground window, same live process) is checked before every event,
             // so the window cannot change app mid-text and a plain app allowlist cannot flip; the

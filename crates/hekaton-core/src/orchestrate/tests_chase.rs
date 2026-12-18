@@ -61,7 +61,28 @@ struct Game {
     deaf: bool,
     /// Where the glass showed it last.
     drawn: (i32, i32),
+    /// A button that cannot be undone comes up at this time, in its way.
+    erase_at: Option<i64>,
+    erase: bool,
+    /// Presses that landed on it.
+    erased: u32,
+    /// Another button of the same name stands elsewhere, and has the focus first.
+    twin: bool,
+    twin_presses: u32,
 }
+
+const ERASE: Rect = Rect {
+    left: 120,
+    top: 20,
+    right: 180,
+    bottom: 60,
+};
+const TWIN: Rect = Rect {
+    left: 200,
+    top: 120,
+    right: 260,
+    bottom: 150,
+};
 
 impl Game {
     /// Top left corner of the box at `ms`. It turns round at the walls.
@@ -108,6 +129,17 @@ fn tree(g: &Game, shown: (i32, i32)) -> Element {
         root =
             root.with_child(Element::new("hits", Role::Text, &t).at(Rect::new(20, 150, 90, 166)));
     }
+    if g.erase {
+        let mut e = Element::new("erase", Role::Button, "Erase everything").at(ERASE);
+        e.affordances.push(Affordance::Invoke);
+        root = root.with_child(e);
+    }
+    if g.twin {
+        let mut t = Element::new("twin", Role::Button, "Catch me").at(TWIN);
+        t.affordances.push(Affordance::Invoke);
+        t.focused = !g.focused;
+        root = root.with_child(t);
+    }
     if g.button && !g.gone {
         let r = Rect::from_xywh(shown.0, shown.1, SIZE, SIZE);
         let mut b = Element::new("catch", Role::Button, "Catch me").at(r);
@@ -121,13 +153,12 @@ fn tree(g: &Game, shown: (i32, i32)) -> Element {
 fn show(f: &FakeBackend, w: WindowRef, g: &mut Game, ms: i64) {
     let shown = g.at(ms - GLASS_MS);
     g.drawn = shown;
+    g.erase = g.erase_at.is_some_and(|t| ms >= t);
     f.set_screen(picture((!g.gone).then_some(shown)));
     f.set_tree(w, tree(g, shown));
-    let b = tree(g, shown)
-        .children
-        .into_iter()
-        .find(|e| e.id.0 == "catch");
-    f.set_focused(b.filter(|_| g.focused));
+    let part = |id: &str| tree(g, shown).children.into_iter().find(|e| e.id.0 == id);
+    let twin = part("twin").filter(|_| !g.focused);
+    f.set_focused(part("catch").filter(|_| g.focused).or(twin));
     if let Some((_, other)) = g.dialog.filter(|(n, _)| g.hits >= *n) {
         f.set_foreground(Some(other));
     }
@@ -157,6 +188,9 @@ fn start(game: Game) -> (Kit, Arc<Mutex<Game>>, WindowRef) {
     kit.fake.set_click_hook(move |_, p| {
         let ms = clock.now().as_millis() as i64 + PRESS_MS;
         let mut g = a.lock().unwrap();
+        if g.erase && ERASE.contains(p) {
+            g.erased += 1;
+        }
         let (x, y) = g.at(ms);
         if !g.gone && Rect::from_xywh(x, y, SIZE, SIZE).contains(p) {
             on_hit(&mut g, ms);
@@ -167,6 +201,9 @@ fn start(game: Game) -> (Kit, Arc<Mutex<Game>>, WindowRef) {
     let clock = kit.clock.clone();
     kit.fake.set_chord_hook(move |_, keys| {
         let mut g = c.lock().unwrap();
+        if keys == [Key::Space] && g.twin && !g.focused {
+            g.twin_presses += 1;
+        }
         if keys == [Key::Space] && g.button && g.focused && !g.deaf {
             hit(&mut g, clock.now().as_millis() as i64);
         }
@@ -447,4 +484,42 @@ fn another_window_in_front_ends_it() {
     assert_eq!(g.lock().unwrap().hits, 2, "{}", note(&r));
     let said = note(&r);
     assert!(said.contains("'Save as' came to the front"), "{said}");
+}
+
+// Both outside reviews, 2026-12-17: the press goes ahead of the box, to a point nothing had looked
+// at, and the buttons to stay off were read once, when the chase began.
+#[test]
+fn a_button_that_cannot_be_undone_and_came_up_later_is_stayed_off_too() {
+    // a box that goes on flying through the button's place after each hit
+    let (kit, g, _) = start(Game {
+        home: (40, 28),
+        speed: (260, 0),
+        counts: true,
+        ..Game::default()
+    });
+    g.lock().unwrap().erase_at = Some(kit.clock.now().as_millis() as i64 + 60);
+    let r = kit
+        .run(chase(&g, json!({"repeat": 12, "timeout": 30})))
+        .unwrap();
+    let g = g.lock().unwrap();
+    assert!(g.erase, "it came up while the chase ran");
+    assert_eq!(g.erased, 0, "{}", note(&r));
+    assert!(g.hits >= 6, "{}", note(&r));
+}
+
+// GPT review, 2026-12-17: two buttons of one name; the key went to the one that had the focus.
+#[test]
+fn the_keyboard_goes_to_the_thing_itself_not_to_a_namesake_that_has_the_focus() {
+    let (kit, g, _) = start(Game {
+        button: true,
+        twin: true,
+        ..moving((0, 0))
+    });
+    let r = kit
+        .run(
+            json!({"action": "chase", "text": "catch me", "region": [0, 0, 190, 115], "repeat": 2}),
+        )
+        .unwrap();
+    let g = g.lock().unwrap();
+    assert_eq!((g.twin_presses, g.hits), (0, 2), "{}", note(&r));
 }

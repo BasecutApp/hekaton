@@ -1701,7 +1701,7 @@ impl Ctx<'_> {
                     return Err(StepError::value("type needs text"));
                 }
                 if self.uses_page_text()
-                    && let Some(e) = self.be().focused_element().ok().flatten()
+                    && let Some(e) = self.focus_awake()
                 {
                     self.refuse_page_text_in_password(e.password, &e.name)?;
                 }
@@ -1718,7 +1718,7 @@ impl Ctx<'_> {
                     if self.be().focused_single_line().ok().flatten() == Some(true) {
                         let keys = text.replace("\\t", "\t").replace("\\n", "\n");
                         self.check_outgoing(step, &keys)?;
-                        let how = self.type_text(&keys)?;
+                        let how = self.type_asking(&keys)?;
                         return Ok(format!(
                             "typed {}{how} (\\t and \\n read as Tab and Enter in a one-line field; literal=true \
                              types them as text)",
@@ -1729,13 +1729,13 @@ impl Ctx<'_> {
                         "typed {} chars{}\n\\t and \\n were typed as text; for the keys send real tab or newline \
                          characters, or use key",
                         text.chars().count(),
-                        self.type_text(text)?
+                        self.type_asking(text)?
                     ));
                 }
                 Ok(format!(
                     "typed {} chars{}",
                     text.chars().count(),
-                    self.type_text(text)?
+                    self.type_asking(text)?
                 ))
             }
             "key" => {
@@ -1792,8 +1792,19 @@ impl Ctx<'_> {
                     for p in &pieces {
                         self.ask_about_keys(p)?;
                     }
+                    // and again when its turn comes: the keys before it may have moved the focus
+                    let mut sent: Vec<&str> = Vec::new();
                     for _ in 0..reps {
                         for p in &pieces {
+                            if !sent.is_empty()
+                                && self.o.ask_first
+                                && super::ask_first::asked_key(p).is_some()
+                            {
+                                let last = &sent[sent.len().saturating_sub(6)..];
+                                let done = format!("pressed {}", last.join(", "));
+                                self.ask_about_key(p, Some(&done))?;
+                            }
+                            sent.push(p);
                             if p.chars().count() == 1 && key_from_name(p).is_none() {
                                 // a symbol such as * or = is typed, as for a lone key
                                 self.be().type_text(p, &|| self.keyboard_guard())?;
@@ -1815,7 +1826,19 @@ impl Ctx<'_> {
                 };
                 {
                     let _p = crate::prof::span("send_combo");
-                    self.send_combo(&combo, reps)?;
+                    if reps > 1 && self.o.ask_first && super::ask_first::asked_key(&combo).is_some()
+                    {
+                        // each press where the focus is by then: the first may have opened a question
+                        for n in 0..reps {
+                            if n > 0 {
+                                let done = format!("pressed {combo} {n} of {reps} times");
+                                self.ask_about_key(&combo, Some(&done))?;
+                            }
+                            self.send_combo(&combo, 1)?;
+                        }
+                    } else {
+                        self.send_combo(&combo, reps)?;
+                    }
                 }
                 let mut note = format!("pressed {combo}");
                 if COPY_COMBOS.contains(&combo.as_str()) {

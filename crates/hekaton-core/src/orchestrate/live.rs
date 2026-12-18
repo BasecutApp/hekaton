@@ -25,7 +25,7 @@ use super::args::{Args, float_or};
 use super::cells::{self, COLS, Cells, ROWS};
 use super::error::{StepError, StepResult};
 use super::reflex::{Live, parse_cond};
-use crate::backend::{Backend, Image, Rect, WindowRef};
+use crate::backend::{Backend, Image, Point, Rect, WindowRef};
 use crate::textutil::{fmt_g, py_repr};
 
 /// Seconds between two looks of the thread: 20 a second.
@@ -39,14 +39,22 @@ const KEEP_S: f64 = 120.0;
 const IDLE_S: f64 = 20.0;
 /// Two looks further apart than this leave a hole: what happened in it is not known.
 const HOLE_S: f64 = 0.3;
+/// Two looks this far apart that show the same still say nothing changed in between: a slow capture
+/// or a long read of the page leaves such holes, and a standstill has to be noticed all the same.
+const STILL_HOLE_S: f64 = 1.5;
 /// The size of a look, the same for everyone who writes one.
-pub(crate) const LOOK_SIZE: (u32, u32) = (320, 180);
+pub(crate) const LOOK_SIZE: (u32, u32) = crate::settle::PREVIEW_SIZE;
 /// A watching wait ends by itself when nothing has moved for this long.
 const STALL_S: f64 = 5.0;
 /// Seconds a watching wait takes when the step names none.
 const WATCH_S: f64 = 30.0;
 /// Between two readings of the page while watching.
 const READ_S: f64 = 0.3;
+/// A new title means another page when this share of the screen changes with it. A title that only
+/// counts ("45% - Export") changes nothing else.
+const TURN_SHARE: f64 = 0.2;
+/// How long after a new title the page may take to change with it.
+const TURN_S: f64 = 1.5;
 
 struct Seen {
     t: f64,
@@ -70,6 +78,8 @@ struct State {
     /// Calls that are running, and when the last one began or ended.
     running: u32,
     called: f64,
+    /// When the watcher last tried a look of its own, whether it got one or not.
+    pumped: Option<f64>,
 }
 
 /// See the module.
@@ -113,7 +123,8 @@ impl Watcher {
     /// A call begins: its part of the screen is the one to watch from now on.
     pub(crate) fn begin(&self, t: f64, region: Rect) {
         let mut s = self.st();
-        if s.region != Some(region) {
+        // while another call runs, its part of the screen stays the one that is watched
+        if s.region != Some(region) && s.running == 0 {
             // cells of another area do not compare
             s.region = Some(region);
             s.last = None;
@@ -165,6 +176,8 @@ impl Watcher {
     /// The window in front at `t`.
     pub(crate) fn front(&self, t: f64, window: Option<WindowRef>, title: &str) {
         let mut s = self.st();
+        // a look that began earlier may report later: the list stays in order
+        let t = s.fronts.back().map_or(t, |f| t.max(f.t));
         if s.fronts
             .back()
             .is_some_and(|f| f.window == window && f.title == title)
@@ -192,9 +205,13 @@ impl Watcher {
     /// just looked, that look stands.
     pub(crate) fn pump(&self, be: &dyn Backend, t: f64) {
         let region = {
-            let s = self.st();
+            let mut s = self.st();
+            let due = |last: Option<f64>| last.is_none_or(|l| t - l >= LOOK_S * 0.8);
             match s.region {
-                Some(r) if s.looks.back().is_none_or(|l| t - l.t >= LOOK_S * 0.8) => r,
+                Some(r) if due(s.pumped) && due(s.looks.back().map(|l| l.t)) => {
+                    s.pumped = Some(t);
+                    r
+                }
                 _ => return,
             }
         };
@@ -215,15 +232,29 @@ impl Watcher {
 
     /// For how long nothing has changed, as far back as the looks leave no hole. `None` when there
     /// is no fresh look: then nobody knows.
+    #[cfg(test)]
     pub(crate) fn still_for(&self, now: f64) -> Option<f64> {
+        self.still_but(now, &Cells::none())
+    }
+
+    /// For how long nothing has changed outside the cells of `ignore`: what a call's pictures
+    /// leave out does not keep its wait going, and is not told either.
+    pub(crate) fn still_but(&self, now: f64, ignore: &Cells) -> Option<f64> {
         let s = self.st();
         let mut next = now;
         let mut since = None;
         for l in s.looks.iter().rev() {
-            if next - l.t > HOLE_S {
+            // the newest look has to be fresh; further back a hole is fine while nothing changed
+            // across it
+            let hole = if since.is_none() {
+                HOLE_S
+            } else {
+                STILL_HOLE_S
+            };
+            if next - l.t > hole {
                 break;
             }
-            if !l.changed.is_empty() {
+            if !l.changed.without(ignore).is_empty() {
                 // it changed some time between this look and the one before
                 since = Some(l.t);
                 break;
@@ -235,16 +266,51 @@ impl Watcher {
 
     /// What the screen did between `from` and `now`, oldest first, in at most four short lines.
     /// `name` says how a window may be called in a reply.
+    #[cfg(test)]
     pub(crate) fn story(
         &self,
         from: f64,
         now: f64,
         name: &dyn Fn(&Front) -> String,
     ) -> Vec<String> {
-        let s = self.st();
+        self.story_but(from, now, &Cells::none(), name)
+    }
+
+    /// The story, without what changed in the cells of `ignore`.
+    pub(crate) fn story_but(
+        &self,
+        from: f64,
+        now: f64,
+        ignore: &Cells,
+        name: &dyn Fn(&Front) -> String,
+    ) -> Vec<String> {
+        // what is needed is taken out first: `name` asks the desktop about a window, and the
+        // thread must not wait for that
+        let mut runs: Vec<(f64, f64, Cells)> = Vec::new();
+        let (mut first, mut looks) = (None, 0);
+        let fronts: Vec<Front> = {
+            let s = self.st();
+            // movement: looks with changes that follow each other closely are one stretch
+            for l in s.looks.iter().filter(|l| l.t > from && l.t <= now) {
+                first.get_or_insert(l.t);
+                looks += 1;
+                let changed = l.changed.without(ignore);
+                if changed.is_empty() {
+                    continue;
+                }
+                match runs.last_mut() {
+                    Some((_, end, cells)) if l.t - *end <= HOLE_S => {
+                        *end = l.t;
+                        cells.add(&changed);
+                    }
+                    _ => runs.push((l.t, l.t, changed)),
+                }
+            }
+            s.fronts.iter().filter(|f| f.t <= now).cloned().collect()
+        };
         let mut events: Vec<(f64, String)> = Vec::new();
-        let mut before = s.fronts.iter().rev().find(|f| f.t <= from);
-        for f in s.fronts.iter().filter(|f| f.t > from && f.t <= now) {
+        let mut before = fronts.iter().rev().find(|f| f.t <= from);
+        for f in fronts.iter().filter(|f| f.t > from) {
             // the first one ever seen is where things stood, not something that happened
             let what = match before {
                 Some(b) if b.window == f.window => Some("the title became"),
@@ -255,23 +321,6 @@ impl Watcher {
                 events.push((f.t, format!("{what} {} ({} ago)", name(f), secs(now - f.t))));
             }
             before = Some(f);
-        }
-        // movement: looks with changes that follow each other closely are one stretch
-        let mut runs: Vec<(f64, f64, Cells)> = Vec::new();
-        let (mut first, mut looks) = (None, 0);
-        for l in s.looks.iter().filter(|l| l.t > from && l.t <= now) {
-            first.get_or_insert(l.t);
-            looks += 1;
-            if l.changed.is_empty() {
-                continue;
-            }
-            match runs.last_mut() {
-                Some((_, end, cells)) if l.t - *end <= HOLE_S => {
-                    *end = l.t;
-                    cells.add(&l.changed);
-                }
-                _ => runs.push((l.t, l.t, l.changed.clone())),
-            }
         }
         let moved = runs.len();
         for (a, b, cells) in runs.into_iter().skip(moved.saturating_sub(3)) {
@@ -299,6 +348,16 @@ impl Watcher {
         events.sort_by(|a, b| a.0.total_cmp(&b.0));
         let skip = events.len().saturating_sub(4);
         events.into_iter().skip(skip).map(|e| e.1).collect()
+    }
+
+    /// How many of the 1,296 cells changed in the looks after `t`, outside `ignore`.
+    pub(crate) fn changed_since(&self, t: f64, ignore: &Cells) -> usize {
+        let s = self.st();
+        let mut all = Cells::none();
+        for l in s.looks.iter().rev().take_while(|l| l.t > t) {
+            all.add(&l.changed.without(ignore));
+        }
+        all.span().map_or(0, |(.., n)| n)
     }
 
     /// How many looks the history holds.
@@ -337,9 +396,31 @@ impl Ctx<'_> {
         }
     }
 
+    /// The cells of the watched area that this call's pictures leave out: another app under an
+    /// allow-list, a password manager always. What moves there is not this call's to tell, and does
+    /// not keep its wait going.
+    pub(crate) fn hidden_cells(&self) -> Cells {
+        let area = self.display_rect();
+        let scale = f64::from(LOOK_SIZE.0) / f64::from(area.width().max(1));
+        let high = (f64::from(area.height()) * scale).round().max(1.0) as u32;
+        let blank = Image::solid(LOOK_SIZE.0, high, [255, 255, 255, 255])
+            .with_origin(Point::new(area.left, area.top))
+            .with_scale(scale);
+        let painted = self.hide_private(blank.clone());
+        match (cells::small(&blank), cells::small(&painted)) {
+            (Ok(a), Ok(b)) => cells::changed(&a, &b),
+            // a picture that cannot be compared hides everything
+            _ => Cells::all(),
+        }
+    }
+
     /// The line a long wait adds about what the screen did meanwhile, or nothing.
     pub(crate) fn meanwhile(&self, from: f64) -> String {
-        let story = self.c.live.story(from, self.now(), &|f| self.front_name(f));
+        let hidden = self.hidden_cells();
+        let story = self
+            .c
+            .live
+            .story_but(from, self.now(), &hidden, &|f| self.front_name(f));
         if story.is_empty() {
             String::new()
         } else {
@@ -348,8 +429,9 @@ impl Ctx<'_> {
     }
 
     /// `wait` with `until`: watch here, and come back for one of three things only: what the step
-    /// waits for is there, something unexpected came up (another window, another page), or nothing
-    /// has moved for [`STALL_S`]. Otherwise after `duration`.
+    /// waits for is there, something unexpected came up (another window in front, or a new title
+    /// with a page that changed with it), or nothing has moved for [`STALL_S`]. Otherwise after
+    /// `duration`.
     pub(super) fn run_watch(&self, step: &Args) -> StepResult<StepOut> {
         self.refuse_wait_after_failure()?;
         let until = step.get("until").unwrap_or(&Value::Null);
@@ -385,14 +467,18 @@ impl Ctx<'_> {
         let start = self.now();
         let window = self.fg_root();
         let title = |w: Option<WindowRef>| w.and_then(|w| self.info(w)).map(|i| i.title);
-        let title_at_start = title(window);
+        let mut title_was = title(window);
+        // when the title last changed, while it is not yet known whether the page turned with it
+        let mut new_title_at: Option<f64> = None;
         let mut read_at = start;
+        let mut hidden = Cells::none();
         let why = loop {
             self.check_cancelled()?;
             let now = self.now();
             self.c.live.pump(self.be(), now);
             if now >= read_at {
                 read_at = now + READ_S;
+                hidden = self.hidden_cells();
                 if let Some(look) = self.look(&mut watch)
                     && self.holds(&mut watch, &look, &mut until, false)? == Some(true)
                 {
@@ -410,21 +496,38 @@ impl Ctx<'_> {
                     break format!("something else came to the front ({name})");
                 }
                 let now_title = title(window);
-                if !page_turn_expected && now_title != title_at_start {
-                    // its title only for a call that may read this window
-                    let name = match (window, now_title) {
-                        (Some(w), Some(t)) if self.text_allowed(w) && !t.trim().is_empty() => {
-                            format!(" ({})", py_repr(&t))
-                        }
-                        _ => String::new(),
-                    };
-                    break format!("the window is on another page{name}");
+                if !page_turn_expected && now_title != title_was {
+                    title_was = now_title.clone();
+                    new_title_at = Some(now);
+                }
+                if let Some(at) = new_title_at {
+                    let changed = self.c.live.changed_since(at - 1.0, &hidden) as f64;
+                    if changed >= TURN_SHARE * (COLS * ROWS) as f64 {
+                        // its title only for a call that may read this window
+                        let name = match (window, now_title) {
+                            (Some(w), Some(t)) if self.text_allowed(w) && !t.trim().is_empty() => {
+                                format!(" ({})", py_repr(&t))
+                            }
+                            _ => String::new(),
+                        };
+                        break format!("the window is on another page{name}");
+                    }
+                    if now - at > TURN_S {
+                        // only the title: the story tells it
+                        new_title_at = None;
+                    }
                 }
             }
             if now - start >= d {
                 break format!("{} did not come in {}", until.words(), secs(d));
             }
-            if now - start >= STALL_S && self.c.live.still_for(now).is_some_and(|s| s >= STALL_S) {
+            if now - start >= STALL_S
+                && self
+                    .c
+                    .live
+                    .still_but(now, &hidden)
+                    .is_some_and(|s| s >= STALL_S)
+            {
                 break format!(
                     "nothing on the screen has changed for {}, and {} is not there",
                     secs(STALL_S),

@@ -60,6 +60,10 @@ pub enum InputEvent {
 /// shortcut does (open a tab, copy to the clipboard, paste into a field).
 pub type ChordHook = Arc<dyn Fn(&FakeBackend, &[Key]) + Send + Sync>;
 
+/// Called after each character of `type_text`, so a test can script what the page does with it (a
+/// Tab that moves the focus, a box that hands the focus on when it is full).
+pub type TypeHook = Arc<dyn Fn(&FakeBackend, char) + Send + Sync>;
+
 /// Called after a launch is recorded, so a test can make the launched app's window appear.
 pub type LaunchHook = Arc<dyn Fn(&FakeBackend, &LaunchSpec) + Send + Sync>;
 
@@ -140,6 +144,7 @@ struct State {
     chord_hook: Option<ChordHook>,
     launch_hook: Option<LaunchHook>,
     click_hook: Option<ClickHook>,
+    type_hook: Option<TypeHook>,
     scroll_hook: Option<ScrollHook>,
     perform_hook: Option<PerformHook>,
     /// Hooks that run at the start of an `element_tree` read once their countdown of reads is over.
@@ -287,6 +292,7 @@ impl FakeBackend {
                 chord_hook: None,
                 launch_hook: None,
                 click_hook: None,
+                type_hook: None,
                 scroll_hook: None,
                 perform_hook: None,
                 tree_hooks: Vec::new(),
@@ -740,6 +746,11 @@ impl FakeBackend {
         hook: impl Fn(&FakeBackend, &LaunchSpec) + Send + Sync + 'static,
     ) {
         self.st().launch_hook = Some(Arc::new(hook));
+    }
+
+    /// Script what a typed character does: `hook` runs after each one.
+    pub fn set_type_hook(&self, hook: impl Fn(&FakeBackend, char) + Send + Sync + 'static) {
+        self.st().type_hook = Some(Arc::new(hook));
     }
 
     /// Script what a click does: `hook` runs after each recorded click.
@@ -1810,6 +1821,11 @@ impl Backend for FakeBackend {
                         el.value = Some(v);
                     }
                 }
+            }
+            let hook = s.type_hook.clone();
+            drop(s);
+            if let Some(hook) = hook {
+                hook(self, ch);
             }
         }
         Ok(())

@@ -255,7 +255,9 @@ fn words_before(lines: &[String], value: &str) -> Option<String> {
         }
         if !before.trim().is_empty() {
             let words = label(before)?;
-            let rest = &line[line.to_lowercase().find(&words.to_lowercase())? + words.len()..];
+            // the words are a piece of this line as it stands: no lower case, which can move every
+            // place after a letter that grows when it is made small
+            let rest = &line[line.find(&words)? + words.len()..];
             return (value_on_line(rest, false).as_deref() == Some(value)).then_some(words);
         }
         let above = lines.get(i.checked_sub(1)?)?.trim_end();
@@ -383,7 +385,12 @@ impl Ctx<'_> {
             unreachable!("an object literal")
         };
         self.mark_ours();
-        let (note, _) = self.run(&typed)?;
+        // text from the page: the type step looks at the box again at the moment it types
+        let flag = self.o.from_page.as_ref();
+        let was = flag.swap(true, std::sync::atomic::Ordering::Relaxed);
+        let typed = self.run(&typed);
+        flag.store(was, std::sync::atomic::Ordering::Relaxed);
+        let (note, _) = typed?;
         let how = note.split_once(" chars").map_or("", |(_, h)| h);
         let kept = if name.is_empty() {
             String::new()
@@ -527,6 +534,20 @@ impl Ctx<'_> {
         }
         out.remove("allow_irreversible");
         out.remove("allow_destructive");
+        if action == "type" {
+            // a value that holds \t or \n as text would be read as Tab and Enter in a one-line box
+            let keys = |s: &str| s.contains("\\t") || s.contains("\\n");
+            if let Some(k) = used.iter().find(|k| keys(&k.value)) {
+                if keys(&text_arg(step, "text")) {
+                    return Err(StepError::value(format!(
+                        "{{{}}} holds \\t or \\n as text, and this step asks for those keys too: type \
+                         the value in a step of its own, then send the keys",
+                        k.name
+                    )));
+                }
+                out.insert("literal".into(), Value::Bool(true));
+            }
+        }
         Ok(Some(out))
     }
 
@@ -726,6 +747,16 @@ impl Ctx<'_> {
 mod tests {
     use super::*;
     use crate::backend::Role;
+
+    // GPT review, 2026-12-17: a capital I with a dot grows by one byte in lower case, and the place
+    // found in the lower-case line was used in the line as it stood: a slice past the end.
+    #[test]
+    fn a_letter_that_grows_in_lower_case_does_not_break_the_tip() {
+        let lines = vec!["\u{130}\u{130}\u{130}\u{130}\u{130}\u{130} a b c: 123".to_string()];
+        assert_eq!(words_before(&lines, "123").as_deref(), Some("a b c"));
+        // a value with a control character in it (a backspace, an escape) is no value
+        assert_eq!(tidy("ab\u{8}c"), None);
+    }
 
     fn page(lines: &[(&str, Rect)]) -> Vec<Element> {
         lines

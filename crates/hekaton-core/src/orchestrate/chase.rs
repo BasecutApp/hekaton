@@ -154,6 +154,8 @@ struct Tally {
     said: String,
     fastest: f64,
     ahead: usize,
+    /// What the look under the aimed point cost last time: the press goes out that much later.
+    asked_s: f64,
 }
 
 /// Everything one chase keeps between two looks.
@@ -257,7 +259,11 @@ impl Ctx<'_> {
                 h.keep_off.push((r, e.name.clone()));
             }
             // a control before its label, and of two the inner one
-            let fits = mark.is_none() && !e.offscreen && e.name.to_lowercase().contains(&words);
+            // in the part of the window the step named, when it named one
+            let fits = mark.is_none()
+                && !e.offscreen
+                && area.intersect(&r).is_some()
+                && e.name.to_lowercase().contains(&words);
             if fits
                 && named
                     .as_ref()
@@ -287,13 +293,21 @@ impl Ctx<'_> {
                 keys = false;
             }
             if why.is_none() {
-                let at = e.rect.map_or(area.center(), |r| r.center());
+                // where it is now: the presses took a moment, and it moves
+                let rect = self.fresh(&e).and_then(|n| n.rect).or(e.rect);
+                let at = rect.map_or(area.center(), |r| r.center());
                 mark = Mark::learn(&self.raw(area)?, area, at);
             }
         }
         let why = match (why, mark) {
             (Some(why), _) => why,
             (None, Some(mark)) => self.hunt(step, mark, keys, &mut h, &mut tally)?,
+            // the keyboard presses that went out are told, not hidden behind an error
+            (None, None) if tally.sent > 0 => {
+                "the keyboard got no answer, and nothing distinct is \
+                                               drawn there to follow with the mouse"
+                    .to_string()
+            }
             (None, None) => {
                 return Err(StepError::target(
                     "it does not take the keyboard and nothing distinct is drawn there: take a \
@@ -512,7 +526,7 @@ impl Ctx<'_> {
                 walls.turned(w, path.velocity());
             }
             let speed = path.speed();
-            let lead = self.now() - looked + AHEAD_S[tally.ahead];
+            let lead = self.now() - looked + AHEAD_S[tally.ahead] + tally.asked_s;
             let aim = path
                 .ahead(looked + lead)
                 .map(|p| walls.fold(p))
@@ -523,6 +537,17 @@ impl Ctx<'_> {
                 self.sleep_checked(LOOK_GAP_S)?;
                 continue;
             };
+            // the press goes ahead of the thing, to a point nothing has looked at: a button that came
+            // up since the page was read is stayed off like the others
+            let asked = self.now();
+            if let Some((name, rect, _)) = self.hard_at(p, 0.06) {
+                let around = Rect::from_xywh(p.x - 8, p.y - 8, 16, 16);
+                h.keep_off
+                    .push((rect.filter(|r| !r.is_empty()).unwrap_or(around), name));
+                self.sleep_checked(LOOK_GAP_S)?;
+                continue;
+            }
+            tally.asked_s = (self.now() - asked).min(0.1);
             self.set_last_point(p);
             self.be()
                 .mouse_click(p, MouseButton::Left, 1, &|| self.pointer_guard(p))
@@ -637,7 +662,17 @@ impl Ctx<'_> {
         if let Some(word) = must_not(&control.name) {
             return Err(refusal(&control.name, word));
         }
-        let on = |e: &Element| e.role == control.role && e.name == control.name;
+        // the thing itself, not another one of the same name. Where a program gives it another id
+        // each time it is asked, the place decides.
+        let on = |e: &Element| {
+            e.id == control.id
+                || (e.role == control.role
+                    && e.name == control.name
+                    && matches!(
+                        (e.rect, self.fresh(control).and_then(|c| c.rect).or(control.rect)),
+                        (Some(a), Some(b)) if a.intersect(&b).is_some()
+                    ))
+        };
         let focused = || {
             let now = self.be().focused_element().ok().flatten();
             now.is_some_and(|e| on(&e))

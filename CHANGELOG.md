@@ -5,7 +5,7 @@
 **The live view: Hekaton keeps watching between looks.** A model sees the screen only when it asks: one picture, then nothing until the next call. What happened in between it had to guess, or pay another reply to find out.
 
 - One watcher inside Hekaton now looks at the screen about 20 times a second while a call runs and for 20 seconds after it, and keeps two minutes of history: which parts of the screen changed and for how long, and which window came to the front. The wait for a calm screen, a rule that watches (`loop`) and `chase` write their own looks into the same history, so nothing is looked at twice.
-- It keeps no pictures. A look is a small copy of the screen compared with the one before it; what stays is which of 1,296 cells changed, and the title of the window in front. A title is told only to a call that may read that window. Nothing leaves the computer, no model is asked and nothing is trained.
+- It keeps no pictures. A look is a small copy of the screen compared with the one before it; what stays is which of 1,296 cells changed, and the title of the window in front. A title is told only to a call that may read that window, and what a call's pictures paint over (a password manager always, any other app under `only_apps`) is left out of the story too. Nothing leaves the computer, no model is asked and nothing is trained.
 - It does not look while Hekaton is paused, and it stops by itself when no call has come for 20 seconds. `status` shows how many looks it took and what share of one processor they cost. Where a look is dear (no fast capture, a remote session) it looks less often, so that looking takes at most a tenth of one processor. The watcher thread is on by default on Windows; on macOS it is off until it has run on a real desktop there (`HEKATON_LIVE_VIEW=1` turns it on, `=0` off). Without it the waits below work from their own looks.
 
 **`wait` with `until`: hand the waiting over.** A model that waits for an export, an install or a page that loads used to poll: wait, look, think, wait again.
@@ -14,7 +14,7 @@
 {"action": "wait", "until": "Export complete", "duration": 90}
 ```
 
-- It comes back for one of four things, and says which: what it waits for is there; something else came to the front or the window went to another page; nothing on the screen has changed for 5 seconds, so waiting longer is pointless; or the time is up (30 s unless `duration` says more, 115 s at most).
+- It comes back for one of four things, and says which: what it waits for is there; something else came to the front or the window went to another page (a new title with a page that changed with it; a title that only counts, like `45% - Export`, is progress); nothing on the screen has changed for 5 seconds, so waiting longer is pointless; or the time is up (30 s unless `duration` says more, 115 s at most).
 - The reply adds what the screen did meanwhile in a few words, for example `a part at the bottom has been changing for 12.4 s`, and the usual picture shows the screen as it is now. A plain `wait` of 2 s or more and a `wait_for_text` that ran out add the same line.
 - `until` takes text, `gone_text`, `title` or `number`, as in `loop`.
 
@@ -29,8 +29,18 @@
 ```
 
 - `type`, `fill`, `click_text`, `wait_for_text`, `find_text` and `read_text` take `{name}`. A value stays for 10 minutes and a session keeps 8 names.
-- The value is text from the page that the model may not have read, so it goes only where text is typed into a box or looked for on the page. A step that would use it as an address, an app, a file path, a key or the clipboard is refused. It is never typed into a password field, and a step that uses one loses its `allow_irreversible`: a page cannot name the button that gets pressed past the Send, Buy and Delete check.
+- The value is text from the page that the model may not have read, so it goes only where text is typed into a box or looked for on the page. A step that would use it as an address, an app, a file path, a key or the clipboard is refused. It is never typed into a password field, and a step that uses one loses its `allow_irreversible`: a page cannot name the button that gets pressed past the Send, Buy and Delete check. In every profile a step that uses one never presses a button that cannot be undone, and a value that holds `\t` or `\n` as text is typed as it stands, never as the Tab and Enter keys.
 - Everything that held for `copy_text` still holds: one line of at most 200 characters, a value the replies hide as a secret is refused, and nothing is kept when no value or more than one follows the words.
+
+**Ask first: the person sees a press that is hard to take back before it happens.** With `HEKATON_ASK_FIRST=1` (the owner's setting, for a program that can put a question in front of the person; a call cannot switch it on or off) Hekaton looks at the button at the moment of each press, in every safety profile: a click by place, by text or by number, a click inside a `loop`, Enter or Space on a button that has the focus, Enter in a message box, and Ctrl+Enter.
+
+- It asks for Send, Delete, Buy, Pay, Submit and the like, and for Enroll, Drop, Swap, Withdraw, Register, Confirm and Finish. The question carries the name of the button and its place on the screen, so the program can show which one.
+- A key is checked where the focus is when its turn comes. In `key "tab enter"`, in a repeated Enter and in typed text with an Enter after a Tab, the keys before it may have moved the focus onto such a button: the step then stops, says how far it got, and the key is sent as a step of its own.
+- A program that cannot ask gets a refusal, never a silent press.
+
+**The sign and the pointer stay up for the whole job.** The "AI is driving" sign and the pointer used to go down 1.5 s after a step and come back at the next one, so they flickered while the model thought. They now stay for 10 s after a step, go down sooner when the person goes back to work, and at once after a stop. A program that runs a longer job can say so with `hekaton job start` and `hekaton job end`. The check of a button's name before a click is unchanged.
+
+**A list that keeps pressing one spot without progress is stopped.** From the fourth press of the same spot in one list, Hekaton checks whether the presses do anything: new words, a number that counts, the state of the control, or a change where it matters. Three presses without progress cancel the rest of the list; the reply says why and how many were sent, and brings a fresh picture. The same plan is not sent again until the page has changed. A declared `repeat`, and steps with `expect`, `until` or `when`, are left alone.
 
 **`chase`: press a thing that moves.** A click goes where the last picture showed the thing, and by the time the reply arrives it is somewhere else. A model that keeps clicking where it was wastes many presses on empty ground.
 
@@ -41,7 +51,7 @@
 - The model names the thing once, by a point on it in the last picture or by its words. Hekaton then finds it again many times a second, aims where it will be when the press arrives, and looks after each press whether the thing jumped or vanished, or the page said something new. The reply counts presses sent and presses answered, and quotes the last thing the page said.
 - A control that takes the keyboard is pressed with it, as a person with Tab and Space would: it cannot run away from that. The reply says "with the keyboard" or "with the mouse", so a number from a game about aiming can say how it was reached.
 - It stops by itself: enough presses answered, `until` met, the thing gone for 1.5 s, another window in front, or `timeout` (15 s unless set, 60 at most). Without `repeat` it sends 3 presses and stops if nothing answered. A ball that bounces is aimed at behind the wall it has been seen to turn at.
-- A button that cannot be undone (Delete, Send, Buy, Submit and the like) is never pressed this way, by name or because the thing flies over it, and the person is not asked to approve one inside a chase. The person at the mouse, the stop key and `only_apps` hold for every press, as for a click.
+- A button that cannot be undone (Delete, Send, Buy, Submit and the like) is never pressed this way, by name, because the thing flies over it, or because one came up after the chase began: the point a press goes to is looked at right before each press, and the person is not asked to approve one inside a chase. The person at the mouse, the stop key and `only_apps` hold for every press, as for a click.
 - Nothing is trained and no model is asked while it runs: it compares colours in places, on this computer.
 
 **`copy_text`: type a value the page shows, in the same call as the click that shows it.** A model often spends a whole reply only to copy a code, an order number or a total it was just shown.

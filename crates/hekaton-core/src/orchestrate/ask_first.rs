@@ -50,6 +50,19 @@ static MESSAGE_BOX: LazyLock<Regex> = LazyLock::new(|| {
 /// Longer names are sentences, not buttons.
 const NAME_MAX: usize = 60;
 
+/// A program says where the focus is a moment after a key moved it.
+const FOCUS_MOVES_S: f64 = 0.12;
+
+/// The keys that press what has the focus, by the name the person is shown.
+pub(crate) fn asked_key(combo: &str) -> Option<&'static str> {
+    match combo {
+        "enter" | "return" | "\n" => Some("Enter"),
+        "space" => Some("Space"),
+        "ctrl+enter" | "ctrl+return" | "cmd+enter" | "cmd+return" => Some("Ctrl+Enter"),
+        _ => None,
+    }
+}
+
 /// Is a press on something with this name one to ask about?
 pub(crate) fn risky(name: &str) -> bool {
     let name = name.trim();
@@ -107,20 +120,29 @@ impl Ctx<'_> {
             verb,
             rect,
             self.be().window_at_point(p).ok().flatten(),
+            None,
         )
     }
 
     /// Before Enter, Space or a send shortcut goes to whatever has the focus.
     pub(crate) fn ask_about_keys(&self, combo: &str) -> StepResult<()> {
+        self.ask_about_key(combo, None)
+    }
+
+    /// The same for a key that is not the first thing its step sends. `done` says what went out
+    /// before it. Those keys may have moved the focus ("tab enter"), so it is read again, a moment
+    /// later. A yes would run the whole step again, so nothing is put to the person here: the step
+    /// stops and says how far it got.
+    pub(crate) fn ask_about_key(&self, combo: &str, done: Option<&str>) -> StepResult<()> {
         if !self.o.ask_first {
             return Ok(());
         }
-        let key = match combo {
-            "enter" | "return" | "\n" => "Enter",
-            "space" => "Space",
-            "ctrl+enter" | "ctrl+return" | "cmd+enter" | "cmd+return" => "Ctrl+Enter",
-            _ => return Ok(()),
+        let Some(key) = asked_key(combo) else {
+            return Ok(());
         };
+        if done.is_some() {
+            self.sleep(FOCUS_MOVES_S);
+        }
         let window = self.be().foreground_window().ok().flatten();
         let at = self.be().focused_element().ok().flatten();
         let (name, rect) = at.as_ref().map_or((String::new(), None), |e| {
@@ -135,9 +157,76 @@ impl Ctx<'_> {
             return Ok(());
         }
         if name.is_empty() {
-            return self.ask(key, "Press", rect, window);
+            return self.ask(key, "Press", rect, window, done);
         }
-        self.ask(&name, &format!("Press {key} in"), rect, window)
+        self.ask(&name, &format!("Press {key} in"), rect, window, done)
+    }
+
+    /// Type `text`. With ask-first on, an Enter that comes after a Tab or another Enter is asked
+    /// about where the focus is by then: the look before the step saw the box the text began in.
+    pub(crate) fn type_asking(&self, text: &str) -> StepResult<&'static str> {
+        let moved = |s: &str| s.contains(['\t', '\n']);
+        let late = |i: usize| moved(&text[..i]);
+        if !self.o.ask_first || !text.match_indices('\n').any(|(i, _)| late(i)) {
+            return self.type_text(text);
+        }
+        let (mut out, mut start) = ("", 0);
+        for (i, _) in text.match_indices('\n') {
+            if !late(i) {
+                continue;
+            }
+            if i > start {
+                out = self.type_text(&text[start..i])?;
+                start = i;
+            }
+            let done = format!("typed {} characters", text[..i].chars().count());
+            self.ask_about_key("enter", Some(&done))?;
+        }
+        if start < text.len() {
+            out = self.type_text(&text[start..])?;
+        }
+        Ok(out)
+    }
+
+    /// What has the focus, after waking a browser that has not started to describe its page: asleep,
+    /// it answers with the page itself, whatever box the cursor is in.
+    pub(crate) fn focus_awake(&self) -> Option<Element> {
+        let read = || self.be().focused_element().ok().flatten();
+        let now = read();
+        if now.as_ref().is_some_and(|e| !asleep(e)) {
+            return now;
+        }
+        let Some(w) = self.fg_root() else {
+            return now;
+        };
+        if !self.is_browser(w) || !self.c.mem().woken.insert(w) {
+            return now;
+        }
+        let _ = self.do_snapshot(Some(&w.spec()), 1, "", false, true, true);
+        self.poll(|| read().filter(|e| !asleep(e)), 0.4, 0.03)
+            .0
+            .or_else(read)
+    }
+
+    /// What a press at `p` would do that cannot be taken back: the thing there or the button around
+    /// it, its place, and the word that says so. For the steps that never press such a thing.
+    pub(crate) fn hard_at(
+        &self,
+        p: Point,
+        wait: f64,
+    ) -> Option<(String, Option<Rect>, &'static str)> {
+        let hit = self
+            .be()
+            .element_at(p, 3, super::secs(wait))
+            .ok()
+            .flatten()?;
+        std::iter::once(&hit.element)
+            .chain(hit.ancestors.iter().filter(|e| pressable(&e.role)))
+            .find_map(|e| {
+                let word = super::guard::irreversible_word(&e.name)
+                    .or_else(|| risky(&e.name).then_some("it cannot be undone"))?;
+                Some((e.name.trim().to_string(), e.rect, word))
+            })
     }
 
     /// The risky thing at a point: what is there, or the button around it (the point is often on the
@@ -193,6 +282,7 @@ impl Ctx<'_> {
         verb: &str,
         rect: Option<Rect>,
         window: Option<crate::backend::WindowRef>,
+        done: Option<&str>,
     ) -> StepResult<()> {
         let reason = format!(
             "refused: {} is hard to take back, so the person is asked first; nothing was pressed",
@@ -210,6 +300,13 @@ impl Ctx<'_> {
         }
         if self.o.approval.granted.as_deref() == Some(need.key().as_str()) {
             return Ok(());
+        }
+        if let Some(done) = done {
+            return Err(StepError::target(format!(
+                "{done}; then stopped: {} is hard to take back, so the person is asked first. Send \
+                 the next key as a step of its own",
+                py_repr(name)
+            )));
         }
         if self.o.approval.active() {
             self.o.approval.note(need);
@@ -418,6 +515,106 @@ mod tests {
         );
         assert!(free.ok, "{free:?}");
         assert_eq!(clicks(&kit), 1);
+    }
+
+    fn enters(kit: &Kit) -> usize {
+        let enter = InputEvent::KeyDown(crate::keys::Key::Enter);
+        kit.fake.events().iter().filter(|e| **e == enter).count()
+    }
+
+    fn button(name: &str) -> Element {
+        Element::new("f", Role::Button, name).at(Rect::new(20, 20, 60, 40))
+    }
+
+    // Both outside reviews, 2026-12-17: "tab enter" was looked at as a whole before the first key, so
+    // Enter was checked against the box the Tab then left.
+    #[test]
+    fn a_key_is_asked_about_where_the_keys_before_it_left_the_focus() {
+        let kit = kit("open");
+        kit.fake
+            .set_focused(Some(Element::new("s", Role::Edit, "Search")));
+        kit.fake.set_chord_hook(|f, keys| {
+            if keys == [crate::keys::Key::Tab] {
+                f.set_focused(Some(button("Enroll")));
+            }
+        });
+        let out = call(
+            &kit,
+            json!({"action": "key", "text": "tab enter", "approvable": "card"}),
+        );
+        assert!(!out.ok, "{out:?}");
+        let said = out.error.clone().unwrap_or_default();
+        assert!(
+            said.contains("pressed tab; then stopped: 'Enroll' is hard to take back"),
+            "{said}"
+        );
+        assert_eq!(enters(&kit), 0);
+        // nothing is put to the person for half a step: a yes would press Tab again
+        assert!(out.offer.is_none(), "{out:?}");
+        // Enter by itself is the question it always was
+        let alone = call(
+            &kit,
+            json!({"action": "key", "text": "enter", "approvable": "card"}),
+        );
+        assert!(alone.offer.is_some_and(|o| o.name == "Enroll"));
+        assert_eq!(enters(&kit), 0);
+    }
+
+    #[test]
+    fn a_repeated_enter_is_asked_about_again_when_the_first_brought_up_a_question() {
+        let kit = kit("open");
+        kit.fake.set_focused(Some(button("Continue")));
+        kit.fake.set_chord_hook(|f, keys| {
+            if keys == [crate::keys::Key::Enter] {
+                f.set_focused(Some(button("Confirm")));
+            }
+        });
+        let out = call(
+            &kit,
+            json!({"action": "key", "text": "enter", "repeat": 3, "approvable": "card"}),
+        );
+        let said = out.error.clone().unwrap_or_default();
+        assert!(
+            said.contains("pressed enter 1 of 3 times; then stopped: 'Confirm'"),
+            "{said}"
+        );
+        assert_eq!(enters(&kit), 1);
+    }
+
+    #[test]
+    fn an_enter_typed_after_a_tab_is_asked_about_where_the_tab_went() {
+        let kit = kit("open");
+        kit.fake
+            .set_focused(Some(Element::new("s", Role::Edit, "Search")));
+        // a Tab inside typed text goes out as the key
+        kit.fake.set_chord_hook(|f, keys| {
+            if keys == [crate::keys::Key::Tab] {
+                f.set_focused(Some(button("Enroll")));
+            }
+        });
+        let out = call(
+            &kit,
+            json!({"action": "type", "text": "cats\tgo\n", "approvable": "card"}),
+        );
+        let said = out.error.clone().unwrap_or_default();
+        assert!(
+            said.contains("typed 7 characters; then stopped: 'Enroll'"),
+            "{said}"
+        );
+        assert_eq!(kit.fake.typed_text().replace('\t', ""), "catsgo");
+        assert_eq!(enters(&kit), 0);
+        // a Tab that lands in a plain box changes nothing: user, Tab, password, Enter
+        let kit = self::kit("open");
+        kit.fake
+            .set_focused(Some(Element::new("u", Role::Edit, "Username")));
+        kit.fake.set_chord_hook(|f, keys| {
+            if keys == [crate::keys::Key::Tab] {
+                f.set_focused(Some(Element::new("p", Role::Edit, "Password")));
+            }
+        });
+        let out = call(&kit, json!({"action": "type", "text": "demo\tpw\n"}));
+        assert!(out.ok, "{out:?}");
+        assert_eq!(kit.fake.typed_text().replace(['\t', '\n'], ""), "demopw");
     }
 
     #[test]

@@ -599,3 +599,118 @@ fn a_rule_takes_a_kept_value_in_its_steps_not_in_what_it_waits_for() {
         .unwrap();
     assert_eq!(kit.fake.typed_text(), "1001");
 }
+
+// ---- what the two outside reviews found, 2026-12-17 ----
+
+fn one_line_box(kit: &Kit, w: WindowRef, lines: &[&str]) {
+    let mut code = edit("code", "Code", 5, "");
+    code.native_role = "AXTextField".into();
+    code.focused = true;
+    let mut root = Element::new("root", Role::Window, "Shop");
+    for (i, t) in lines.iter().enumerate() {
+        root = root.with_child(line(&format!("t{i}"), t, i as i32));
+    }
+    kit.fake.set_tree(w, root.with_child(code.clone()));
+    kit.fake.set_focused(Some(code));
+}
+
+// A value that holds backslash-t and backslash-n as text is typed as it stands: in a one-line box
+// those two letters would otherwise be read as Tab and Enter, and the page would press keys.
+#[test]
+fn a_kept_value_never_turns_into_tab_or_enter() {
+    let (kit, w) = shop(&[]);
+    one_line_box(&kit, w, &["Part code: a\\tb\\n"]);
+    keep(&kit, "part code", "p");
+    // six characters: typed key by key, so the fake box that never shows them is not typed twice
+    kit.step(json!({"action": "type", "text": "{p}"})).unwrap();
+    assert_eq!(kit.fake.typed_text(), "a\\tb\\n");
+    // and a step that wants those keys as well is told to send them apart
+    let e = refused_more(&kit, json!({"action": "type", "text": "{p}\\n"}));
+    assert!(e.contains("asks for those keys too"), "{e}");
+    assert_eq!(kit.fake.typed_text(), "a\\tb\\n");
+}
+
+/// The error of a step that must type nothing more.
+fn refused_more(kit: &Kit, step: Value) -> String {
+    copy(kit, step).unwrap_err().message().to_string()
+}
+
+fn clicks(kit: &Kit) -> usize {
+    let click = |e: &InputEvent| matches!(e, InputEvent::Click { .. });
+    kit.fake.events().iter().filter(|e| click(e)).count()
+}
+
+// In the open profile nothing else stands between a line on the page and a button.
+#[test]
+fn a_kept_value_does_not_choose_a_button_that_cannot_be_undone() {
+    let (kit, w) = shop(&["Next: Delete account"]);
+    keep(&kit, "next", "b");
+    let mut del =
+        Element::new("del", Role::Button, "Delete account").at(Rect::from_xywh(20, 100, 120, 20));
+    del.affordances.push(Affordance::Invoke);
+    kit.fake.set_tree(
+        w,
+        Element::new("root", Role::Window, "Shop").with_child(del),
+    );
+    let e = refused_more(&kit, json!({"action": "click_text", "text": "{b}"}));
+    assert!(
+        e.contains("a value read from the page led to 'Delete account'"),
+        "{e}"
+    );
+    assert_eq!(clicks(&kit), 0);
+    // written out by the model it is a click like any other
+    kit.step(json!({"action": "click_text", "text": "Delete account"}))
+        .unwrap();
+    assert_eq!(clicks(&kit), 1);
+}
+
+// The box was looked at when it was found; the page may have made it a password field by the time
+// the value goes in.
+#[test]
+fn a_box_that_became_a_password_field_while_waiting_gets_nothing() {
+    let (kit, w) = shop(&["Order number: 1001"]);
+    let old = page(&["Order number: 1001"]);
+    let mut root = Element::new("root", Role::Window, "Shop");
+    for c in old.children.into_iter().filter(|c| c.id.0 != "code") {
+        root = root.with_child(c);
+    }
+    kit.fake
+        .set_tree(w, root.clone().with_child(edit("code", "Code", 5, "old")));
+    // the page turns it at the select-all that comes before the typing
+    kit.fake.set_chord_hook(move |f, _| {
+        let mut secret = edit("code", "Code", 5, "");
+        secret.password = true;
+        secret.focused = true;
+        f.set_tree(w, root.clone().with_child(secret.clone()));
+        f.set_focused(Some(secret));
+    });
+    let e = refused(
+        &kit,
+        json!({"action": "copy_text", "text": "order number", "into": "Code"}),
+    );
+    assert!(e.contains("password field"), "{e}");
+}
+
+// A box that hands the focus on when it is full: the rest of a value from the page does not follow
+// it into a password field.
+#[test]
+fn a_kept_value_stops_when_the_focus_moves_into_a_password_field() {
+    let (kit, w) = shop(&["Order number: ABCDEFGH"]);
+    let mut pin = edit("pin", "Pin", 9, "");
+    pin.password = true;
+    kit.fake
+        .set_tree(w, page(&["Order number: ABCDEFGH"]).with_child(pin.clone()));
+    keep(&kit, "order number", "o");
+    kit.fake.set_focused(Some(field(&kit, "code")));
+    kit.fake.set_type_hook(move |f, ch| {
+        if ch == 'C' {
+            f.set_focused(Some(pin.clone()));
+        }
+    });
+    let e = refused_more(&kit, json!({"action": "type", "text": "{o}"}));
+    assert!(
+        e.contains("the focus went to the password field 'Pin'"),
+        "{e}"
+    );
+    assert_eq!(kit.fake.typed_text(), "ABC");
+}

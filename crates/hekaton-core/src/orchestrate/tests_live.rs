@@ -160,6 +160,52 @@ fn the_wait_for_a_calm_screen_writes_its_looks_into_the_history() {
     // and nothing of the watcher's own was needed for that
     assert_eq!(kit.computer.live.cost().0, 0);
     assert_eq!(kit.computer.status()["live_view"]["looks"], 0);
+    // a look of the watcher's own goes on from there: both are pictures of one size
+    let later = kit.clock.now().as_secs_f64() + 0.1;
+    kit.computer.live.pump(&*kit.fake, later);
+    assert_eq!(kit.computer.live.kept(), kept + 1);
+    assert!(kit.computer.live.still_for(later).is_some());
+}
+
+// Gemini review, 2026-12-17: looks further apart than 0.3 s (a slow capture, a long read of the page)
+// never added up to a standstill, so the wait ran its whole time.
+#[test]
+fn a_standstill_is_noticed_when_the_looks_come_slowly() {
+    let live = Watcher::default();
+    live.begin(0.0, AREA);
+    for n in 0..=15 {
+        live.note(f64::from(n) * 0.4, AREA, &boxed(50, 50));
+    }
+    let still = live.still_for(6.1).unwrap();
+    assert!(still >= 6.0, "{still}");
+    // a change is where it ends, and two seconds without a look are too many
+    live.note(6.4, AREA, &boxed(90, 50));
+    live.note(6.8, AREA, &boxed(90, 50));
+    let still = live.still_for(6.9).unwrap();
+    assert!((0.4..=0.6).contains(&still), "{still}");
+    live.note(8.9, AREA, &boxed(90, 50));
+    let still = live.still_for(9.0).unwrap();
+    assert!(still < 0.2, "{still}");
+}
+
+// A look that began earlier may report what is in front later than a newer one.
+#[test]
+fn what_came_to_the_front_stays_in_order() {
+    let live = Watcher::default();
+    live.begin(0.0, AREA);
+    live.front(1.0, Some(WindowRef::from_raw(1)), "Report");
+    live.front(10.05, Some(WindowRef::from_raw(2)), "Save as");
+    live.front(10.0, Some(WindowRef::from_raw(3)), "Done");
+    let story = live.story(5.0, 11.0, &names);
+    assert_eq!(story.len(), 2, "{story:?}");
+    assert!(
+        story[0].starts_with("to the front came 'Save as'"),
+        "{story:?}"
+    );
+    assert!(
+        story[1].starts_with("to the front came 'Done'"),
+        "{story:?}"
+    );
 }
 
 #[test]
@@ -234,6 +280,53 @@ fn a_watching_wait_sends_no_input_and_raises_nothing() {
         json!({"action": "wait", "until": "Export complete", "timeout": 4}),
     );
     assert!(text.contains("did not come in 4 s"), "{text}");
+}
+
+/// A screen that looks different all over.
+fn other_page() -> Image {
+    let mut px = textured(W as u32, H as u32).rgba().to_vec();
+    px.iter_mut().for_each(|v| *v = v.wrapping_add(90));
+    Image::new(W as u32, H as u32, px).unwrap()
+}
+
+// "45% - Export" in the title is progress, not another page: the wait goes on and the story tells it.
+#[test]
+fn a_title_that_only_counts_is_no_surprise() {
+    let mut kit = Kit::new();
+    let w = kit.front("0% - Export", "app.exe", 7);
+    page(&kit.fake, w, &["Exporting"]);
+    alive(&mut kit, move |f, ms| {
+        f.set_screen(boxed((ms / 20 % 250) as i32, 100));
+        f.set_window_title(w, &format!("{}% - Export", (ms / 1000).min(100)));
+        if ms > 4000 {
+            page(f, w, &["Export complete"]);
+        }
+    });
+    let t0 = kit.clock.now();
+    let text = said(
+        &kit,
+        json!({"action": "wait", "until": "Export complete", "duration": 60}),
+    );
+    assert!(
+        text.contains("back because text 'Export complete' is there"),
+        "{text}"
+    );
+    assert!((kit.clock.now() - t0).as_secs_f64() > 3.9, "{text}");
+    assert!(text.contains("the title became"), "{text}");
+}
+
+// A loop that asks every millisecond gets a look every forty, whether the last one worked or not.
+#[test]
+fn a_loop_that_asks_all_the_time_gets_a_look_every_forty_milliseconds() {
+    let kit = Kit::new();
+    kit.front("App", "app.exe", 7);
+    let live = &kit.computer.live;
+    live.begin(0.0, AREA);
+    for ms in 0..100 {
+        live.pump(&*kit.fake, f64::from(ms) / 1000.0);
+    }
+    // 100 ms of asking every millisecond: 3 looks (at 0, 40 and 80 ms)
+    assert_eq!(live.cost().0, 3);
 }
 
 /// A page that works for `busy_ms`, then shows `then`.
@@ -327,12 +420,13 @@ fn a_watching_wait_comes_back_for_a_surprise() {
         "{text}"
     );
     assert!((kit.clock.now() - t0).as_secs_f64() < 3.0, "{text}");
-    // the window turns to another page
+    // the window turns to another page: a new title, and the page changes with it
     let (mut kit, w2) = working(100_000, "");
     let _ = w;
     alive(&mut kit, move |f, ms| {
         if ms > 1000 {
             f.set_window_title(w2, "Sign in - App");
+            f.set_screen(other_page());
         }
     });
     let text = said(
@@ -348,6 +442,7 @@ fn a_watching_wait_comes_back_for_a_surprise() {
     alive(&mut kit, move |f, ms| {
         if ms > 1000 {
             f.set_window_title(w3, "Sign in - App");
+            f.set_screen(other_page());
         }
     });
     let step =
@@ -444,4 +539,36 @@ fn cost_of_a_look_and_of_a_search() {
         "COST one search of a 2560x1440 picture in {:.2} ms ({hits} of 20 found it)",
         began.elapsed().as_secs_f64() * 1000.0 / 20.0
     );
+}
+
+// GPT review, 2026-12-17: what the pictures paint over (a password manager always, any other app
+// under an allow-list) was still told: where it moved, and when.
+#[test]
+fn what_the_pictures_hide_is_not_told_in_the_story_either() {
+    let kit = Kit::new();
+    kit.front("App", "app.exe", 7);
+    kit.window(
+        "Vault",
+        "1password.exe",
+        11,
+        Rect::from_xywh(0, 120, 70, 60),
+    );
+    let live = &kit.computer.live;
+    live.begin(0.0, AREA);
+    // something blinks inside the vault for two seconds
+    looks(live, 0.0, 2.0, |t| (4 + ((t * 20.0) as i32 % 2) * 12, 128));
+    kit.clock.advance(Duration::from_secs(2));
+    let ctx = kit.ctx(json!({}));
+    let told = ctx.meanwhile(0.0);
+    assert!(!told.contains("a part"), "{told}");
+    assert!(live.story(0.0, 2.0, &names)[0].starts_with("a part at the bottom left"));
+    // and the rest of the screen stands still, whatever the vault does
+    let still = live.still_but(1.99, &ctx.hidden_cells());
+    assert!(still.is_some_and(|s| s > 1.5), "{still:?}");
+    assert!(live.still_for(1.99).is_some_and(|s| s < 0.2));
+    // the same blinking where the call may look is told
+    looks(live, 2.0, 4.0, |t| (200 + ((t * 20.0) as i32 % 2) * 12, 20));
+    kit.clock.advance(Duration::from_secs(2));
+    let told = kit.ctx(json!({})).meanwhile(2.0);
+    assert!(told.contains("a part at the top right"), "{told}");
 }

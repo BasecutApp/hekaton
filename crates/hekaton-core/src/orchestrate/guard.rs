@@ -996,6 +996,16 @@ impl Ctx<'_> {
     /// keystroke; a person double-checks the label before hitting Buy, so the tool does too. Python
     /// `_check_irreversible`.
     pub(crate) fn check_irreversible(&self, p: Point, args: &Args) -> StepResult<()> {
+        // in every profile: the page does not choose a press that cannot be taken back
+        if self.uses_page_text()
+            && let Some((name, _, word)) = self.hard_at(p, 0.35)
+        {
+            return Err(StepError::permission(format!(
+                "refused: a value read from the page led to {} ({word}); nothing was pressed. Write \
+                 the name out in the step yourself",
+                py_repr(&name)
+            )));
+        }
         self.ask_about_press(p, args, None)?;
         // strict: the model's own flag is not the owner's approval. 2026-10-29: nor is it on a call
         // that can ask the person (there the flag turns into the question), nor while a recent reply
