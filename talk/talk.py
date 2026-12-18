@@ -16,12 +16,13 @@ import argparse, json, os, queue, re, secrets, socketserver, subprocess, sys, th
 from pathlib import Path
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy's maths threads hold 740 MB Talk never needs
 import numpy as np
-import brains, wake
+import brains, notes, wake
 from crew import Crew
 
 RATE, HOME, HEKATON, QUIET = 16000, Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk", brains.HEKATON, brains.QUIET
 BROWSERS = "brave.exe,chrome.exe,msedge.exe,firefox.exe"
 CFG = {"brain": "sonnet", "pace": "normal", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "wake": True}
+SHOW = re.compile(r"\b(show me|where (do|can|would|should) i|how (do|can|would|should) i|walk me through|guide me|point (me|out)|i need help (on|with|finding)|help me find)\b", re.I)  # the person wants to be shown, not to have it done
 TERMS = re.compile(r"\W*(?:(?:and|so|now|then|okay|ok)\W+)*(?:the (?:second|moment|minute|instant)|as soon as|when|whenever|once|if|every time|each time)\b", re.I)  # an order with a condition: only the whole of it is safe to act on
 CLOSING = re.compile(r"\b(save|send|submit|post|book|order|delete|close) (it|that|this|them)\b.{0,24}$|\b(that's it|that is it|that's all|go ahead|thank you|thanks)$", re.I)
 GO = re.compile(r"^\W*(?:hekaton\W+)?(?:resume|go on|continue|keep going|carry on)\b[\s,.!]*(?:and|but)?\s*", re.I)
@@ -197,7 +198,7 @@ class App:
     """What the bar's buttons, the voice and the model all talk to."""
     def __init__(self, a, log):
         self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.reply, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, queue.Queue(), secrets.token_hex(16)
-        self.file = HOME / "settings.json"; self.t0 = time.time(); self.gate = threading.Lock(); self.asleep, self.spotter, self.heard_at = False, None, time.time()
+        self.file = HOME / "settings.json"; self.planned = self.job_app = ""; self.showing = False; self.t0 = time.time(); self.gate = threading.Lock(); self.asleep, self.spotter, self.heard_at = False, None, time.time()
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
             if getattr(a, k) is not None: self.cfg[k] = getattr(a, k)
@@ -236,12 +237,16 @@ class App:
     def show(self, kind, v):
         if kind == "acts": self.acts += 1; self.acted = True
         if kind == "says": v = re.sub(r"[*`]+|^#+ ", "", v)  # the bar shows plain words, not Markdown
+        if kind == "learned": return self.learn(v)
+        if kind == "plan": self.planned = v
+        elif kind in ("says", "heard", "idle"): self.planned = ""
         if kind not in ("loud", "partial", "idle", "writing"): self.log(kind, plain(v) if kind == "acts" else v)
         b = self.bar
         if not b: return
         if kind == "loud": return b.put("loud", v)
         if kind in ("partial", "heard"): self.words = v; self.doing = "" if kind == "heard" else self.doing; b.put("caption", (v, self.sub(), True)); b.put("state", "listening")
         elif kind == "doing": self.doing = brief(v, 14); b.put("state", "working"); self.crew.busy or b.put("caption", (self.doing, ""))
+        elif kind == "plan": self.doing = brief(v, 14); b.put("plan", v); b.put("state", "working"); self.crew.busy or b.put("caption", (self.doing, ""))  # what it is about to do and why, one short sentence (hk-think), shown as the doing line (hk-look)
         elif kind == "acts":  # the model's sentence stays as the line while the steps under it change
             self.doing = brief(doing_of(v), 14) or self.doing; b.put("state", "working"); v[0].get("action") == "hands" or self.crew.busy or b.put("caption", (self.doing, plain(v)) if self.doing else (plain(v), ""))
         elif kind == "writing": b.put("caption", (f"Writing it, {v} lines so far", ""))
@@ -255,6 +260,7 @@ class App:
 
     # what the bridge asks
     def asked(self, q):
+        if "showing" in q: return {"showing": self.showing}
         if "remember" in q: self.cfg["memory"] = (self.cfg["memory"] + "\n" + q["remember"]).strip()[-2000:]; self.save(); return {}
         if "mark" in q:
             self.marked += 1; self.log("mark", str(q["mark"])); back = queue.Queue(); self.put("mark", (q["mark"], back))
@@ -336,8 +342,32 @@ class App:
         if self.stopped: self.go(); text = f"I stopped you earlier. {text}"
         self.show("heard", text); self.glance(); self.tell("[finished] The whole request was: " + text)
 
+    def learn(self, lines):
+        """Lessons the model wrote at the end of a job, kept for the program it worked in."""
+        where, home = notes.front_app() or self.job_app, self.notes_home()
+        if where and home: notes.add(home, where, lines)
+        self.log("learned", f"{where or 'no app'}: {' | '.join(lines)}")
+
+    def notes_home(self): return getattr(self.a, "notes", None) or (None if self.a.fresh else HOME)
+
+    def with_notes(self, text):
+        """At the start of a job, what the model learned before about the program in front or the one the request names."""
+        if self.working or not self.notes_home(): return text
+        self.job_app = notes.front_app() or self.job_app; got = notes.for_job(self.notes_home(), text, self.job_app)
+        if got: self.log("notes", f"{len(got)} characters for {self.job_app or 'the named app'}")
+        return f"{got}\n\n{text}" if got else text
+
+    def show_mode(self, text):
+        """Show or do: a request to be shown where something is gets marks and no clicks, for the whole job."""
+        words = re.sub(r"^\[\w+\]\s*(The whole request was:\s*)?", "", text)
+        new = not self.working
+        if SHOW.search(words) and not self.showing: self.showing = True; self.log("mode", "show"); self.put("mode", "show")
+        elif new and self.showing and not SHOW.search(words): self.showing = False; self.log("mode", "do"); self.put("mode", "do")
+        return "[show mode] " + text if self.showing else text
+
     def tell(self, text):
         if not self.stopped and self.brain and not self.brain.busy: self.hekaton("resume")  # a new request: Hekaton may act again after the person used the mouse in between
+        text = self.with_notes(self.show_mode(text))
         if self.bar: self.bar.put("clear", 5)  # a mark made while this was still being said stays
         if self.crew.hands: self.crew.tell(text); text += " (Your hands heard this too.)"
         if self.brain and self.brain.gone: self.later = text; return self.restart()  # its session ended: start a new one and give it these words
@@ -389,7 +419,7 @@ def main():
     p.add_argument("--from-ear", action="store_true", help="opened by Hekaton's ear: close, rather than hide, when sent away or quiet"); p.add_argument("--say", help="the first request, said before Talk opened")
     p.add_argument("--mic"); p.add_argument("--ear", choices=["auto", "gpu", "cpu"], help="where speech is read"); p.add_argument("--pause", type=float, default=1.6, help="seconds of silence that mean you are done (0.7 after words like 'save it')")
     p.add_argument("--mode", default="live", choices=["live", "wait"], help="wait: start only when you have finished"); p.add_argument("--no-bar", action="store_true"); p.add_argument("--film", action="store_true", help="let screen recordings show the bar and the marks")
-    t = p.add_argument_group("for tests"); t.add_argument("--wav"); t.add_argument("--scene"); t.add_argument("--at", help="x,y,scale of the bar"); t.add_argument("--browser", help="program and options the hands open pages with, split by |"); t.add_argument("--record", help="write what the bar shows to this file, for replay.py"); t.add_argument("--hands"); t.add_argument("--work", default=str(HOME / "work")); t.add_argument("--hold", type=float, default=0); t.add_argument("--hold-for", dest="hold_for", type=float, default=3); t.add_argument("--fresh", action="store_true", help="ignore and do not change saved settings"); t.add_argument("--no-mic", action="store_true")
+    t = p.add_argument_group("for tests"); t.add_argument("--wav"); t.add_argument("--scene"); t.add_argument("--at", help="x,y,scale of the bar"); t.add_argument("--browser", help="program and options the hands open pages with, split by |"); t.add_argument("--record", help="write what the bar shows to this file, for replay.py"); t.add_argument("--hands"); t.add_argument("--work", default=str(HOME / "work")); t.add_argument("--hold", type=float, default=0); t.add_argument("--hold-for", dest="hold_for", type=float, default=3); t.add_argument("--fresh", action="store_true", help="ignore and do not change saved settings"); t.add_argument("--no-mic", action="store_true"); t.add_argument("--notes", help="read app notes from this folder instead")
     a = p.parse_args(); HOME.mkdir(parents=True, exist_ok=True); t0 = time.time()
     if sys.stdout is None: sys.stdout = sys.stderr = open(HOME / "talk.log", "w", encoding="utf-8", buffering=1)
     log = lambda k, s: print(f"{time.time() - t0:7.2f}  {k:6} {s}", flush=True); app = App(a, log); name = None

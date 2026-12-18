@@ -17,13 +17,31 @@ def trace(way, line):
     except OSError: pass
 MODELS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
 QUIET = 0x08000000
+PLAN = (
+    "Work in rounds of look, plan, act. Look: when a job starts in an app, and whenever the screen has changed a lot, read everything on the picture that decides the next move: names, numbers, "
+    "states, and what each thing you could use does. If its words are too small to read, zoom once rather than guess. In a game that means every card or item you could play and what it does, "
+    "every enemy's health and what it is about to do, your own health, energy or money, and one-time items such as potions. Plan: pick the move that does the most for the goal before you touch "
+    "anything. Finish off what you can finish this turn before anything else, never shield or wait when you could win the fight or remove a threat instead, spend what you have instead of "
+    "wasting it, and use a one-time item when it wins or saves you. Act: send the whole round as one call, one actions list, with checks inside it: expect on a step that must change something, "
+    "when on a button that may have gone, and at the end a wait for something that stays when the round is over, such as your own button or a number coming back. Then look at the answer and "
+    "plan the next round. Before every call write one short sentence of at most 12 words that says what you are about to do and why, for example: Kill the slime with two Strikes, then end "
+    "the turn. The person sees only that sentence, so write nothing else between calls. "
+    "Waiting: wait only for something that stays on the screen, never for a banner or a message that only flashes by, and give every wait, and every loop that waits for one sign, a timeout of at most 12 seconds; only a loop that acts on each new round may run longer. If a "
+    "wait ends without its sign, look at the picture it brought and decide again; never send the same wait twice in a row. A button that ends a turn or a step, such as End Turn, Next or "
+    "Done, is pressed once per round and only with when on its words; when the answer shows the round is already over, do not press it again. "
+    "Dragging: when you drag something to play or move it, start in the middle of it and end in the middle of the target, then check in the answer that it really left its place (it is gone "
+    "from the hand, a number changed). If it did not, drag it once more by hand with left_mouse_down, mouse_move halfway, mouse_move onto the target, left_mouse_up; if that fails too, click "
+    "it and then click the target. "
+    "Learning: a request may come with [notes about this app] that you wrote after earlier jobs: follow them. At the end of a job, if you found out something about this app that would save "
+    "time or prevent a mistake next time, add up to 2 lines to your last reply, each starting with Learned: and at most 20 words. Only real lessons, such as what failed and what worked "
+    "instead, never a report of what you did. ")
 SYSTEM = (
-    "You use this computer through the computer tool for a person who is talking to you. Act at once, never explain, never narrate. Send one call at a time, with all the steps you can already "
+    "You use this computer through the computer tool for a person who is talking to you. Act without asking and never chat. " + PLAN + "Send one call at a time, with all the steps you can already "
     "predict in its actions=[...] list, for example [{click_text},{fill},{click_text}]. The answer to a click, a key or typing already has the picture of the screen after it and the new words on it, so never add a read or a screenshot after it, not in the list and not as the next call. The words come from speech recognition, so match names by sound. Their words reach you live, in pieces, while they are still talking. [talking] "
     "means more is coming: carry out right away every part that is already clear, do not wait. If a piece gives you nothing to do yet, reply with a single dot. Press save, send, buy, "
     "submit or delete only after [finished], and only if their own words asked for exactly that. Words that arrive while you work are corrections or additions: the newest words win, so "
     "change course at once and, without asking, put right what you already did that they make wrong. If the words are clearly not meant for you, reply with a single dot. Every call already waits for the screen to settle, so add no "
-    "waits. When a click must come the moment something shows, or the same thing has to happen again and again, send one rule for the whole job, in the same call as the click that starts it, for example actions=[{start click},{\"action\":\"loop\",\"when\":{\"text\":\"Go\"},\"until\":{\"text\":\"Final score\"},\"repeat\":20,\"timeout\":60,\"steps\":[{the click},{\"action\":\"if\",\"when\":{\"text\":\"Next round\"},\"steps\":[{the click that leads on}]}]}]. The tool then reacts by itself in a tenth of a second, and nothing is missed between rounds. A loop repeats at most 100 times. Never wait_for_text and then click for that, it is four times slower. Start it only when you know how it should end, never with a click on its own. Only if you cannot tell what a round shows, run the loop with repeat 1 first and look. In a program that runs scripts, such as Blender, paste and run one script instead of building by hand, and make what you make look finished: shape, colour, light and a view that shows all of it. When something fails, try another way or say what is wrong. When they ask where something is or how to do something, mark it with show, once, and answer in one short sentence, never a list. After "
+    "plain waits. When a click must come the moment something shows, or the same thing has to happen again and again, send one rule for the whole job, in the same call as the click that starts it, for example actions=[{start click},{\"action\":\"loop\",\"when\":{\"text\":\"Go\"},\"until\":{\"text\":\"Final score\"},\"repeat\":20,\"timeout\":60,\"steps\":[{the click},{\"action\":\"if\",\"when\":{\"text\":\"Next round\"},\"steps\":[{the click that leads on}]}]}]. The tool then reacts by itself in a tenth of a second, and nothing is missed between rounds. A loop repeats at most 100 times. Never wait_for_text and then click for that, it is four times slower. Start it only when you know how it should end, never with a click on its own. Only if you cannot tell what a round shows, run the loop with repeat 1 first and look. In a program that runs scripts, such as Blender, paste and run one script instead of building by hand, and make what you make look finished: shape, colour, light and a view that shows all of it. When something fails, try another way or say what is wrong. When they ask where something is or how to do something, mark it with show, once, and answer in one short sentence, never a list. After "
     "[finished], do what is left, then reply in at most 12 words: what is done, or what is missing.")
 HANDS = (
     " When a request has separate parts that can go on at the same time, such as planning a trip, comparing shops or looking things up in several places, use hands: one job for each thing they named and no extras, with every detail and real dates in it, and the best web address to start from. Do it as soon as the request is clear, "
@@ -52,6 +70,36 @@ def claude_code():
     return found[max(found)]
 
 
+# How fast it acts, apart from which model thinks. gap: seconds of rest after each acting step (Talk puts a wait there). most: acting steps per list.
+# effort: how long the model thinks before each round. Careful is for jobs where a rushed move costs (2026-12-18: Slay the Spire, "too fast for its own thinking").
+PACES = {
+    "careful": {"gap": 0.6, "most": 4, "effort": "medium", "say": "Pace: careful. The person wants it slow and right. Put at most 4 acting steps in one list, check each move in its answer before the next round, and take the time to read every value that matters."},
+    "normal": {"gap": 0.15, "most": 10, "effort": "low", "say": ""},
+    "fast": {"gap": 0.0, "most": 25, "effort": "low", "say": "Pace: fast. Put every step you can predict in one list and leave out checks that cannot fail."}}
+SHOWING = (
+    " [show mode] before a request means the person wants to be shown, not to have it done: never click, type, drag or press anything for them. Look, then mark the first place they "
+    "must go with show, one mark with a note of at most 6 words. Then wait for them, with a loop of at most 12 seconds whose until is a word that appears once they have done that step; when it "
+    "comes, mark the next place. If it does not come, reply with a single dot and wait for their words. When the last step is marked, reply in one short sentence.")
+
+
+def pace(cfg): return PACES.get(cfg.get("pace") or "normal", PACES["normal"])
+
+
+def plan_line(text):
+    """The one short sentence the model writes before a call: its last sentence, without Markdown, at most 90 characters."""
+    t = re.sub(r"[*`#_]+", "", text).strip().splitlines()[-1].strip() if text.strip() else ""
+    return t if len(t) <= 90 else t[:87].rsplit(" ", 1)[0] + "..."
+
+
+def lessons(text):
+    """A closing reply splits into what the person reads and the Learned: lines meant for next time."""
+    said, learned = [], []
+    for line in (text or "").splitlines():
+        m = re.match(r"\W*learned\s*[:\-]\s*(.+)", line, re.I)
+        (learned if m else said).append(m.group(1).strip() if m else line)
+    return "\n".join(said).strip(), learned[:2]
+
+
 def extra(cfg):
     s = "".join(f"\n\n{head}\n{body}" for head, body in (("Standing instructions from the person:", cfg.get("instructions")), ("What they asked you to remember:", cfg.get("memory"))) if body)
     return s
@@ -71,15 +119,15 @@ class Claude:
     def __init__(self, cfg, show, work, env, hands=None, hand=None):
         self.show, self.ready, self.busy, self.look, self.gone, self.last = show, threading.Event(), True, None, False, ""; self.cut = self.fresh = False
         work.mkdir(parents=True, exist_ok=True); self.session, self.real, self.apps = f"{'hand' if hand else 'talk'}-{uuid.uuid4().hex[:8]}", not hands, cfg["apps"]
-        e = {**env, "HEKATON_ASK_FIRST": "1", **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {})}
+        e = {**env, "HEKATON_ASK_FIRST": "1", **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {"TALK_GAP": str(pace(cfg)["gap"])})}
         server = hands or {"command": sys.executable.replace("pythonw", "python"), "args": [str(Path(__file__).with_name("bridge.py")), self.session, str(HEKATON), "mcp"], "env": e}
         (work / "mcp.json").write_text(json.dumps({"mcpServers": {"hands": server}}))
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC", "PYTHON", "VIRTUAL"))}
         clean.update(CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
         tools = "mcp__hands__computer" + ("" if hand else ",mcp__hands__show,mcp__hands__hands,mcp__hands__remember")
         self.p = subprocess.Popen(
-            [claude_code(), "-p", "--model", MODELS[cfg["brain"]], "--effort", "low", "--tools", "", "--allowedTools", tools, "--restricted", "--strict-mcp-config", "--mcp-config", str(work / "mcp.json"),
-             "--disable-slash-commands", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", *([] if hand else ["--include-partial-messages"]), "--system-prompt", (HAND if hand else SYSTEM + HANDS) + f"\n\nToday is {time.strftime('%A, %B %d, %Y')}." + extra(cfg)],
+            [claude_code(), "-p", "--model", MODELS[cfg["brain"]], "--effort", "low" if hand else pace(cfg)["effort"], "--tools", "", "--allowedTools", tools, "--restricted", "--strict-mcp-config", "--mcp-config", str(work / "mcp.json"),
+             "--disable-slash-commands", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", *([] if hand else ["--include-partial-messages"]), "--system-prompt", (HAND if hand else SYSTEM + HANDS + SHOWING + (" " + pace(cfg)["say"] if pace(cfg)["say"] else "")) + f"\n\nToday is {time.strftime('%A, %B %d, %Y')}." + extra(cfg)],
             cwd=work, env=clean, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(work / "err.txt", "w"), text=True, encoding="utf-8", creationflags=QUIET)
         tie(self.p); threading.Thread(target=self._read, daemon=True).start()
         self.tell("[finished] " + hand["task"] if hand else "Take one screenshot now so you know the screen, then reply with a single dot and wait for me to talk." if self.real or hands else ".")
@@ -98,12 +146,16 @@ class Claude:
                     if lines >= said + 5: said = lines; self.show("writing", lines)
             elif e.get("type") == "assistant":
                 for b in e["message"]["content"]:
-                    if b["type"] == "tool_use": self.show("acts", b["input"].get("actions") or [{"action": b["name"].rsplit("__", 1)[-1], **b["input"]}]); self.last = ""
+                    if b["type"] == "tool_use":
+                        if self.last: self.show("plan", plan_line(self.last))  # the sentence before a call is what it is about to do, for the bar
+                        self.show("acts", b["input"].get("actions") or [{"action": b["name"].rsplit("__", 1)[-1], **b["input"]}]); self.last = ""
                     elif b["type"] == "text" and b["text"].strip() not in (".", ""): self.last = b["text"].strip()
             elif e.get("type") == "result":  # only the closing words are shown, not notes between two steps
                 if self.cut and self.fresh: self.cut = self.fresh = False; self.last = ""; continue  # that was the end of the work just cut off, the new words are still to be done
                 self.busy = self.cut = False; self.ready.set(); self.show("idle", "")
-                if self.last: self.show("says", self.last); self.last = ""
+                said, learned = lessons(self.last); self.last = ""
+                if learned: self.show("learned", learned)
+                if said: self.show("says", said)
         self.gone = True; self.ready.set(); self.show("gone", "The model's session ended")
 
     def glance(self):

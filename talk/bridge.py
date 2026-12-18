@@ -46,6 +46,13 @@ def unquote(a):
     return a
 
 
+def drop_doing(a):
+    """The model's "doing" sentence is for the bar (talk.py reads it from the model's call); Hekaton does not know the key."""
+    for x in [a, *steps_in(a)]:
+        if isinstance(x, dict): x.pop("doing", None)
+    return a
+
+
 def steps_in(args):
     """Every step of a call, also those inside a loop or an if."""
     for s in args.get("actions") or [args]:
@@ -80,6 +87,40 @@ def brings_picture(a):
 
 def only_looks(a):
     s = a.get("actions") or [a]; return len(s) == 1 and isinstance(s[0], dict) and s[0].get("action") == "screenshot" and not any(k in s[0] or k in a for k in ("save_to", "region", "scope", "display"))
+
+
+WATCH_MOST = 12  # seconds: a wait for one sign that does not come must not hold the person up longer (2026-12-18: a 96 s stall in a game)
+
+
+def short_waits(a):
+    """Waits for one sign end after WATCH_MOST seconds, so the model looks again instead of staring at a cue it cannot see. A loop that acts on every new round keeps its time."""
+    for s in steps_in(a):
+        act = s.get("action")
+        try:
+            if act == "wait_for_text" or act == "find_text" and "timeout" in s: s["timeout"] = min(float(s.get("timeout") or WATCH_MOST), WATCH_MOST)
+            elif act == "wait" and isinstance(s.get("duration"), (int, float)): s["duration"] = min(s["duration"], WATCH_MOST)
+            elif act == "loop" and not s.get("when") and s.get("until"): s["timeout"] = min(float(s.get("timeout") or 30), WATCH_MOST)
+        except (TypeError, ValueError): pass  # Hekaton itself says what is wrong with it
+    return a
+
+
+def paced(a, gap):
+    """The person's pace: a short rest after each acting step of the list, so the app and the person can follow. Not inside a loop, which must react at once."""
+    steps = a.get("actions")
+    if gap <= 0 or not isinstance(steps, list): return a
+    out = []
+    for i, s in enumerate(steps):
+        out.append(s)
+        if isinstance(s, dict) and s.get("action") in ACTS and i < len(steps) - 1: out.append({"action": "wait", "duration": gap})
+    a["actions"] = out; return a
+
+
+def acting(a):
+    """Does this call press, type or move anything in an app?"""
+    return any(s.get("action") in ACTS - {"goto", "open_app", "scroll"} or s.get("action") in ("left_mouse_down", "left_mouse_up", "hold_key", "replace_word", "chase") for s in steps_in(a))
+
+
+SHOWN = "Not run: they asked to be shown where, not to have it done. Mark the place with show, one step at a time, and let them click."
 
 
 def main(session, server):
@@ -156,7 +197,10 @@ def main(session, server):
                     if before.get(timeout=20): loose.discard(i); return text(i, SEEN)
                 except queue.Empty: pass
             a["session_id"] = session
-            if not hand: a["shot_long"] = 1440  # every picture the same size, so the model never mixes two scales
+            try: showing = not hand and acting(a) and ask_app(showing=1).get("showing")
+            except OSError: showing = False
+            if showing: return text(i, SHOWN, True)
+            if not hand: a["shot_long"] = 1440; short_waits(a); paced(a, float(os.environ.get("TALK_GAP") or 0))  # every picture the same size, so the model never mixes two scales
             if hwnd:
                 a["scope"] = f"hwnd:{hwnd}"
                 for x in [a, *(y for y in a.get("actions") or [] if isinstance(y, dict))]:  # a long wait would hold up every other hand
@@ -176,7 +220,7 @@ def main(session, server):
         if m.get("method") == "tools/list": lists.add(m["id"])
         if m.get("method") == "tools/call": trace("CALL", m["id"], json.dumps(m["params"].get("arguments"), ensure_ascii=False)[:3000])
         if m.get("method") == "tools/call":
-            a = unquote(m["params"].setdefault("arguments", {})); before = going.get(prev) if time.time() - ended.get(prev, 1e12) < .25 else None  # no model reads an answer this fast: both were sent in one reply, and Claude Code runs them one after the other
+            a = drop_doing(unquote(m["params"].setdefault("arguments", {}))); before = going.get(prev) if time.time() - ended.get(prev, 1e12) < .25 else None  # no model reads an answer this fast: both were sent in one reply, and Claude Code runs them one after the other
             if m["params"].get("name") == "computer":
                 if before: loose.add(m["id"])
                 going[m["id"]], prev = queue.Queue(), m["id"]

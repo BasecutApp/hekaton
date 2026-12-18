@@ -200,4 +200,33 @@ app.show("acts", [{"action": "click_text", "text": "Strike"}]); assert cap() == 
 app.show("acts", [{"action": "click_text", "text": "End turn", "doing": "Ending the turn, nothing else is playable"}]); assert cap() == ("Ending the turn, nothing else is playable", "Clicking End turn"), cap()
 app.show("says", "Done, the Cultist is down."); app.show("acts", [{"action": "key", "text": "e"}]); assert cap() == ("Pressing e", ""), "a finished answer clears the sentence"
 app.over = True
+# looking, planning and learning (hk-think 2026-12-18)
+a = bridge.short_waits({"actions": [{"action": "wait_for_text", "text": "Your turn", "timeout": 90}, {"action": "loop", "until": {"text": "Victory"}, "timeout": 100, "steps": [{"action": "wait", "duration": 30}]},
+                                    {"action": "loop", "when": {"text": "Go"}, "timeout": 60, "steps": [{"action": "click_text", "text": "Go"}]}, {"action": "wait_for_text", "text": "x", "timeout": "soon"}]})["actions"]
+assert a[0]["timeout"] == 12 and a[1]["timeout"] == 12 and a[1]["steps"][0]["duration"] == 12 and a[2]["timeout"] == 60 and a[3]["timeout"] == "soon", a
+import brains
+assert brains.plan_line("**Kill the slime** with two Strikes, then end the turn.") == "Kill the slime with two Strikes, then end the turn." and len(brains.plan_line("word " * 40)) <= 90
+assert brains.lessons("Won the fight.\nLearned: drag cards from their middle, the edge does not pick them up.\nlearned - End Turn stays visible in the enemy turn.\nLearned: three") == ("Won the fight.", ["drag cards from their middle, the edge does not pick them up.", "End Turn stays visible in the enemy turn."])
+assert brains.lessons("Done.") == ("Done.", [])
+import notes as N
+d = tempfile.mkdtemp(); N.add(d, "slaythespire2.exe", ["Drag from the middle of a card."]); N.add(d, "slaythespire2.exe", ["drag from the middle of a card", "Potions sit at the top left."])
+assert N.read(d, "slaythespire2.exe").splitlines() == ["Drag from the middle of a card.", "Potions sit at the top left."]
+N.add(d, "slaythespire2.exe", [f"lesson number {i} " + "x" * 120 for i in range(20)]); assert len(N.read(d, "slaythespire2.exe")) <= N.MOST and "lesson number 19" in N.read(d, "slaythespire2.exe")
+assert "slaythespire2.exe" in N.for_job(d, "[finished] Play Slay the Spire for me", "") and N.for_job(d, "[finished] open the orders", "") == "" and "slaythespire2" in N.for_job(d, "hi", "slaythespire2.exe")
+app = new(notes=d); app.brain.busy = False; app.tell("[finished] Play Slay the Spire"); assert app.brain.out[-1].startswith("[notes about this app, slaythespire2.exe") and app.brain.out[-1].endswith("Play Slay the Spire"), app.brain.out
+app.brain.busy = True; app.tell("[talking] more"); assert app.brain.out[-1] == "[talking] more", "notes come once, at the start of a job"
+app.job_app = "game.exe"; N.front_app = lambda: ""; app.show("learned", ["Wait for the energy number, not the banner."]); assert N.read(d, "game.exe") == "Wait for the energy number, not the banner."
+seen = []; app.bar = types.SimpleNamespace(put=lambda k, v: seen.append((k, v)), s=1); app.show("plan", "Kill the slime first."); app.show("acts", [{"action": "left_click_drag"}])
+assert ("plan", "Kill the slime first.") in seen and ("caption", ("Kill the slime first.", "Dragging")) in seen, seen
+app.show("says", "Won."); seen.clear(); app.show("acts", [{"action": "left_click"}]); assert ("caption", ("Clicking", "")) in seen, seen
+# pace and show mode
+a = bridge.paced({"actions": [{"action": "click_text", "text": "A"}, {"action": "loop", "until": {"text": "x"}, "steps": [{"action": "left_click"}, {"action": "left_click"}]}, {"action": "key", "text": "enter"}]}, 0.6)["actions"]
+assert [x["action"] for x in a] == ["click_text", "wait", "loop", "key"] and len(a[2]["steps"]) == 2, a
+assert bridge.paced({"actions": [{"action": "left_click"}, {"action": "left_click"}]}, 0)["actions"] == [{"action": "left_click"}, {"action": "left_click"}]
+assert bridge.acting({"actions": [{"action": "screenshot"}, {"action": "loop", "until": {"text": "x"}, "steps": [{"action": "left_click"}]}]}) and not bridge.acting({"actions": [{"action": "zoom"}, {"action": "scroll"}, {"action": "goto", "text": "x"}]})
+assert brains.pace({"pace": "careful"})["gap"] > brains.pace({})["gap"] > brains.pace({"pace": "fast"})["gap"] and brains.pace({"pace": "nonsense"}) == brains.PACES["normal"]
+app = new(); app.brain.busy = False; app.tell("[talking] show me where I go to"); assert app.brain.out[-1] == "[show mode] [talking] show me where I go to" and app.asked({"showing": 1}) == {"showing": True}
+app.brain.busy = True; app.tell("[finished] The whole request was: show me where I go to delete games"); assert app.brain.out[-1].startswith("[show mode] [finished]")
+app.brain.busy = False; app.tell("[finished] The whole request was: Okay, take me there."); assert app.brain.out[-1] == "[finished] The whole request was: Okay, take me there." and not app.showing
+app.tell("[finished] The whole request was: How do I uninstall a game?"); assert app.showing
 print("all parts pass")
