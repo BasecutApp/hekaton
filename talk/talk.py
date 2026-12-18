@@ -302,7 +302,7 @@ class App:
         """Start the model if it is not running, once, without waiting for it."""
         self.used = time.time()
         if self.brain or self.waking: return
-        self.waking = True; self.restart()
+        self.waking = True; threading.Thread(target=self.begin, args=(True,), daemon=True).start()
 
     def go(self): self.stopped = False; self.hekaton("resume"); self.log("note", "Hekaton may act again"); self.mood()
 
@@ -344,20 +344,21 @@ class App:
         """The bar is gone already; the models get a moment to finish, then they are ended."""
         self.over = True; self.answer(False) if self.question else None; left = self.crew.away(); self.brain and self.brain.close(); [t.join(4) for t in left]; self.job(False)
 
-    def begin(self):
-        try: self.start()
+    def begin(self, quiet=False):
+        """quiet: started by the person's own words, so the bar keeps showing them instead of notes."""
+        try: self.start(quiet)
         finally: self.waking = False
 
-    def start(self):
+    def start(self, quiet):
         old, self.brain = self.brain, None; self.crew.away()
         if old: old.close()
-        self.show("note", "Getting ready..."); hands = self.hands_spec; env = self.env()
+        quiet or self.show("note", "Getting ready..."); hands = self.hands_spec; env = self.env()
         try: b = (brains.Local if self.cfg["brain"] == "local" else brains.Claude)(self.cfg, self.show, Path(self.a.work).resolve(), env, hands); b.ready.wait(60)
         except Exception as e: return self.show("note", f"Could not start the model: {str(e)[:80]}")
         self.brain = b; text, self.later = self.later, None
         if b.gone: why = (Path(self.a.work) / "err.txt").read_text(encoding="utf-8", errors="replace").strip().splitlines(); return self.show("note", f"The model did not start. {why[-1][:90] if why else 'Try Start over in the menu.'}")
         if text: return b.tell(text)
-        self.show("note", "Listening" if not self.muted else "Ready"); self.log("note", f"ready. May touch: {self.cfg['apps'] or 'any app'}")
+        quiet or self.show("note", "Listening" if not self.muted else "Ready"); self.log("note", f"ready. May touch: {self.cfg['apps'] or 'any app'}")
 
 
 def main():

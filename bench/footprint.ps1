@@ -1,4 +1,4 @@
-﻿<#
+<#
 Measure what Hekaton and Talk cost this PC: CPU, memory, graphics memory, wakeups and disk writes.
 
   powershell -File bench\footprint.ps1 -Seconds 600 -Out footprint.json
@@ -13,7 +13,8 @@ Each part is a set of processes found by name and command line when the run star
 Wakeups are context switches of all the part's threads per second: each one is a thread that woke
 up to do something. CPU is processor time used per second of wall time, in percent of ONE core.
 Private is memory only this process holds (what it really costs); the working set also counts
-shared program files. Graphics memory is the dedicated memory Windows charges to the process.
+shared program files. Graphics memory is the dedicated memory Windows charges to the process: the
+highest and the last value seen.
 Run it once while nothing is asked of the computer (idle) and once during a job.
 #>
 param([int]$Seconds = 600, [string]$Out = "", [int[]]$Extra = @())
@@ -77,13 +78,14 @@ $parts = Find-Parts
 $ids = @($parts.Values | ForEach-Object { $_ }) | Where-Object { $_ } | Sort-Object -Unique
 $a = @{}; foreach ($id in $ids) { $a[$id] = Read-Proc $id }
 $sw0 = Read-Switches; $t0 = Get-Date
-$gpuMax = @{}; $wsMax = @{}
+$gpuMax = @{}; $gpuEnd = @{}; $wsMax = @{}
 $end = $t0.AddSeconds($Seconds)
 while ((Get-Date) -lt $end) {
     Start-Sleep -Seconds ([math]::Min(15, [math]::Max(1, ($end - (Get-Date)).TotalSeconds)))
     $g = Read-Gpu
     foreach ($id in $ids) {
         if ($g[$id] -gt $gpuMax[$id]) { $gpuMax[$id] = $g[$id] }
+        $gpuEnd[$id] = [double]$g[$id]
         $p = Get-Process -Id $id -ErrorAction SilentlyContinue
         if ($p -and $p.WorkingSet64 -gt $wsMax[$id]) { $wsMax[$id] = $p.WorkingSet64 }
     }
@@ -91,18 +93,18 @@ while ((Get-Date) -lt $end) {
 $sw1 = Read-Switches; $dt = ((Get-Date) - $t0).TotalSeconds
 $rows = @()
 foreach ($name in $parts.Keys) {
-    $cpu = 0.0; $ws = 0.0; $priv = 0.0; $wr = 0.0; $wk = 0.0; $gpu = 0.0; $n = 0; $thr = 0
+    $cpu = 0.0; $ws = 0.0; $priv = 0.0; $wr = 0.0; $wk = 0.0; $gpu = 0.0; $gend = 0.0; $n = 0; $thr = 0
     foreach ($id in $parts[$name]) {
         $b = Read-Proc $id; if (-not $b -or -not $a[$id]) { continue }
         $n++; $cpu += $b.cpu - $a[$id].cpu; $ws += $b.ws; $priv += $b.priv; $wr += $b.write - $a[$id].write; $thr += $b.threads
-        $wk += Get-Woken $sw0 $sw1 $id; $gpu += [double]$gpuMax[$id]
+        $wk += Get-Woken $sw0 $sw1 $id; $gpu += [double]$gpuMax[$id]; $gend += [double]$gpuEnd[$id]
     }
     if ($n -eq 0) { continue }
     $rows += [pscustomobject]@{
         part = $name; procs = $n; threads = $thr
         cpu_pct_core = [math]::Round(100 * $cpu / $dt, 3)
         ws_mb = [math]::Round($ws / 1MB, 1); private_mb = [math]::Round($priv / 1MB, 1)
-        gpu_mb = [math]::Round($gpu / 1MB, 0)
+        gpu_peak_mb = [math]::Round($gpu / 1MB, 0); gpu_end_mb = [math]::Round($gend / 1MB, 0)
         wakeups_s = [math]::Round($wk / $dt, 1)
         disk_write_kb_s = [math]::Round($wr / 1KB / $dt, 2)
     }

@@ -163,8 +163,8 @@ assert all(T.TERMS.match(x) for x in ("The second this says click,", "Okay, as s
 import bridge
 assert bridge.unquote({"action": "loop", "when": '{"text":"Go"}', "until": "Done", "steps": '[{"action":"if","when":"{\\"text\\":\\"a\\"}","steps":[]}]'}) == {"action": "loop", "when": {"text": "Go"}, "until": "Done", "steps": [{"action": "if", "when": {"text": "a"}, "steps": []}]}
 # the model starts on first use, not with Talk, and rests after a quiet while (footprint, 2026-12-18)
-app = new(); app.brain = None; started = []; app.restart = lambda: started.append(1)
-app.tell(F + "open the mail"); app.tell(F + "open the mail now"); assert started == [1] and app.later == F + "open the mail now", "words start the model once and wait for it"
+app = new(); app.brain = None; started = []; app.begin = lambda quiet=False: started.append(quiet)
+app.tell(F + "open the mail"); app.tell(F + "open the mail now"); time.sleep(.1); assert started == [True] and app.later == F + "open the mail now", "words start the model once and wait for it"
 app = new(); app.brain.busy = False; app.used = time.time() - talk.REST - 1; b = app.brain; closed = []; b.close = lambda: closed.append(1)
 time.sleep(1.4); assert app.brain is None and closed == [1], "a quiet model rests"; app.over = True
 app = new(); app.brain.busy = True; app.used = time.time() - talk.REST - 1; time.sleep(1.4); assert app.brain is not None, "a model at work never rests"; app.over = True
