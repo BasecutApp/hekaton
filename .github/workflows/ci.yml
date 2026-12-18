@@ -48,3 +48,25 @@ jobs:
         continue-on-error: true
         timeout-minutes: 8
         run: cargo test -p hekaton-mac --test macos_e2e -- --ignored --nocapture --test-threads=1
+
+  talk:
+    name: Hekaton Talk, first start on a clean PC (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The starter makes its own Python setup. --help then ends the program, so no window opens.
+      - name: Run the starter
+        shell: cmd
+        run: |
+          py -0
+          call talk\Start-Talking.cmd --help < nul
+      - name: Check the setup and run the tests with it
+        shell: pwsh
+        working-directory: talk
+        run: |
+          $v = "$env:LOCALAPPDATA\hekaton-talk\venv"
+          if (-not (Test-Path "$v\ready")) { throw "the starter did not finish its setup" }
+          & "$v\Scripts\python.exe" -c "import faster_whisper, sounddevice, bar"
+          if ($LASTEXITCODE) { exit 1 }
+          & "$v\Scripts\python.exe" test_parts.py
+          exit $LASTEXITCODE

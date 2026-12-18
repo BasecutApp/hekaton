@@ -1,0 +1,165 @@
+"""Checks without a model, a microphone or the real Hekaton. python test_parts.py"""
+import json, os, queue, subprocess, sys, tempfile, threading, time, types
+from pathlib import Path
+import numpy as np, talk, bridge, legacy
+ran = []; real_run = subprocess.run
+talk.subprocess = types.SimpleNamespace(run=lambda c, **k: ran.append(c[-1]), PIPE=-1)
+A = dict(apps=None, brain=None, ear=None, local_url=None, instructions=None, fresh=True, hands=None, hold_for=.6, wav="x", scene=None, mic=None, mode="live", pause=1.6, work=tempfile.mkdtemp())
+class Brain:
+    live, busy, gone = True, True, False
+    def __init__(s): s.out, s.cut, s.ready = [], 0, threading.Event(); s.ready.set()
+    def tell(s, t): s.out.append(t)
+    def glance(s): s.out.append("<look>")
+    def interrupt(s): s.cut += 1
+    def close(s): pass
+def new(**k): a = talk.App(types.SimpleNamespace(**{**A, **k}), lambda *x: None); a.brain = Brain(); ran.clear(); return a
+
+def play(lumps, texts, app=None, **k):
+    app = app or new(**k)
+    def fake(path, q):
+        for lump in lumps:  # each lump arrives at once, in the microphone's 0.1 s pieces
+            x = np.concatenate([np.full(int(d * talk.RATE), v, np.float32) for d, v in lump]); n = talk.RATE // 10
+            for i in range(0, len(x), n): q.put(x[i:i + n])
+            time.sleep(0.15)
+        time.sleep(0.2); q.put(None)
+    talk.playback = fake; it = iter(texts); last = [""]
+    def hear(x): last[0] = next(it, last[0]); return last[0]
+    talk.listen(app.a, app, app.show, hear); return app.brain.out, app
+F = "[finished] The whole request was: "
+
+# listening
+out, app = play([[(.5, .1)], [(.45, 0)]], ["Stop."]); assert out == ["<look>"] and ran == ["pause"] and app.stopped and app.brain.cut == 1, (out, ran)
+assert play([[(.8, .1)], [(.75, 0)]], ["Save that."])[0] == ["<look>", F + "Save that."], "closing words end it early"
+assert not any("finished" in x for x in play([[(.8, .1)], [(.75, 0)]], ["Open the orders"])[0]), "a breath is not the end"
+assert play([[(.8, .1)], [(.5, 0)], [(.8, .1), (1.7, 0)]], ["Add a note.", "Add a note. And save that."])[0][-1] == F + "Add a note. And save that."
+assert play([[(15.5, .1)], [(.5, 0)], [(1, .1)], [(1.7, 0)]], ["First long part here.", "And the second part."])[0][-1] == F + "First long part here. And the second part."
+assert play([[(.8, .1)], [(1.7, 0)]], ["Open the orders tab please"], mode="wait")[0] == ["<look>", F + "Open the orders tab please"]
+app = new(); app.muted = True; assert play([[(.8, .1)], [(1.7, 0)]], ["Delete everything"], app)[0] == [], "a muted microphone hears nothing"
+# after a stop only "go on" or typing starts it again, and nothing said in between reaches the model
+app = new(); app.stop(); assert play([[(.8, .1)], [(1.7, 0)]], ["What on earth was that"], app)[0] == ["<look>"] and app.stopped
+app.brain.out.clear(); out, _ = play([[(.8, .1)], [(1.7, 0)]], ["Go on, but use the second one."], app); assert out == ["<look>", F + "I stopped you. Now go on, and: use the second one."] and not app.stopped and ran[-1] == "resume", (out, ran)
+app = new(); app.stop(); app.typed("open the reports"); assert app.brain.out[-1] == F + "I stopped you earlier. open the reports" and not app.stopped
+app = new(); app.typed("stop"); assert app.stopped and app.brain.out == []
+
+# a correction cuts off what is running, once, and only while it works
+app = new(); out, _ = play([[(.8, .1)], [(.5, 0)], [(1, .1), (1.7, 0)]], ["No wait.", "No wait. Use the second one."], app); assert app.brain.cut == 1 and out[-1] == F + "No wait. Use the second one." and not app.stopped, (app.brain.cut, out)
+time.sleep(.1); assert ran[:2] == ["pause", "resume"], ran; app.asked({"paused": True}); assert not app.stopped, "its own short pause is not a stop"
+# a Stop that lands inside that short pause stays a stop: the correction does not switch Hekaton back on (GPT review, 2026-12-17)
+app = new(); calls = []
+def during(*w): calls.append(w[0]); app.stop() if calls == ["pause"] else None
+app.hekaton = during; assert app.turn(["no", "wait"]); time.sleep(.2); assert calls == ["pause", "pause"] and app.stopped, calls
+app = new(); app.brain.busy = False; play([[(.8, .1)], [(1.7, 0)]], ["No wait use that"], app); assert app.brain.cut == 0
+app = new(); play([[(.8, .1)], [(1.7, 0)]], ["And use the second one"], app); assert app.brain.cut == 0, "an addition does not stop the work"
+# a job is announced when the first step is taken and is over when nobody works any more; a Hekaton that does not know the word is asked once
+class Says:
+    def __init__(s, code): s.returncode = code
+for code, want in ((0, ["start", "end"]), (2, ["start"])):
+    a = new(); a.brain.busy = True; talk.subprocess.run = lambda c, **k: ran.append(c[-1]) or Says(code); time.sleep(.5); assert not ran, ran
+    a.show("acts", [{"action": "left_click"}]); time.sleep(.5); a.brain.busy = False; time.sleep(.5); assert ran == want, ran; a.over = True
+talk.subprocess.run = lambda c, **k: ran.append(c[-1])
+
+# questions: silence means go for the countdown, and no for an approval; a spoken word or a button answers
+def asked(app, q): r = []; t = threading.Thread(target=lambda: r.append(app.asked(q))); t.start(); time.sleep(.1); return r, t
+app = new(); r, t = asked(app, {"hold": "Send"}); t.join(2); assert r == [{"no": False}], r
+for word, want in ((["stop"], True), (["no"], True), (["yes"], False)):
+    app = new(); r, t = asked(app, {"hold": "Send"}); assert app.brake(word); t.join(2); assert r == [{"no": want}] and not app.stopped, (word, r, app.stopped)
+app = new(); r, t = asked(app, {"ask": "Press Delete?"}); out, _ = play([[(.5, .1)], [(.45, 0)]], ["Yes."], app); t.join(2); assert r == [{"yes": True}] and F not in "".join(out), (r, out)
+app = new(); app.cfg["countdown"] = False; assert app.asked({"hold": "Send"}) == {}
+app = new(); app.asked({"remember": "the truck is a Tacoma"}); assert "Tacoma" in app.cfg["memory"]; app.asked({"paused": True}); assert app.stopped
+assert [bool(legacy.risky(x)) for x in ({"action": "click_text", "text": "Send"}, {"actions": [{"action": "type", "text": "send it"}, {"action": "click_text", "text": "Delete forever"}]}, {"target": "Buy now"}, {"action": "type", "text": "Send"}, {"action": "click_text", "text": "Sender list"}, {"action": "click_text", "text": "Payments"})] == [True, True, True, False, False, False]
+# signing up for a class and leaving one cannot simply be undone either: every button of such a page waits, its plain links and lists do not
+for word in ("Enroll", "enrol", "Finish Enrolling", "Finish", "Register", "Drop Classes", "Drop Selected Classes", "Swap", "Swap Classes", "Withdraw", "Confirm", "Yes, drop it", "OK, confirm", "Unenroll", "Complete purchase", "Purchase", "Send now", "Place your order"): assert legacy.risky({"action": "click_text", "text": word}), word
+for word in ("Class Search", "Enrollment Dates", "Enrolled Classes", "My Class Schedule", "Dropbox", "Drop-down menu", "Dropdown", "Registrar", "Confirmation number", "Finished", "Yes", "OK", "Withdrawal policy", "Shopping Cart", "Validate"): assert not legacy.risky({"action": "click_text", "text": word}), word
+assert legacy.risky({"actions": [{"action": "if", "when": "Cart", "steps": [], "else": [{"action": "loop", "steps": [{"action": "click_text", "text": "Drop Classes"}]}]}]}) == "Drop Classes", "also deep inside a rule"
+assert talk.plain([{"action": "screenshot"}, {"action": "click_text", "text": "Orders"}]) == "Clicking Orders"
+
+# the bridge, with a small program in Hekaton's place that asks the person a question when told to click "Wipe"
+fake = Path(A["work"]) / "fake.py"; fake.write_text('''import json, sys
+say = lambda o: (sys.stdout.write(json.dumps(o) + "\\n"), sys.stdout.flush())
+card = False
+for line in sys.stdin:
+    m = json.loads(line); k = m.get("method")
+    if k == "initialize": card = "elicitation" in m["params"]["capabilities"]; say({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {}}})
+    elif k == "tools/list": say({"jsonrpc": "2.0", "id": m["id"], "result": {"tools": [{"name": "computer", "inputSchema": {}}]}})
+    elif k == "tools/call":
+        a = m["params"]["arguments"]; hold = m["id"]
+        if a.get("text") == "Wipe": say({"jsonrpc": "2.0", "id": "q", "method": "elicitation/create", "params": {"message": "Click Wipe?", "requestedSchema": {"properties": {}}}}); continue
+        say({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": "did " + json.dumps(a)}]}})
+    elif m.get("id") == "q": say({"jsonrpc": "2.0", "id": hold, "result": {"content": [{"type": "text", "text": "card " + str(card) + " " + m["result"]["action"]}]}})
+''')
+app = new(); env = {**os.environ, "TALK_PORT": str(app.server.server_address[1]), "TALK_KEY": app.key}
+p = subprocess.Popen([sys.executable, str(Path(bridge.__file__)), "s1", sys.executable, str(fake)], stdin=-1, stdout=-1, env=env, text=True)
+def rpc(i, method, **params): p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n"); p.stdin.flush()
+def got(): m = json.loads(p.stdout.readline()); return m["result"].get("content", [{}])[0].get("text") if "content" in m["result"] else m["result"]
+rpc(1, "initialize", capabilities={}); got(); rpc(2, "tools/list"); assert [t["name"] for t in got()["tools"]] == ["computer", "show", "hands", "remember"]
+rpc(3, "tools/call", name="computer", arguments={"action": "click_text", "text": "Orders"}); assert '"session_id": "s1"' in got()
+rpc(4, "tools/call", name="computer", arguments={"action": "click_text", "text": "Send"}); time.sleep(.25); app.answer(False); assert got().startswith("not run: the person said stop")
+rpc(5, "tools/call", name="computer", arguments={"action": "click_text", "text": "Send"}); assert got().startswith("did ")
+rpc(6, "tools/call", name="computer", arguments={"action": "click_text", "text": "Wipe"}); time.sleep(.25); assert app.question["text"] == "Click Wipe?"; app.answer(True); assert got() == "card True accept"
+rpc(7, "tools/call", name="computer", arguments={"action": "click_text", "text": "Wipe"}); time.sleep(.25); app.answer(False); assert got() == "card True decline"
+rpc(8, "tools/call", name="remember", arguments={"text": "likes Edge"}); assert got() == "kept" and "likes Edge" in app.cfg["memory"]
+p.stdin.close(); p.wait(5)
+# a newer Hekaton asks by itself, at the moment of the press, and says which button and where: the bar shows exactly that, and marks come from where its picture is, with the pointer left alone
+fake.write_text('''import json, sys
+say = lambda o: (sys.stdout.write(json.dumps(o) + "\\n"), sys.stdout.flush())
+for line in sys.stdin:
+    m = json.loads(line); k = m.get("method")
+    if k == "initialize": say({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {"experimental": {"hekaton": {"askFirst": True, "frame": True}}}}})
+    elif k == "tools/call":
+        a = m["params"]["arguments"]; meta = {"_meta": {"hekaton/frame": {"left": -100, "top": 50, "width": 2880, "height": 1800, "scale": .5}}} if "_meta" in m["params"] else {}
+        if len(a.get("actions") or []) == 7: hold = m["id"]; say({"jsonrpc": "2.0", "id": "q", "method": "elicitation/create", "params": {"message": "Click \\"Enroll\\" in msedge.exe", "requestedSchema": {"properties": {"decision": {"enum": ["Allow", "Deny"]}}}, "_meta": {"hekaton/press": {"kind": "irreversible-button", "name": "Enroll", "rect": [300, 400, 380, 430]}}}}); continue
+        if a.get("text") == "Next": import time; time.sleep(.3); say({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": "clicked"}, {"type": "image", "data": "x"}]}}); continue
+        said = "'Cart' @[40, 60]" if a.get("actions") else "cursor at [1, 1]" if a.get("action") == "cursor_position" else "did"
+        say({"jsonrpc": "2.0", "id": m["id"], "result": {"content": [{"type": "text", "text": said}], **meta}})
+    elif m.get("id") == "q": say({"jsonrpc": "2.0", "id": hold, "result": {"content": [{"type": "text", "text": m["result"]["action"] + " " + str(m["result"].get("content"))}]}})
+''')
+app = new(); env = {**os.environ, "TALK_PORT": str(app.server.server_address[1]), "TALK_KEY": app.key}; marks = []; seen = []
+app.bar = types.SimpleNamespace(put=lambda k, v: (marks.extend(v[0]), v[1].put([])) if k == "mark" else seen.append(v) if k == "question" else None)
+p = subprocess.Popen([sys.executable, str(Path(bridge.__file__)), "s1", sys.executable, str(fake)], stdin=-1, stdout=-1, env=env, text=True)
+rpc(1, "initialize", capabilities={}); got(); seven = [{"action": "left_click", "coordinate": [5, 5]}] * 7
+rpc(2, "tools/call", name="computer", arguments={"actions": seven}); time.sleep(.25); assert (app.question["text"], app.question["spot"]) == ('About to click "Enroll"', [300, 400, 380, 430]), app.question; app.answer(False); assert got().startswith("decline")
+rpc(3, "tools/call", name="computer", arguments={"actions": seven}); assert got() == "accept {'decision': 'Allow'}", "nobody says no: it goes ahead"
+rpc(4, "tools/call", name="show", arguments={"marks": [{"kind": "ring", "coordinate": [38, 58], "text": "Cart"}, {"kind": "arrow", "coordinate": [100, 100], "to": [200, 100]}]}); assert got() == "drawn"
+assert [(m["a"], m["b"]) for m in marks] == [([-20, 170], [-20, 170]), ([100, 250], [300, 250])], marks
+# a look sent in the same breath as a click does nothing: the click's answer has that picture. After that answer, or after a step without a picture, a look is a look
+look = dict(name="computer", arguments={"action": "screenshot"}); click = dict(name="computer", arguments={"action": "click_text", "text": "Next"})
+rpc(5, "tools/call", **click); rpc(6, "tools/call", **look); assert (got(), got()) == ("clicked", bridge.SEEN)
+rpc(7, "tools/call", **look); assert got() == "did"
+rpc(8, "tools/call", **click); rpc(9, "tools/call", name="computer", arguments={"action": "wait_for_text", "text": "Done"}); rpc(10, "tools/call", **look); assert sorted(got() for _ in range(3)) == ["clicked", "did", "did"]
+p.stdin.close(); p.wait(5)
+from scene import Scene
+c = Scene((0, 0, 1920, 1040), 1); c.handle("question", {"text": "x", "spot": [300, 400, 380, 430]}, 1.0); assert c.marks[0]["rect"] == [300, 400, 80, 30] and not c.marks[0]["gone"]; c.handle("question", None, 2.0); assert c.marks[0]["gone"] == 2.0
+# a local model: it may not look forever, and a word or a stop lands between two steps of one reply
+import brains
+call = lambda i, name, **a: {"id": f"c{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(a)}}
+def local(replies, on_tool=lambda b, n: None):
+    said, ran, asked = [], [], []; b = object.__new__(brains.Local); b.cfg = {}; b.tools = []; b.chat = [{"role": "system", "content": "x"}]; b.inbox = queue.Queue(); b.halt = False; b.busy = True; b.ready = threading.Event(); b.show = lambda k, v: said.append((k, v))
+    def rpc(method, params): ran.append(params["name"]); on_tool(b, len(ran)); return {"content": [{"type": "text", "text": "seen " * 10}]}
+    def ask(tools=True): asked.append(tools); return replies(len(asked), tools, b)
+    b.rpc, b.ask = rpc, ask; threading.Thread(target=b._run, daemon=True).start(); b.inbox.put("go"); assert b.ready.wait(5); return b, [v for k, v in said if k == "says"], ran, asked
+b, said, ran, asked = local(lambda n, tools, b: {"role": "assistant", "tool_calls": [call(n, "look")]} if tools else {"role": "assistant", "content": "It is open."})
+assert said == ["It is open."] and len(ran) == 5 and asked[-1] is False and "changed nothing" in b.chat[-2]["content"]
+b, said, ran, asked = local(lambda n, tools, b: {"role": "assistant", "tool_calls": [call(i, "key", keys="left") for i in range(50)]} if n == 1 else {"role": "assistant", "content": "ok"}, lambda b, n: n == 3 and b.inbox.put("no, right"))
+assert len(ran) == 3 and any("no, right" in str(m["content"]) for m in b.chat if m["role"] == "user") and sum(m["role"] == "tool" for m in b.chat) == 50
+b, said, ran, asked = local(lambda n, tools, b: {"role": "assistant", "tool_calls": [call(i, "key", keys="left") for i in range(50)]}, lambda b, n: n == 4 and b.interrupt())
+assert len(ran) == 4 and len(asked) == 1 and not said
+b.chat = [{"role": "tool", "tool_call_id": str(i), "content": "y" * 9000} for i in range(20)]; assert sum(len(m["content"]) for m in brains.Local.trim(b)) < 70000 and len(brains.Local.trim(b)[-1]["content"]) == 9000
+# the graphics card fills up in the middle of a sentence: the processor takes over
+notes = []; ear = talk.Ear.__new__(talk.Ear); ear.show = lambda *k: notes.append(k); ear.device = "cuda"
+def full(*a, **k): raise RuntimeError("CUDA failed with error out of memory")
+ear.m = types.SimpleNamespace(transcribe=full)
+def load(name, device, kind): ear.device = device; ear.m = types.SimpleNamespace(transcribe=lambda *a, **k: ([types.SimpleNamespace(text=" Save it. ", no_speech_prob=0)], None))
+ear.load = load; assert ear(np.zeros(talk.RATE, np.float32)) == "Save it." and ear.device == "cpu" and "processor" in notes[0][1], notes
+assert talk.brief("One two. " * 20).endswith("two.") and len(talk.brief("One two. " * 20).split()) <= 26 and talk.brief("Short one.") == "Short one."
+import crew
+assert crew.plate("The Gage 4.6 American; Purple Pig 4.6") == "The Gage 4.6 American" and len(crew.plate("word " * 30)) <= 49 and crew.plate("$4.60 at Joe's") == "$4.60 at Joe's"
+class Still:
+    def __init__(self): self.got = []
+    def tell(self, t): self.got.append(t); c.hands.setdefault(f"new{len(c.hands)}", crew.Hand("new")) if len(c.hands) < 5 else None
+c = crew.Crew(None); h = c.hands["a"] = crew.Hand("a"); h.brain = Still(); late = c.hands["b"] = crew.Hand("b"); c.tell("[talking] hi")
+assert h.brain.got == ["[talking] hi"] and late.missed == ["[talking] hi"], "words must reach every hand, also while a new one is added"
+import talk as T
+assert all(T.TERMS.match(x) for x in ("The second this says click,", "Okay, as soon as it opens", "When it is done,", "and if it fails")) and not any(T.TERMS.match(x) for x in ("Plan my weekend in Chicago.", "Open the second file", "Iffy", "Oh, actually, wait", "The weather"))
+import bridge
+assert bridge.unquote({"action": "loop", "when": '{"text":"Go"}', "until": "Done", "steps": '[{"action":"if","when":"{\\"text\\":\\"a\\"}","steps":[]}]'}) == {"action": "loop", "when": {"text": "Go"}, "until": "Done", "steps": [{"action": "if", "when": {"text": "a"}, "steps": []}]}
+print("all parts pass")

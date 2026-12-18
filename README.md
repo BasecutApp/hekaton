@@ -9,6 +9,8 @@ Hekaton lets an AI agent use a Windows or Mac computer the way a person does. Th
 
 It is a single program for Windows 10 and 11 and macOS 14 or later, written in Rust, open source under the MIT licence. It works with Claude Code, Claude Desktop, Cursor and any other MCP client, and from a plain shell.
 
+**Want to talk to it?** [Hekaton Talk](talk/README.md) is a small bar for Windows. Say what you want done, and change your mind while it works.
+
 Built by [Jonathan Wiltshire](https://www.linkedin.com/in/jonathan-a-wiltshire). If you are building computer-use agents, message me there.
 
 [Install](#install) · [Connect an agent](#connect-an-ai-agent) · [First use](#first-use) · [Safety](#safety) · [Limits](#limits) · [Benchmarks](#benchmarks) · [Docs](#more-docs)
@@ -181,6 +183,7 @@ The method, the scripts and the results of every measured run are in [bench/](be
 | Doc | What it covers |
 |---|---|
 | [SECURITY.md](SECURITY.md) | The token, allowed apps, the stop key, remote mode, reporting a problem |
+| [talk/README.md](talk/README.md) | Hekaton Talk: tell your computer what to do by voice, and change your mind halfway (Windows) |
 | [docs/SIMPLE-MODE.md](docs/SIMPLE-MODE.md) | The nine small tools for small models |
 | [docs/PARALLEL.md](docs/PARALLEL.md) | Running several tasks at once, one virtual machine each |
 | [docs/INSTALL-mac.md](docs/INSTALL-mac.md) | Building and installing the Mac app from source |
