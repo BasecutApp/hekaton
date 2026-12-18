@@ -16,7 +16,7 @@ SLEEP_PHRASES = ["go away", "ignore me", "ignor me", "stop listening", "go to sl
                  "leave me alone", "thats all", "that's all", "that is all", "you can go", "dismissed", "sleep"]
 SLEEP = re.compile(r"^(?:" + "|".join(re.escape(p) for p in SLEEP_PHRASES) + r")\b")
 STOP = {"stop", "stop stop", "stop now", "stop it", "stop that", "pause"}
-HINT = "Hey Hekaton."  # leads the tiny reader to write the name one way
+HINT = "Names: Hekaton, Hekaton Talk."  # leads the reader to write the name one way; "Hey Hekaton." made it skip the name when said
 
 
 def words(text):
