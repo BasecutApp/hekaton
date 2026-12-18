@@ -86,7 +86,23 @@ fn monitors() -> Vec<(RECT, f32)> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
     {
-        return vec![(area, 1.0)];
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+        let mid = POINT {
+            x: (area.left + area.right) / 2,
+            y: (area.top + area.bottom) / 2,
+        };
+        let (mut dx, mut dy) = (96u32, 96u32);
+        // SAFETY: plain value lookups; the DPI goes into locals.
+        let _ = unsafe {
+            GetDpiForMonitor(
+                MonitorFromPoint(mid, MONITOR_DEFAULTTONEAREST),
+                MDT_EFFECTIVE_DPI,
+                &mut dx,
+                &mut dy,
+            )
+        };
+        return vec![(area, (dx.max(48) as f32 / 96.0).clamp(0.5, 4.0))];
     }
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, r: *mut RECT, l: LPARAM) -> BOOL {
         let (mut dx, mut dy) = (96u32, 96u32);

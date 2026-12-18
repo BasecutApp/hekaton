@@ -75,7 +75,9 @@ pub(crate) struct Shared {
     job_ms: AtomicU64,
     /// When a client last said its job is over, plus 1 (0 = never).
     end_ms: AtomicU64,
-    /// How many times the sign went up and down (for the flicker count in tests and the log).
+    /// The hold after the last step when no job runs, in ms ([`HOLD`]; tests may change it).
+    hold_ms: AtomicU64,
+    /// How many times the sign went up and down (for the flicker count in tests).
     pub(crate) shows: AtomicU64,
     pub(crate) hides: AtomicU64,
     showing: AtomicBool,
@@ -121,7 +123,7 @@ impl Shared {
         if end > 0 && end >= last {
             return true;
         }
-        self.since_ms(&self.last_ms) > HOLD.as_millis() as u64
+        self.since_ms(&self.last_ms) > self.hold_ms.load(Ordering::Relaxed)
     }
 
     /// Hekaton moved or clicked the mouse.
@@ -201,6 +203,7 @@ pub(crate) fn start(
                 mouse_ms: AtomicU64::new(0),
                 job_ms: AtomicU64::new(0),
                 end_ms: AtomicU64::new(0),
+                hold_ms: AtomicU64::new(HOLD.as_millis() as u64),
                 shows: AtomicU64::new(0),
                 hides: AtomicU64::new(0),
                 showing: AtomicBool::new(false),
@@ -353,7 +356,8 @@ mod tests {
     /// `cargo test -p hekaton-win --release sign_never_reaches_a_capture -- --ignored --nocapture`
     ///
     /// On every monitor (or the 0-based indexes in `HEKATON_SIGN_TEST_MONITORS`, comma-separated):
-    /// shows the real sign (the mark, a ripple, the tag, pointer cue on), checks its windows are up,
+    /// shows the real sign (the glow, or with `HEKATON_SIGN_TEST_LOOK=hands` the mark and the tag;
+    /// a ripple, pointer cue on), checks its windows are up,
     /// on that monitor and marked excluded, and captures a full monitor, a window-sized region and a
     /// zoom-sized region through both capture paths (Desktop Duplication and GDI), sign down then
     /// up. Every pair must be byte-identical; a pair that differs is retried up to 5 times, since
@@ -415,9 +419,13 @@ mod tests {
                 be.capture_gdi(r).expect("gdi").rgba().to_vec(),
             )
         };
+        let look = match std::env::var("HEKATON_SIGN_TEST_LOOK").as_deref() {
+            Ok("hands") => SignLook::Hands,
+            _ => SignLook::Glow,
+        };
         let shared = start(
             DrivingSign {
-                look: SignLook::Hands,
+                look,
                 cursor: true,
                 stop: StopKey::Off,
                 capture_visible: false,
@@ -426,6 +434,8 @@ mod tests {
             true,
         )
         .expect("sign");
+        // The 0.5.1 hold keeps this test short; the glow's fade still runs.
+        shared.hold_ms.store(1500, Ordering::Relaxed);
         let mut failed = Vec::new();
         for &mi in &pick {
             let full = mons[mi].rect;
@@ -435,7 +445,7 @@ mod tests {
                 let (mut dxgi_ok, mut gdi_ok, mut tries, mut checked) = (false, false, 0, false);
                 while tries < 5 && !(dxgi_ok && gdi_ok) {
                     tries += 1;
-                    std::thread::sleep(HOLD + Duration::from_millis(400));
+                    std::thread::sleep(Duration::from_millis(1500 + 900));
                     let off = grab(r);
                     shared.driving();
                     // A click in the middle of the region, so a ripple is up on this monitor too.
@@ -533,7 +543,7 @@ mod tests {
                 Duration::from_nanos((t(k) + t(u)) * 100)
             };
             for round in 0..3 {
-                std::thread::sleep(HOLD + Duration::from_millis(400));
+                std::thread::sleep(Duration::from_millis(1500 + 900));
                 let down = looks(false);
                 let (c0, w0) = (cpu(), Instant::now());
                 let up = looks(true);
@@ -544,7 +554,7 @@ mod tests {
                 );
             }
         }
-        std::thread::sleep(HOLD + Duration::from_millis(400));
+        std::thread::sleep(Duration::from_millis(1500 + 900));
         assert!(
             failed.is_empty(),
             "capture changed with the sign up: {failed:?}"
@@ -703,6 +713,238 @@ mod tests {
             let _ = DestroyWindow(white);
             let _ = DestroyWindow(dark);
         }
+    }
+
+    /// LIVE, draws on the screen for about 2 x `HEKATON_SIGN_TEST_SECONDS` (default 120 s each).
+    /// Run only while nobody uses the PC: it stops at once when a person's input comes in.
+    /// `cargo test -p hekaton-win --release sign_flicker_over_a_job -- --ignored --nocapture`
+    ///
+    /// The flicker Jon saw, counted. A plain full-screen test window of its own covers the primary
+    /// monitor (nothing of the person's is shown or recorded), then the same 2-minute job runs
+    /// twice: steps in bursts with thinking gaps of 1.5 to 11 s between them, clicks with a ripple.
+    /// "before": the 0.5.1 look (tag and turning mark), the 1.5 s hold, no job. "after": the glow,
+    /// with the job start, renewals and end that Talk sends. Each phase counts how often the sign
+    /// went up and down. With `HEKATON_SIGN_CLIP_DIR` set, the sign is made visible to capture
+    /// and ffmpeg records each phase there (`before.mp4`, `after.mp4`). Never moves the mouse.
+    #[test]
+    #[ignore = "draws on the screen"]
+    fn sign_flicker_over_a_job() {
+        use std::io::Write;
+        use windows::Win32::Foundation::{HWND, LRESULT, POINT, RECT};
+        use windows::Win32::Graphics::Gdi::{CreateSolidBrush, HBRUSH};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE,
+            PeekMessageW, RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage,
+            WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        };
+        use windows::core::PCWSTR;
+
+        extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            // SAFETY: default handling for our own test window.
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        let last_input = || {
+            let mut li = LASTINPUTINFO {
+                cbSize: size_of::<LASTINPUTINFO>() as u32,
+                dwTime: 0,
+            };
+            // SAFETY: reads the last input tick into a local.
+            let _ = unsafe { GetLastInputInfo(&mut li) };
+            li.dwTime
+        };
+        let mon = crate::display::monitors().expect("monitors")[0].rect;
+        let r = mon;
+        let area = RECT {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+        };
+        let seconds: f64 = std::env::var("HEKATON_SIGN_TEST_SECONDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(120.0);
+        let clip_dir = std::env::var("HEKATON_SIGN_CLIP_DIR").ok();
+        // SAFETY: a solid brush and a window class of our own; the window is ours and destroyed below.
+        let backdrop = unsafe {
+            let cls: Vec<u16> = "HekatonFlickerTest\0".encode_utf16().collect();
+            let brush: HBRUSH = CreateSolidBrush(windows::Win32::Foundation::COLORREF(
+                draw::colorref(0x2A2E35),
+            ));
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(proc_),
+                lpszClassName: PCWSTR(cls.as_ptr()),
+                hbrBackground: brush,
+                ..Default::default()
+            };
+            RegisterClassW(&wc);
+            let h = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                PCWSTR(cls.as_ptr()),
+                PCWSTR(cls.as_ptr()),
+                WS_POPUP,
+                r.left,
+                r.top,
+                r.width(),
+                r.height(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("test window");
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            h
+        };
+        let pump = |ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            let mut msg = MSG::default();
+            while Instant::now() < end {
+                // SAFETY: drains this thread's queue into a local MSG.
+                while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    // SAFETY: a message we just took off our own queue.
+                    unsafe {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        pump(500);
+        let input0 = last_input();
+        // The job: (seconds from its start, click at) for every step. A simple fixed generator so
+        // both phases run the very same steps.
+        let mut seed = 0x2545_F491u32;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            f64::from(seed % 10_000) / 10_000.0
+        };
+        let mut steps: Vec<(f64, (i32, i32))> = Vec::new();
+        let mut t = 0.3;
+        let mut gaps = 0;
+        while t < seconds - 2.0 {
+            for _ in 0..1 + (rnd() * 3.0) as i32 {
+                let x = r.left + (r.width() as f64 * (0.2 + 0.6 * rnd())) as i32;
+                let y = r.top + (r.height() as f64 * (0.25 + 0.5 * rnd())) as i32;
+                steps.push((t, (x, y)));
+                t += 0.3 + 0.5 * rnd();
+            }
+            t += 1.5 + 9.5 * rnd();
+            gaps += 1;
+        }
+        let mut report = Vec::new();
+        let mut came_back = false;
+        for (phase, look, hold_ms, job) in [
+            ("before", SignLook::Hands, 1500u64, false),
+            ("after", SignLook::Glow, HOLD.as_millis() as u64, true),
+        ] {
+            if came_back {
+                break;
+            }
+            *view::TEST_AREA.lock().unwrap() = Some((area, POINT { x: 0, y: 0 }));
+            let shared = start(
+                DrivingSign {
+                    look,
+                    cursor: false,
+                    stop: StopKey::Off,
+                    capture_visible: clip_dir.is_some(),
+                },
+                Arc::new(|| {}),
+                true,
+            )
+            .expect("sign");
+            shared.hold_ms.store(hold_ms, Ordering::Relaxed);
+            let rec = clip_dir.as_ref().map(|d| {
+                let out = std::path::Path::new(d).join(format!("{phase}.mp4"));
+                std::process::Command::new("ffmpeg")
+                    .args(["-y", "-v", "error", "-f", "gdigrab", "-framerate", "30"])
+                    .args([
+                        "-offset_x",
+                        &r.left.to_string(),
+                        "-offset_y",
+                        &r.top.to_string(),
+                    ])
+                    .args(["-video_size", &format!("{}x{}", r.width(), r.height())])
+                    .args(["-draw_mouse", "0", "-i", "desktop"])
+                    .args([
+                        "-vf",
+                        "scale=1280:-2",
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "veryfast",
+                    ])
+                    .args(["-crf", "20", "-pix_fmt", "yuv420p"])
+                    .arg(&out)
+                    .stdin(std::process::Stdio::piped())
+                    .spawn()
+                    .expect("ffmpeg")
+            });
+            pump(1200);
+            let t0 = Instant::now();
+            let mut renewed = -100.0;
+            let mut job_on = false;
+            for &(at, (x, y)) in &steps {
+                while t0.elapsed().as_secs_f64() < at {
+                    pump(20);
+                    if last_input() != input0 {
+                        came_back = true;
+                        break;
+                    }
+                }
+                if came_back {
+                    break;
+                }
+                *view::TEST_AREA.lock().unwrap() = Some((area, POINT { x, y }));
+                shared.driving();
+                shared.mouse(Some((x, y)));
+                // Talk: a job starts with the first step and is renewed every 20 s.
+                if job && at - renewed > 20.0 {
+                    shared.job(true);
+                    job_on = true;
+                    renewed = at;
+                }
+            }
+            if job_on {
+                pump(1500); // the model writes its answer, then the job is over
+                shared.job(false);
+            }
+            pump(hold_ms + 1500);
+            if let Some(mut child) = rec {
+                if let Some(mut i) = child.stdin.take() {
+                    let _ = i.write_all(b"q");
+                }
+                let _ = child.wait();
+            }
+            let (shows, hides) = (
+                shared.shows.load(Ordering::Relaxed),
+                shared.hides.load(Ordering::Relaxed),
+            );
+            let line = format!(
+                "{phase}: {} steps, {gaps} thinking gaps, {:.0} s: sign went up {shows} times and down {hides} times",
+                steps.len(),
+                t0.elapsed().as_secs_f64()
+            );
+            eprintln!("{line}");
+            report.push((phase, shows, hides));
+            shared.hold_ms.store(0, Ordering::Relaxed);
+        }
+        *view::TEST_AREA.lock().unwrap() = None;
+        // SAFETY: our own test window.
+        unsafe {
+            let _ = DestroyWindow(backdrop);
+        }
+        assert!(!came_back, "a person came back: stopped early");
+        let after = report.iter().find(|r| r.0 == "after").expect("after ran");
+        assert_eq!(
+            (after.1, after.2),
+            (1, 1),
+            "the glow went up once and down once"
+        );
     }
 
     #[test]
