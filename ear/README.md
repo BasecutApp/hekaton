@@ -14,9 +14,13 @@ The ear starts asleep and can stay on all day.
 
 - Say "hey Hekaton" to wake it. You hear a short rising chime. Say what you want in the same breath if you like: "hey Hekaton, show me where the settings are".
 - Say "go away", "ignore me" or "go to sleep" when you are done. You hear a falling chime. It also falls asleep after 5 quiet minutes (`--awake-minutes 10` changes that).
-- Asleep, it only listens for its name, with a tiny speech reader on the processor: about 12 MB of memory, well under 1% of one processor core, nothing on the graphics card. Nothing you say while it sleeps is sent anywhere, except a lone "stop", which always pauses Hekaton.
-- Awake, it reads speech with the bigger reader (on the graphics card when there is room) and gives that memory back when it falls asleep.
+- Asleep, all that runs is the microphone and a check for loudness. When a sentence starts, a small speech reader starts in its own process and reads only the first seconds, for the name; it ends again after a quiet minute. Nothing you say while the ear sleeps is sent anywhere, except a lone "stop", which always pauses Hekaton.
+- Awake, the bigger reader starts in its own process (on the graphics card when there is room), and the small one reads your words until it is ready. Falling asleep ends that process, which is the only way to give all of its memory back.
 - `Start-Ear.cmd --awake` skips the wake word: it listens from the start and never sleeps. `--no-sound` turns the chimes off.
+
+## With Hekaton Talk
+
+When Talk sits beside the ear (`talk\talk.py` next to `ear\`), "hey Hekaton" opens Talk instead, and the rest of the sentence is your first request: "hey Hekaton, show me where the settings are". Ctrl+Shift+Space opens it too. While Talk is open it has the microphone and the key; "go away", "ignore me" or 5 quiet minutes close it, and the ear listens for its name again. `--talk off` keeps the ear on its own.
 
 ## What happens when you talk
 
