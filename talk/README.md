@@ -31,7 +31,7 @@ Shift+Esc stops it too. It also waits while you use the mouse or keyboard yourse
 
 ## What it may touch
 
-It starts with browsers only: Edge, Chrome, Brave and Firefox. The menu on the bar changes the list of programs, or open it like this:
+It may use any app on the screen, the same way you do. To keep it to some programs, pick "Web browsers only" (Edge, Chrome, Brave and Firefox) in the bar's menu, choose your own list there, or open it like this:
 
 ```bat
 Start-Talking.cmd --apps mspaint.exe,msedge.exe
