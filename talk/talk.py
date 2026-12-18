@@ -21,6 +21,7 @@ from crew import Crew
 
 RATE, HOME, HEKATON, QUIET = 16000, Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk", brains.HEKATON, brains.QUIET
 BROWSERS = "brave.exe,chrome.exe,msedge.exe,firefox.exe"
+REST = 600  # seconds with nothing asked: the model's session ends, and the first words after it start a new one
 CFG = {"brain": "sonnet", "pace": "normal", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "wake": True}
 SHOW = re.compile(r"\b(show me|where (do|can|would|should) i|how (do|can|would|should) i|walk me through|guide me|point (me|out)|i need help (on|with|finding)|help me find)\b", re.I)  # the person wants to be shown, not to have it done
 TERMS = re.compile(r"\W*(?:(?:and|so|now|then|okay|ok)\W+)*(?:the (?:second|moment|minute|instant)|as soon as|when|whenever|once|if|every time|each time)\b", re.I)  # an order with a condition: only the whole of it is safe to act on
@@ -214,7 +215,7 @@ class App:
                     except OSError: pass
                     finally: me and app.crew.turns.give(me); app.put("hand", {"name": q["turn"], "acting": False})
                 else: self.wfile.write((json.dumps(app.asked(q)) + "\n").encode())
-        self.doing = ""; self.acts = self.marked = self.jobs = 0; self.acted = self.over = False; threading.Thread(target=self.beat, daemon=True).start(); self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Asked); self.server.daemon_threads = True; threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.doing = ""; self.acts = self.marked = self.jobs = 0; self.acted = self.over = self.waking = False; self.used = time.time(); self.hear = None; threading.Thread(target=self.beat, daemon=True).start(); self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Asked); self.server.daemon_threads = True; threading.Thread(target=self.server.serve_forever, args=(3600,), daemon=True).start()  # nothing calls shutdown, so it need not wake twice a second to look
 
     live = property(lambda s: bool(s.brain and s.brain.live))
     working = property(lambda s: bool(s.brain and s.brain.busy) or s.crew.busy)
@@ -256,7 +257,7 @@ class App:
         self.mood()
 
     def mood(self):
-        if self.bar: self.bar.put("state", "stopped" if self.stopped else "working" if self.working and self.brain and self.brain.ready.is_set() else "muted" if self.muted else "listening" if self.brain else "ready")
+        if self.bar: self.bar.put("state", "stopped" if self.stopped else "working" if self.working and self.brain and self.brain.ready.is_set() else "muted" if self.muted else "listening" if self.brain or self.hear else "ready")
 
     # what the bridge asks
     def asked(self, q):
@@ -320,10 +321,23 @@ class App:
         if r and r.returncode == 2: self.jobs = None
     def beat(self):
         while not self.over:
-            time.sleep(.2); on = self.acted and self.working and not self.stopped
+            time.sleep(.2 if self.working or self.jobs else 1); on = self.acted and self.working and not self.stopped  # a second apart while nothing works
             if self.jobs is not None and (on and time.time() - self.jobs > 20 or self.jobs and not self.working): self.job(on)
             if not self.working: self.acted = False
             if self.cfg.get("wake", True) and not self.asleep and not self.muted and not self.working and not self.question and time.time() - self.heard_at > 300: self.sleep("5 quiet minutes")
+            if self.brain and not self.working and not self.question and time.time() - self.used > REST: self.rest()
+
+    def rest(self):
+        """Nothing asked for a while: end the model's session, which frees its memory. The next words start a new one."""
+        with self.gate:
+            b, self.brain = self.brain, None
+        if b: self.log("note", "the model rests until the next words"); b.close(); self.mood()
+
+    def warm(self):
+        """Start the model if it is not running, once, without waiting for it."""
+        self.used = time.time()
+        if self.brain or self.waking: return
+        self.waking = True; threading.Thread(target=self.begin, args=(True,), daemon=True).start()
 
     def go(self): self.stopped = False; self.hekaton("resume"); self.log("note", "Hekaton may act again"); self.mood()
 
@@ -368,17 +382,21 @@ class App:
     def tell(self, text):
         if not self.stopped and self.brain and not self.brain.busy: self.hekaton("resume")  # a new request: Hekaton may act again after the person used the mouse in between
         text = self.with_notes(self.show_mode(text))
+        self.used = time.time()
         if self.bar: self.bar.put("clear", 5)  # a mark made while this was still being said stays
         if self.crew.hands: self.crew.tell(text); text += " (Your hands heard this too.)"
         if self.brain and self.brain.gone: self.later = text; return self.restart()  # its session ended: start a new one and give it these words
         if self.brain: self.brain.tell(text)
-        else: self.later = text
-    def glance(self): self.brain and not self.crew.busy and self.brain.glance()
+        else: self.later = text; self.warm()  # the model starts on first use, not with Talk
+    def glance(self):
+        if self.bar and self.bar.shown and not self.brain: return self.warm()  # someone starts to talk: start the model now, it is ready by the end of the sentence
+        self.brain and not self.crew.busy and self.brain.glance()
     def toggle_mic(self): self.muted = not self.muted; self.show("note", "Microphone off. Typing still works." if self.muted else "Listening")
     def toggle(self):
         on = not self.bar.shown
         if self.cfg.get("wake", True): return self.wake_up() if on else self.sleep("hidden")
         self.bar.put("shown", on); self.muted = not on or bool(self.a.wav and False); self.show("note", "Listening")
+        if on: self.warm()
     def sleep(self, why):
         """Back to listening for its name only: the bar hides and the big speech reader gives its memory back."""
         if self.asleep: return
@@ -387,7 +405,7 @@ class App:
         if getattr(self, "hear", None): self.hear.close()
         wake.trim()
     def wake_up(self):
-        self.asleep = self.muted = False; self.heard_at = time.time(); self.bar and self.bar.put("shown", True); self.log("note", "awake"); self.show("note", "Listening"); self.glance()
+        self.asleep = self.muted = False; self.heard_at = time.time(); self.bar and self.bar.put("shown", True); self.log("note", "awake"); self.show("note", "Listening"); self.warm(); self.glance()
     def spot(self, audio):
         if self.spotter is None: self.spotter = wake.Spotter()
         got = self.spotter(audio); self.asleep and wake.trim(); return got
@@ -401,16 +419,21 @@ class App:
         """The bar is gone already; the models get a moment to finish, then they are ended."""
         self.over = True; self.answer(False) if self.question else None; left = self.crew.away(); self.brain and self.brain.close(); [t.join(4) for t in left]; self.job(False)
 
-    def begin(self):
+    def begin(self, quiet=False):
+        """quiet: started by the person's own words, so the bar keeps showing them instead of notes."""
+        try: self.start(quiet)
+        finally: self.waking = False
+
+    def start(self, quiet):
         old, self.brain = self.brain, None; self.crew.away()
         if old: old.close()
-        self.show("note", "Getting ready..."); hands = self.hands_spec; env = self.env()
+        quiet or self.show("note", "Getting ready..."); hands = self.hands_spec; env = self.env()
         try: b = (brains.Local if self.cfg["brain"] == "local" else brains.Claude)(self.cfg, self.show, Path(self.a.work).resolve(), env, hands); b.ready.wait(60)
         except Exception as e: return self.show("note", f"Could not start the model: {str(e)[:80]}")
         self.brain = b; text, self.later = self.later, None
         if b.gone: why = (Path(self.a.work) / "err.txt").read_text(encoding="utf-8", errors="replace").strip().splitlines(); return self.show("note", f"The model did not start. {why[-1][:90] if why else 'Try Start over in the menu.'}")
         if text: return b.tell(text)
-        self.show("note", "Listening" if not self.muted else "Ready"); self.log("note", f"ready. May touch: {self.cfg['apps'] or 'any app'}")
+        quiet or self.show("note", "Listening" if not self.muted else "Ready"); self.log("note", f"ready. May touch: {self.cfg['apps'] or 'any app'}")
 
 
 def main():
@@ -428,7 +451,8 @@ def main():
         if not a.fresh and not first(): return
         app.bar = Bar(app, a.film, a.at and [float(v) for v in a.at.split(",")], a.record); name = hotkey(app.toggle); log("note", f"bar open, key: {name}")
     def work():
-        app.begin()
+        if a.no_mic or a.wav or a.scene: app.begin()  # tests and recordings talk at once; a person starts the model by talking or typing
+        else: app.show("note", "Getting ready...")
         if a.say: app.show("heard", a.say); app.said(a.say)
         if a.no_mic: return
         app.hear = Ear(app.cfg["ear"], app.show); app.show("note", f"Listening. {name} hides me." if name else "Listening"); listen(a, app, app.show, lambda x: wake.rest(app.hear(x))); time.sleep(a.hold); app.quit()

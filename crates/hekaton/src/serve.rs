@@ -338,7 +338,7 @@ pub fn serve(
     let requests = request_pool("request", REQUEST_WORKERS, &daemon, &server, &stop)?;
     let controls = request_pool("control", CONTROL_WORKERS, &daemon, &server, &stop)?;
     let rejections = rejection_pool()?;
-    {
+    let idle_thread = {
         // Exit when no request has arrived for the idle timeout. hekaton starts on demand and goes
         // away again, because it is not meant to be resident; the shim starts it on the next call.
         let (daemon, server, stop) = (daemon.clone(), server.clone(), stop.clone());
@@ -358,8 +358,8 @@ pub fn serve(
                         return;
                     }
                 }
-            })?;
-    }
+            })?
+    };
     for request in server.incoming_requests() {
         if stop.load(Ordering::SeqCst) {
             request.abort();
@@ -415,17 +415,24 @@ pub fn serve(
         }
     }
     stop.store(true, Ordering::SeqCst);
+    idle_thread.thread().unpark();
     Ok(())
 }
 
-/// Sleep `total`, in short slices, returning early once `stop` is set.
+/// Sleep `total`, returning early once `stop` is set and this thread is unparked. The thread sleeps the
+/// whole time: it used to wake every 50 ms to look at `stop`, 20 wakeups a second for the daemon's
+/// whole life, which kept an idle daemon from ever being idle.
 fn sleep_unless(stop: &AtomicBool, total: Duration) {
-    let slice = Duration::from_millis(50).min(total);
-    let mut left = total;
-    while !left.is_zero() && !stop.load(Ordering::SeqCst) {
-        let step = slice.min(left);
-        thread::sleep(step);
-        left = left.saturating_sub(step);
+    let until = Instant::now() + total;
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let now = Instant::now();
+        if now >= until {
+            return;
+        }
+        thread::park_timeout(until - now); // may wake early for no reason: look again
     }
 }
 

@@ -229,4 +229,20 @@ app = new(); app.brain.busy = False; app.tell("[talking] show me where I go to")
 app.brain.busy = True; app.tell("[finished] The whole request was: show me where I go to delete games"); assert app.brain.out[-1].startswith("[show mode] [finished]")
 app.brain.busy = False; app.tell("[finished] The whole request was: Okay, take me there."); assert app.brain.out[-1] == "[finished] The whole request was: Okay, take me there." and not app.showing
 app.tell("[finished] The whole request was: How do I uninstall a game?"); assert app.showing
+# the model starts on first use, not with Talk, and rests after a quiet while (footprint, 2026-12-18)
+app = new(); app.brain = None; started = []; app.begin = lambda quiet=False: started.append(quiet)
+app.tell(F + "open the mail"); app.tell(F + "open the mail now"); time.sleep(.1); assert started == [True] and app.later == F + "open the mail now", "words start the model once and wait for it"
+app = new(); app.brain.busy = False; app.used = time.time() - talk.REST - 1; b = app.brain; closed = []; b.close = lambda: closed.append(1)
+time.sleep(1.4); assert app.brain is None and closed == [1], "a quiet model rests"; app.over = True
+app = new(); app.brain.busy = True; app.used = time.time() - talk.REST - 1; time.sleep(1.4); assert app.brain is not None, "a model at work never rests"; app.over = True
+# a hidden, still bar has no timer; a put from another thread wakes it, a level meter does not (footprint, 2026-12-18)
+from PySide6.QtCore import QCoreApplication, QTimer, Qt
+import bar as barmod
+qa = QCoreApplication.instance() or QCoreApplication([]); b = object.__new__(barmod.Bar); b.events, b.asleep, b.ended = queue.Queue(), False, False
+b.timer = QTimer(); b.timer.start(8); b.waker = barmod.Waker(); b.waker.ring.connect(b.wake, Qt.ConnectionType.QueuedConnection)
+b.sleep(); assert b.asleep and not b.timer.isActive()
+b.put("loud", .5); qa.processEvents(); assert b.events.empty() and not b.timer.isActive(), "a level meter neither wakes nor piles up"
+threading.Thread(target=lambda: b.put("shown", True)).start(); time.sleep(.1); qa.processEvents(); assert b.timer.isActive() and not b.asleep and b.events.get_nowait() == ("shown", True)
+b.timer.stop(); b.put("state", "ready"); b.sleep(); assert not b.asleep and b.timer.isActive(), "something put just before sleeping is not stranded"
+b.timer.stop()
 print("all parts pass")

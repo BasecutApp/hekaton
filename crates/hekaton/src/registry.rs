@@ -82,7 +82,7 @@ pub fn host_pid(table: &ProcTable, me: u32, own_name: &str) -> Option<u32> {
     let mut pid = me;
     for _ in 0..HOST_DEPTH {
         let parent = table.parent(pid);
-        if parent == 0 || !table.contains(parent) {
+        if parent == 0 || !table.contains(parent) || reused(table, parent, pid) {
             return Some(0); // the parent no longer exists
         }
         if !is_launcher(&table.name(parent), own_name) {
@@ -91,6 +91,15 @@ pub fn host_pid(table: &ProcTable, me: u32, own_name: &str) -> Option<u32> {
         pid = parent;
     }
     None
+}
+
+/// Is `parent` a newer process that only got the dead parent's number? Windows keeps a child's parent
+/// pid when the parent ends and gives the number to the next new process, so a shim whose host died
+/// could take an unrelated program for its host and stay for good. A real parent started before its
+/// child. Unknown start times count as not reused.
+fn reused(table: &ProcTable, parent: u32, child: u32) -> bool {
+    let (p, c) = (table.created_of(parent), table.created_of(child));
+    p != 0 && c != 0 && p > c
 }
 
 /// True while the program that started this shim still runs. Cannot tell counts as alive: a shim is
@@ -378,6 +387,10 @@ mod tests {
                 proc(11, 12, "hekaton.exe", ""),
                 proc(12, 13, "hekaton.exe", ""),
             ])
+            .map(|p| ProcessInfo {
+                started_at: Some(9000 - u64::from(p.pid)), // each parent older than its child
+                ..p
+            })
             .collect();
         let t = ProcTable::new(table);
         assert_eq!(host_pid(&t, 1, "hekaton.exe"), None);
@@ -465,6 +478,21 @@ mod tests {
         rig.register_me(800);
         rig.sibling(2000, 800, 10_060.0, true);
         assert!(!rig.reaper.superseded(&rig.t(), Duration::from_secs(10_000)));
+    }
+
+    #[test]
+    fn a_host_number_taken_by_a_newer_process_counts_as_gone() {
+        let mut rig = Rig::new();
+        // the host 800 ended and its number went to a program started after the shim
+        rig.table[2].started_at = Some(9000);
+        assert_eq!(host_pid(&rig.t(), 1000, "hekaton.exe"), Some(0));
+        assert!(rig.reaper.should_exit(&rig.t(), Duration::ZERO));
+        // the same number with an older start time is the real host
+        rig.table[2].started_at = Some(5800);
+        assert_eq!(host_pid(&rig.t(), 1000, "hekaton.exe"), Some(800));
+        // start times unknown: never a reason to leave
+        rig.table[2].started_at = None;
+        assert_eq!(host_pid(&rig.t(), 1000, "hekaton.exe"), Some(800));
     }
 
     #[test]
