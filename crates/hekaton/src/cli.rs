@@ -21,7 +21,7 @@ use crate::shim::{Activity, Shim, reaper_for, serve_stdio, start_reaper};
 use crate::start::Starter;
 
 /// The short usage line.
-pub const USAGE: &str = "usage: hekaton <acknowledge|status|start|stop|pause|resume|lock|unlock|approve CODE|deny CODE|doctor|daemon|mcp|hk|--version|--build-info>";
+pub const USAGE: &str = "usage: hekaton <acknowledge|status|start|stop|pause|resume|job start|job end|lock|unlock|approve CODE|deny CODE|doctor|daemon|mcp|hk|--version|--build-info>";
 
 fn exe_path() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hekaton"))
@@ -140,6 +140,7 @@ pub fn main(args: Vec<String>) -> i32 {
         "stop" => cmd_stop(),
         "pause" => cmd_pause(true),
         "resume" => cmd_pause(false),
+        "job" => cmd_job(&rest),
         "acknowledge" => cmd_acknowledge(),
         "lock" => cmd_lock(&rest),
         "unlock" => cmd_unlock(),
@@ -479,6 +480,44 @@ fn cmd_pause(pause: bool) -> i32 {
                 eprintln!("hekaton: {why}");
                 1
             }
+        }
+        Err(e) => {
+            eprintln!("hekaton: the daemon did not answer ({e}). Is it running? hekaton status");
+            1
+        }
+    }
+}
+
+/// `hekaton job start|end`: a client (Talk) says a job runs or has ended, so the sign stays up
+/// between steps instead of dropping while the model thinks. Exit 2 for anything else.
+fn cmd_job(rest: &[String]) -> i32 {
+    let on = match rest.first().map(String::as_str) {
+        Some("start") => true,
+        Some("end") => false,
+        _ => {
+            eprintln!("hekaton: job start|end");
+            return 2;
+        }
+    };
+    let cfg = Config::from_system();
+    let link = local_link(
+        &cfg,
+        &StartOptions {
+            cmd: None,
+            task: None,
+        },
+        Duration::from_secs(5),
+    );
+    let body = if on {
+        &b"{\"on\":true}"[..]
+    } else {
+        &b"{\"on\":false}"[..]
+    };
+    match link.send("POST", "/job", Some(body)) {
+        Ok(reply) if reply.status == 200 => 0,
+        Ok(reply) => {
+            eprintln!("hekaton: job refused ({})", reply.status);
+            1
         }
         Err(e) => {
             eprintln!("hekaton: the daemon did not answer ({e}). Is it running? hekaton status");

@@ -143,9 +143,10 @@ pub fn default_value(key: &str) -> Option<Value> {
         // 0.5.0: "1" refuses browser developer tools and page source (F12, view-source: ...).
         // Owner-set only; off by default
         "block_dev_tools" => Value::from(false),
-        // 0.5.1: the on-screen "AI is driving" sign: "hands" (the mark on the AI's pointer) or "off".
+        // The on-screen "AI is driving" sign: "glow" (a glow around the screen edges, 0.6.1),
+        // "hands" (the 0.5.1 mark on the AI's pointer and the corner tag) or "off".
         // Owner-set only. Kept out of every screen capture, so the model never sees it
-        "driving_sign" => Value::from("hands"),
+        "driving_sign" => Value::from("glow"),
         // 0.5.1: "0" keeps the normal mouse pointer while Hekaton drives
         "driving_cursor" => Value::from(true),
         // 0.5.1: the simple stop while Hekaton drives: "shift_esc" (default, no keyboard hook),
@@ -484,7 +485,7 @@ impl Config {
             _ => String::new(),
         };
         DrivingSign {
-            look: SignLook::parse(&text("driving_sign")).unwrap_or(SignLook::Hands),
+            look: SignLook::parse(&text("driving_sign")).unwrap_or(SignLook::Glow),
             cursor: self.flag("driving_cursor"),
             stop: StopKey::parse(&text("stop_key")).unwrap_or(StopKey::ShiftEsc),
             capture_visible: text("driving_sign_capture") == "visible",
@@ -1002,7 +1003,7 @@ mod tests {
             ("excel_read_max_cells", Value::from(20000)),
             ("block_local_files", Value::from(false)),
             ("block_dev_tools", Value::from(false)),
-            ("driving_sign", Value::from("hands")),
+            ("driving_sign", Value::from("glow")),
             ("driving_cursor", Value::from(true)),
             ("stop_key", Value::from("shift_esc")),
             ("driving_sign_capture", Value::from("hidden")),

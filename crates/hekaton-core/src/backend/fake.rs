@@ -136,6 +136,7 @@ struct State {
     hotkey: Option<Arc<dyn Fn() + Send + Sync>>,
     sign: Option<(DrivingSign, Arc<dyn Fn() + Send + Sync>)>,
     driving_calls: u64,
+    jobs: Vec<bool>,
     chord_hook: Option<ChordHook>,
     launch_hook: Option<LaunchHook>,
     click_hook: Option<ClickHook>,
@@ -282,6 +283,7 @@ impl FakeBackend {
                 hotkey: None,
                 sign: None,
                 driving_calls: 0,
+                jobs: Vec::new(),
                 chord_hook: None,
                 launch_hook: None,
                 click_hook: None,
@@ -689,6 +691,11 @@ impl FakeBackend {
     /// How many times the core said an acting step was coming.
     pub fn driving_calls(&self) -> u64 {
         self.st().driving_calls
+    }
+
+    /// Every job start (true) and end (false) the core passed on, oldest first.
+    pub fn jobs(&self) -> Vec<bool> {
+        self.st().jobs.clone()
     }
 
     /// A person used the simple stop. Returns false when no sign was armed.
@@ -2015,6 +2022,10 @@ impl Backend for FakeBackend {
 
     fn driving(&self) {
         self.st().driving_calls += 1;
+    }
+
+    fn job(&self, on: bool) {
+        self.st().jobs.push(on);
     }
 }
 

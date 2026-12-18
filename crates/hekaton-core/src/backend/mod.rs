@@ -688,6 +688,11 @@ pub trait Backend: Send + Sync {
     /// itself a short hold after the last call.
     fn driving(&self) {}
 
+    /// A client says a job runs (`on`) or has ended. While a job runs the sign stays up between
+    /// two acting steps however long the model thinks; it goes down as soon as the job ends. A
+    /// job that is not renewed lapses by itself, so a client that dies never leaves the sign up.
+    fn job(&self, _on: bool) {}
+
     // ------------------------------------------------------------------ provided helpers
 
     /// Is the point inside the virtual desktop?

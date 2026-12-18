@@ -386,6 +386,15 @@ impl Daemon {
                     &json!({"ok": true, "result": if pause { "paused" } else { "resumed" }}),
                 )
             }
+            // `hekaton job start|end`: Talk says a job runs, so the sign stays up between steps.
+            "job" => {
+                let on = args.get("on").and_then(Value::as_bool).unwrap_or(false);
+                self.computer.backend().job(on);
+                Response::json(
+                    200,
+                    &json!({"ok": true, "result": if on { "job on" } else { "job over" }}),
+                )
+            }
             // The person's answer to a chat approval code, sent by `hekaton approve|deny CODE`
             "approve" | "deny" => {
                 let code = args.get("code").and_then(Value::as_str).unwrap_or("");

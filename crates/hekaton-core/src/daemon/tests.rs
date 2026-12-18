@@ -902,7 +902,7 @@ fn the_sign_is_armed_from_owner_config_with_the_recommended_defaults() {
     assert_eq!(
         r.fake.armed_sign(),
         Some(DrivingSign {
-            look: SignLook::Hands,
+            look: SignLook::Glow,
             cursor: true,
             stop: StopKey::ShiftEsc,
             capture_visible: false,
@@ -938,7 +938,7 @@ fn an_unknown_value_keeps_the_default_and_everything_off_arms_nothing() {
     );
     assert!(typo.daemon.arm_driving_sign());
     let sign = typo.fake.armed_sign().unwrap();
-    assert_eq!(sign.look, SignLook::Hands);
+    assert_eq!(sign.look, SignLook::Glow);
     assert_eq!(sign.stop, StopKey::ShiftEsc);
     assert!(
         !sign.stop.needs_hook(),
@@ -1190,4 +1190,14 @@ fn strip_timings(v: &mut Value) {
         Value::Array(a) => a.iter_mut().for_each(strip_timings),
         _ => {}
     }
+}
+
+/// `hekaton job start|end` (Talk): the daemon passes a job's start and end to the sign.
+#[test]
+fn a_job_start_and_end_reach_the_sign() {
+    let r = rig();
+    assert_eq!(r.post("/job", json!({"on": true})).status, 200);
+    assert_eq!(r.post("/job", json!({"on": false})).status, 200);
+    assert_eq!(r.post("/job", json!({})).status, 200, "no flag = over");
+    assert_eq!(r.fake.jobs(), vec![true, false, false]);
 }

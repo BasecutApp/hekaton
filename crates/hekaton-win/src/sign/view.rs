@@ -1,4 +1,5 @@
-//! The sign's windows: the mark on the AI's pointer, the click ripple and the corner tag. Every piece is a small layered, click-through, never-activated, topmost
+//! The sign's windows: the glow round the screen edges ([`super::glow`]), or the 0.5.1 mark on the
+//! AI's pointer and the corner tag, and the click ripple. Every piece is a small layered, click-through, never-activated, topmost
 //! window marked `WDA_EXCLUDEFROMCAPTURE` before it is ever shown, so neither Desktop Duplication
 //! nor a GDI `BitBlt` (Hekaton's two capture paths) ever contains it. If Windows refuses the mark
 //! (older than Windows 10 2004) the piece is destroyed unshown and the sign stays off.
@@ -29,6 +30,7 @@ use windows::core::{PCWSTR, w};
 use super::assets::{self, Style};
 use super::draw::{self, TagGeometry};
 use super::font;
+use super::glow::Glow;
 
 /// Tag blink: the dot is on for this long, then off for this long.
 const BLINK_MS: u128 = 500;
@@ -376,6 +378,8 @@ fn monitor(mouse_recent: bool) -> (RECT, f32) {
 /// The mark on the pointer, the ripple and the tag, drawn from the embedded art.
 pub(crate) struct View {
     style: Style,
+    /// The edge glow, for `driving_sign = glow`; `None` for the 0.5.1 look.
+    glow: Option<Glow>,
     head: String,
     hint: String,
     /// False once Windows refused to keep a piece out of captures: no sign from then on.
@@ -390,6 +394,8 @@ pub(crate) struct View {
     ripple_size: i32,
     mark: Option<Piece>,
     ripple: Option<(Piece, Instant, i32, i32)>,
+    /// The ripple's window between clicks.
+    spare: Option<Piece>,
     tag: Option<Piece>,
     tag_pos: (i32, i32),
     tag_geom: Option<TagGeometry>,
@@ -410,6 +416,7 @@ impl View {
     pub(crate) fn new(look: SignLook, stop: StopKey, exclude: bool) -> Self {
         Self {
             style: Style::embedded(),
+            glow: (look == SignLook::Glow).then(|| Glow::new(exclude)),
             head: "HEKATON IS DRIVING".to_string(),
             hint: stop.hint().to_uppercase(),
             ok: look != SignLook::Off,
@@ -422,6 +429,7 @@ impl View {
             ripple_size: 0,
             mark: None,
             ripple: None,
+            spare: None,
             tag: None,
             tag_pos: (0, 0),
             tag_geom: None,
@@ -444,6 +452,10 @@ impl View {
         if !self.ok {
             return;
         }
+        if self.glow.is_some() {
+            self.show_glow(mouse_recent);
+            return;
+        }
         let (mon, scale) = monitor(mouse_recent);
         if !self.up || mon != self.mon || (scale - self.scale).abs() > f32::EPSILON {
             self.mon = mon;
@@ -462,15 +474,52 @@ impl View {
         self.tick(mouse_recent);
     }
 
+    /// The glow look: fade the glow in on every monitor; the ripple is sized for the monitor acted on.
+    fn show_glow(&mut self, mouse_recent: bool) {
+        let (_, scale) = monitor(mouse_recent);
+        let size = self.s(self.style.ripple_px as f32).max(8);
+        if (scale - self.scale).abs() > f32::EPSILON || size != self.ripple_size || !self.up {
+            self.scale = scale;
+            self.ripple_size = self.s(self.style.ripple_px as f32).max(8);
+            self.ripple_frames = assets::ripple()
+                .map(|f| f.at_size(self.ripple_size))
+                .unwrap_or_default();
+        }
+        let ok = self.glow.as_mut().is_some_and(Glow::show);
+        if !ok {
+            self.ok = false;
+            if let Some(g) = self.glow.as_mut() {
+                g.drop_now();
+            }
+            self.up = false;
+            return;
+        }
+        self.up = true;
+        self.tick(mouse_recent);
+    }
+
+    /// Is anything still moving after the sign went down (a fade, a ripple)? The sign thread keeps
+    /// its timer while this is true.
+    pub(crate) fn busy(&self) -> bool {
+        self.glow.as_ref().is_some_and(Glow::busy) || self.ripple.is_some()
+    }
+
+    /// Go down. The glow fades out; the 0.5.1 look goes at once.
     pub(crate) fn hide(&mut self) {
+        if let Some(g) = self.glow.as_mut() {
+            g.hide();
+            self.up = false;
+            return;
+        }
         if let Some(t) = self.tag.as_mut() {
             t.hide();
         }
         if let Some(m) = self.mark.as_mut() {
             m.hide();
         }
-        if let Some((p, ..)) = self.ripple.as_mut() {
+        if let Some((mut p, ..)) = self.ripple.take() {
             p.hide();
+            self.spare = Some(p);
         }
         self.up = false;
     }
@@ -479,6 +528,7 @@ impl View {
         self.tag = None;
         self.mark = None;
         self.ripple = None;
+        self.spare = None;
         if let Some((a, b)) = self.fonts.take() {
             // SAFETY: our own fonts.
             unsafe {
@@ -609,8 +659,13 @@ impl View {
             return;
         }
         let size = self.ripple_size;
-        let piece = match self.ripple.take() {
-            Some((p, ..)) => Some(p),
+        let piece = match self
+            .ripple
+            .take()
+            .map(|r| r.0)
+            .or_else(|| self.spare.take())
+        {
+            Some(p) => Some(p),
             None => Piece::new(size, size, self.exclude),
         };
         if let Some(p) = piece {
@@ -651,6 +706,11 @@ impl View {
 
     /// One animation step. Only what changed is redrawn.
     pub(crate) fn tick(&mut self, mouse_recent: bool) {
+        if let Some(g) = self.glow.as_mut() {
+            g.tick();
+            self.tick_ripple();
+            return;
+        }
         if !self.up {
             return;
         }
@@ -677,12 +737,18 @@ impl View {
                 m.move_to(x, y);
             }
         }
-        // The ripple plays once.
+        self.tick_ripple();
+    }
+
+    /// The ripple plays once.
+    fn tick_ripple(&mut self) {
         let st = &self.style;
+        let mut done = false;
         if let Some((p, start, x, y)) = self.ripple.as_mut() {
             let t = start.elapsed().as_millis() as f32 / st.ripple_ms.max(1) as f32;
             if t >= 1.0 {
                 p.hide();
+                done = true;
             } else {
                 let size = p.w.max(self.ripple_size);
                 let px = if self.ripple_frames.is_empty() {
@@ -709,6 +775,10 @@ impl View {
                 p.paint(size, size, &px);
                 p.commit(*x - size / 2, *y - size / 2, 255);
             }
+        }
+        // Kept for the next click, but no longer playing.
+        if done && let Some((p, ..)) = self.ripple.take() {
+            self.spare = Some(p);
         }
     }
 }

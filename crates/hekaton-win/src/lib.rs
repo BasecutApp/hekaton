@@ -613,6 +613,12 @@ impl Backend for WindowsBackend {
         }
     }
 
+    fn job(&self, on: bool) {
+        if let Some(sign) = sign::get() {
+            sign.job(on);
+        }
+    }
+
     // ------------------------------------------------------------------ provided helpers
 
     fn window_exists(&self, window: WindowRef) -> bool {

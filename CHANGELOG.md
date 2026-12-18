@@ -4,6 +4,8 @@
 
 **Hekaton Talk, a first version, for Windows.** Say what you want done, and Hekaton does it while you are still talking. Speak up while it works and it changes course. "Stop" stops the mouse and keyboard at once, without asking the model. It works with Claude through Claude Code, or with a model on your own PC. See [talk/README.md](talk/README.md).
 
+**A glow instead of a label.** While Hekaton acts, a soft warm light runs along the edges of every screen, the way a room light tells you someone is in. It replaces the "Hekaton is driving" tag and the turning mark on the pointer. It fades in at the first step and stays steady for the whole job: Talk tells Hekaton when its job starts and ends (`hekaton job start|end`), so it no longer blinks off while the model thinks between steps. Without a job it stays up 6 s after the last step. Like the old sign, it never shows in Hekaton's own pictures and takes no clicks. `driving_sign = hands` brings the old look back.
+
 ## 0.6.0 (2026-12-16)
 
 **Rules that run without the model.** A model spends most of a task waiting for its own next reply. `loop` and `if` let it write a rule once, and Hekaton then runs it with no reply in between.

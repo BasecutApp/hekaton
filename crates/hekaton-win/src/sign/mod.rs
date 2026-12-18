@@ -1,8 +1,10 @@
-//! The "AI is driving" sign and the simple stop (0.5.1).
+//! The "AI is driving" sign and the simple stop (0.5.1; the glow and jobs 0.6.1).
 //!
-//! While Hekaton acts, and for [`HOLD`] after its last action, the sign shows on the monitor it acts
-//! on, the pointer becomes the Hekaton pointer, and the stop key is listened for. Owner settings
-//! only (`driving_sign`, `driving_cursor`, `stop_key`); a call can never change them.
+//! While Hekaton acts the sign shows (by default a glow round the edges of every monitor,
+//! [`glow`]), the pointer becomes the Hekaton pointer, and the stop key is listened for. It stays
+//! up for [`HOLD`] after the last action, or, while a client says a job runs ([`Shared::job`]),
+//! until that job ends: so it never blinks off while the model thinks between two steps. Owner
+//! settings only (`driving_sign`, `driving_cursor`, `stop_key`); a call can never change them.
 //!
 //! What the AI receives does not change:
 //! - every sign window is excluded from capture before it is shown ([`view`]), so Desktop
@@ -16,6 +18,7 @@ mod assets;
 mod cursor;
 pub(crate) mod draw;
 mod font;
+mod glow;
 mod stop;
 mod view;
 
@@ -38,15 +41,27 @@ pub(crate) use stop::OwnPresses;
 /// (`0xFF5157xx`), so no app takes our input for a pen.
 pub(crate) const OURS: usize = 0x4845_4B41;
 
-/// The sign stays up this long after the last acting step.
-pub(crate) const HOLD: Duration = Duration::from_millis(1500);
+/// With no job running, the sign stays up this long after the last acting step. Long enough to
+/// bridge most of a model's thinking between two steps; a client that says when its job ends
+/// ([`Shared::job`]) takes the sign down at once instead.
+#[cfg(not(test))]
+pub(crate) const HOLD: Duration = Duration::from_millis(6000);
+#[cfg(test)]
+pub(crate) const HOLD: Duration = Duration::from_millis(700);
+/// A job that is not renewed in this time has lapsed (its client died or forgot to end it). Talk
+/// renews every 20 s.
+#[cfg(not(test))]
+pub(crate) const JOB_TTL: Duration = Duration::from_secs(45);
+#[cfg(test)]
+pub(crate) const JOB_TTL: Duration = Duration::from_millis(2000);
 /// A mouse action this recent puts the sign on the pointer's monitor, else the front window's.
 const MOUSE_RECENT: Duration = Duration::from_secs(3);
-/// The sign thread's timer while the sign is up.
-const TICK_MS: u32 = 50;
+/// The sign thread's timer while the sign is up or fading: one frame at 60 Hz.
+const TICK_MS: u32 = 16;
 
 const WM_SHOW: u32 = WM_APP + 1;
 const WM_CLICK: u32 = WM_APP + 2;
+const WM_JOB_END: u32 = WM_APP + 3;
 
 /// What the AI's path and the sign thread share.
 pub(crate) struct Shared {
@@ -56,6 +71,13 @@ pub(crate) struct Shared {
     last_ms: AtomicU64,
     /// Milliseconds since `epoch` of the last mouse action, plus 1 (0 = never).
     mouse_ms: AtomicU64,
+    /// When a client last said its job runs, plus 1 (0 = never).
+    job_ms: AtomicU64,
+    /// When a client last said its job is over, plus 1 (0 = never).
+    end_ms: AtomicU64,
+    /// How many times the sign went up and down (for the flicker count in tests and the log).
+    pub(crate) shows: AtomicU64,
+    pub(crate) hides: AtomicU64,
     showing: AtomicBool,
     /// Hekaton's own presses of Esc and Pause, for the hotkey stop modes.
     pub(crate) own: Arc<OwnPresses>,
@@ -74,6 +96,32 @@ impl Shared {
         if !self.showing.swap(true, Ordering::AcqRel) {
             self.post(WM_SHOW, 0, 0);
         }
+    }
+
+    /// A client says its job runs (`on`) or is over. Runs keep the sign up between steps; an end
+    /// takes it down at once unless an action came after it. Neither shows the sign by itself.
+    pub(crate) fn job(&self, on: bool) {
+        let at = if on { &self.job_ms } else { &self.end_ms };
+        at.store(self.now_ms(), Ordering::Relaxed);
+        if !on && self.showing.load(Ordering::Relaxed) {
+            self.post(WM_JOB_END, 0, 0);
+        }
+    }
+
+    /// Should the sign go down now?
+    fn over(&self) -> bool {
+        let (last, job, end) = (
+            self.last_ms.load(Ordering::Relaxed),
+            self.job_ms.load(Ordering::Relaxed),
+            self.end_ms.load(Ordering::Relaxed),
+        );
+        if job > end && self.since_ms(&self.job_ms) <= JOB_TTL.as_millis() as u64 {
+            return false;
+        }
+        if end > 0 && end >= last {
+            return true;
+        }
+        self.since_ms(&self.last_ms) > HOLD.as_millis() as u64
     }
 
     /// Hekaton moved or clicked the mouse.
@@ -151,6 +199,10 @@ pub(crate) fn start(
                 epoch: Instant::now(),
                 last_ms: AtomicU64::new(0),
                 mouse_ms: AtomicU64::new(0),
+                job_ms: AtomicU64::new(0),
+                end_ms: AtomicU64::new(0),
+                shows: AtomicU64::new(0),
+                hides: AtomicU64::new(0),
                 showing: AtomicBool::new(false),
                 own: own.clone(),
                 settings,
@@ -197,6 +249,7 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
             WM_SHOW => {
                 if !up {
                     up = true;
+                    shared.shows.fetch_add(1, Ordering::Relaxed);
                     if let Some(v) = view.as_mut() {
                         v.show(mouse_recent);
                     }
@@ -206,8 +259,10 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
                     if use_cursor {
                         cursor::set();
                     }
-                    // SAFETY: a thread timer (no window); WM_TIMER comes to this queue.
-                    timer = unsafe { SetTimer(None, 0, TICK_MS, None) };
+                    if timer == 0 {
+                        // SAFETY: a thread timer (no window); WM_TIMER comes to this queue.
+                        timer = unsafe { SetTimer(None, 0, TICK_MS, None) };
+                    }
                 }
             }
             WM_CLICK => {
@@ -216,9 +271,12 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
                     v.tick(mouse_recent);
                 }
             }
-            WM_TIMER if up && msg.wParam.0 == timer => {
-                if shared.since_ms(&shared.last_ms) > HOLD.as_millis() as u64 {
-                    // Down: hide, stop listening, pointer back.
+            WM_JOB_END | WM_TIMER
+                if timer != 0 && (msg.message == WM_JOB_END || msg.wParam.0 == timer) =>
+            {
+                if up && shared.over() {
+                    // Down: fade out, stop listening, pointer back.
+                    shared.hides.fetch_add(1, Ordering::Relaxed);
                     if let Some(v) = view.as_mut() {
                         v.hide();
                     }
@@ -228,19 +286,21 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
                     if use_cursor {
                         cursor::restore();
                     }
-                    // SAFETY: the thread timer this thread set.
-                    let _ = unsafe { KillTimer(None, timer) };
                     up = false;
                     shared.showing.store(false, Ordering::Release);
                     // A step that came in between the check and the store found `showing` still
                     // true and posted nothing: bring the sign straight back for it.
-                    if shared.since_ms(&shared.last_ms) <= HOLD.as_millis() as u64
-                        && !shared.showing.swap(true, Ordering::AcqRel)
-                    {
+                    if !shared.over() && !shared.showing.swap(true, Ordering::AcqRel) {
                         shared.post(WM_SHOW, 0, 0);
                     }
-                } else if let Some(v) = view.as_mut() {
+                }
+                if let Some(v) = view.as_mut() {
                     v.tick(mouse_recent);
+                }
+                if !up && !view.as_ref().is_some_and(view::View::busy) {
+                    // SAFETY: the thread timer this thread set.
+                    let _ = unsafe { KillTimer(None, timer) };
+                    timer = 0;
                 }
             }
             _ => {
@@ -705,5 +765,76 @@ mod tests {
             std::thread::sleep(Duration::from_millis(200));
             assert!(shared.showing.load(Ordering::Acquire));
         }
+    }
+
+    fn up(shared: &Shared) -> bool {
+        shared.showing.load(Ordering::Acquire)
+    }
+
+    /// Wait up to `ms` for the sign to be down; true when it went down.
+    fn down_within(shared: &Shared, ms: u64) -> bool {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while up(shared) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        !up(shared)
+    }
+
+    /// The flicker Jon saw: steps with long thinking gaps between them. Inside a job the sign goes
+    /// up once and down once, however long the gaps.
+    #[test]
+    fn a_job_keeps_the_sign_up_through_long_gaps_and_ends_it_at_once() {
+        let shared = start(quiet(), Arc::new(|| {}), false).expect("sign thread");
+        shared.driving();
+        shared.job(true);
+        for _ in 0..3 {
+            std::thread::sleep(HOLD + Duration::from_millis(300));
+            assert!(up(&shared), "up through a gap longer than the hold");
+            shared.driving();
+            shared.job(true); // Talk renews its job while it runs
+        }
+        shared.job(false);
+        assert!(down_within(&shared, 300), "down as soon as the job ends");
+        assert_eq!(shared.shows.load(Ordering::Relaxed), 1);
+        assert_eq!(shared.hides.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_job_that_is_not_renewed_lapses() {
+        let shared = start(quiet(), Arc::new(|| {}), false).expect("sign thread");
+        shared.driving();
+        shared.job(true);
+        assert!(
+            down_within(
+                &shared,
+                (JOB_TTL + Duration::from_millis(600)).as_millis() as u64
+            ),
+            "a dead client never leaves the sign up"
+        );
+    }
+
+    #[test]
+    fn a_step_after_the_job_ended_brings_the_sign_back_on_the_hold() {
+        let shared = start(quiet(), Arc::new(|| {}), false).expect("sign thread");
+        shared.driving();
+        shared.job(true);
+        shared.job(false);
+        assert!(down_within(&shared, 300));
+        shared.driving();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(up(&shared), "a new step shows it again");
+        assert!(down_within(
+            &shared,
+            (HOLD + Duration::from_millis(400)).as_millis() as u64
+        ));
+    }
+
+    /// A job start alone (no step yet) shows nothing.
+    #[test]
+    fn a_job_alone_shows_nothing() {
+        let shared = start(quiet(), Arc::new(|| {}), false).expect("sign thread");
+        shared.job(true);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!up(&shared));
     }
 }
