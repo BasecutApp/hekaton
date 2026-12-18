@@ -19,7 +19,8 @@ from crew import Crew
 
 RATE, HOME, HEKATON, QUIET = 16000, Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk", brains.HEKATON, brains.QUIET
 BROWSERS = "brave.exe,chrome.exe,msedge.exe,firefox.exe"
-CFG = {"brain": "sonnet", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto"}
+CFG = {"brain": "sonnet", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "pace": "normal"}
+SHOW = re.compile(r"\b(show me|where (do|can|would|should) i|how (do|can|would|should) i|walk me through|guide me|point (me|out)|i need help (on|with|finding)|help me find)\b", re.I)  # the person wants to be shown, not to have it done
 TERMS = re.compile(r"\W*(?:(?:and|so|now|then|okay|ok)\W+)*(?:the (?:second|moment|minute|instant)|as soon as|when|whenever|once|if|every time|each time)\b", re.I)  # an order with a condition: only the whole of it is safe to act on
 CLOSING = re.compile(r"\b(save|send|submit|post|book|order|delete|close) (it|that|this|them)\b.{0,24}$|\b(that's it|that is it|that's all|go ahead|thank you|thanks)$", re.I)
 GO = re.compile(r"^\W*(?:hekaton\W+)?(?:resume|go on|continue|keep going|carry on)\b[\s,.!]*(?:and|but)?\s*", re.I)
@@ -173,7 +174,7 @@ class App:
     """What the bar's buttons, the voice and the model all talk to."""
     def __init__(self, a, log):
         self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.reply, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, queue.Queue(), secrets.token_hex(16)
-        self.file = HOME / "settings.json"; self.planned = self.job_app = ""; self.t0 = time.time(); self.gate = threading.Lock()
+        self.file = HOME / "settings.json"; self.planned = self.job_app = ""; self.showing = False; self.t0 = time.time(); self.gate = threading.Lock()
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
             if getattr(a, k) is not None: self.cfg[k] = getattr(a, k)
@@ -233,6 +234,7 @@ class App:
 
     # what the bridge asks
     def asked(self, q):
+        if "showing" in q: return {"showing": self.showing}
         if "remember" in q: self.cfg["memory"] = (self.cfg["memory"] + "\n" + q["remember"]).strip()[-2000:]; self.save(); return {}
         if "mark" in q:
             self.marked += 1; self.log("mark", str(q["mark"])); back = queue.Queue(); self.put("mark", (q["mark"], back))
@@ -325,8 +327,16 @@ class App:
         if got: self.log("notes", f"{len(got)} characters for {self.job_app or 'the named app'}")
         return f"{got}\n\n{text}" if got else text
 
+    def show_mode(self, text):
+        """Show or do: a request to be shown where something is gets marks and no clicks, for the whole job."""
+        words = re.sub(r"^\[\w+\]\s*(The whole request was:\s*)?", "", text)
+        new = not self.working
+        if SHOW.search(words) and not self.showing: self.showing = True; self.log("mode", "show"); self.put("mode", "show")
+        elif new and self.showing and not SHOW.search(words): self.showing = False; self.log("mode", "do"); self.put("mode", "do")
+        return "[show mode] " + text if self.showing else text
+
     def tell(self, text):
-        text = self.with_notes(text)
+        text = self.with_notes(self.show_mode(text))
         if self.bar: self.bar.put("clear", 5)  # a mark made while this was still being said stays
         if self.crew.hands: self.crew.tell(text); text += " (Your hands heard this too.)"
         if self.brain and self.brain.gone: self.later = text; return self.restart()  # its session ended: start a new one and give it these words

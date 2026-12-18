@@ -181,4 +181,14 @@ app.job_app = "game.exe"; N.front_app = lambda: ""; app.show("learned", ["Wait f
 seen = []; app.bar = types.SimpleNamespace(put=lambda k, v: seen.append((k, v)), s=1); app.show("plan", "Kill the slime first."); app.show("acts", [{"action": "left_click_drag"}])
 assert ("plan", "Kill the slime first.") in seen and ("caption", ("Kill the slime first.", "Dragging")) in seen, seen
 app.show("says", "Won."); seen.clear(); app.show("acts", [{"action": "left_click"}]); assert ("caption", ("Clicking", "")) in seen, seen
+# pace and show mode
+a = bridge.paced({"actions": [{"action": "click_text", "text": "A"}, {"action": "loop", "until": {"text": "x"}, "steps": [{"action": "left_click"}, {"action": "left_click"}]}, {"action": "key", "text": "enter"}]}, 0.6)["actions"]
+assert [x["action"] for x in a] == ["click_text", "wait", "loop", "key"] and len(a[2]["steps"]) == 2, a
+assert bridge.paced({"actions": [{"action": "left_click"}, {"action": "left_click"}]}, 0)["actions"] == [{"action": "left_click"}, {"action": "left_click"}]
+assert bridge.acting({"actions": [{"action": "screenshot"}, {"action": "loop", "until": {"text": "x"}, "steps": [{"action": "left_click"}]}]}) and not bridge.acting({"actions": [{"action": "zoom"}, {"action": "scroll"}, {"action": "goto", "text": "x"}]})
+assert brains.pace({"pace": "careful"})["gap"] > brains.pace({})["gap"] > brains.pace({"pace": "fast"})["gap"] and brains.pace({"pace": "nonsense"}) == brains.PACES["normal"]
+app = new(); app.brain.busy = False; app.tell("[talking] show me where I go to"); assert app.brain.out[-1] == "[show mode] [talking] show me where I go to" and app.asked({"showing": 1}) == {"showing": True}
+app.brain.busy = True; app.tell("[finished] The whole request was: show me where I go to delete games"); assert app.brain.out[-1].startswith("[show mode] [finished]")
+app.brain.busy = False; app.tell("[finished] The whole request was: Okay, take me there."); assert app.brain.out[-1] == "[finished] The whole request was: Okay, take me there." and not app.showing
+app.tell("[finished] The whole request was: How do I uninstall a game?"); assert app.showing
 print("all parts pass")

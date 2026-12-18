@@ -97,6 +97,25 @@ def short_waits(a):
     return a
 
 
+def paced(a, gap):
+    """The person's pace: a short rest after each acting step of the list, so the app and the person can follow. Not inside a loop, which must react at once."""
+    steps = a.get("actions")
+    if gap <= 0 or not isinstance(steps, list): return a
+    out = []
+    for i, s in enumerate(steps):
+        out.append(s)
+        if isinstance(s, dict) and s.get("action") in ACTS and i < len(steps) - 1: out.append({"action": "wait", "duration": gap})
+    a["actions"] = out; return a
+
+
+def acting(a):
+    """Does this call press, type or move anything in an app?"""
+    return any(s.get("action") in ACTS - {"goto", "open_app", "scroll"} or s.get("action") in ("left_mouse_down", "left_mouse_up", "hold_key", "replace_word", "chase") for s in steps_in(a))
+
+
+SHOWN = "Not run: they asked to be shown where, not to have it done. Mark the place with show, one step at a time, and let them click."
+
+
 def main(session, server):
     ctypes.windll.shcore.SetProcessDpiAwareness(2); hekaton = server[0]; hand, hwnd, held, dead = os.environ.get("TALK_HAND", ""), os.environ.get("TALK_HWND"), {}, set(); labels, own, waiting, old, legacy = {}, {}, {}, None, None  # labels: what the numbers of the last list of controls stand for. own: what this Hekaton can do by itself
     going, ended, loose, told, prev = {}, {}, set(), 0, None  # going: every call to `computer`, each tells whether its answer had a picture. ended: when that answer came. loose: sent next to another call instead of in its list
@@ -171,7 +190,10 @@ def main(session, server):
                     if before.get(timeout=20): loose.discard(i); return text(i, SEEN)
                 except queue.Empty: pass
             a["session_id"] = session
-            if not hand: a["shot_long"] = 1440; short_waits(a)  # every picture the same size, so the model never mixes two scales
+            try: showing = not hand and acting(a) and ask_app(showing=1).get("showing")
+            except OSError: showing = False
+            if showing: return text(i, SHOWN, True)
+            if not hand: a["shot_long"] = 1440; short_waits(a); paced(a, float(os.environ.get("TALK_GAP") or 0))  # every picture the same size, so the model never mixes two scales
             if hwnd:
                 a["scope"] = f"hwnd:{hwnd}"
                 for x in [a, *(y for y in a.get("actions") or [] if isinstance(y, dict))]:  # a long wait would hold up every other hand

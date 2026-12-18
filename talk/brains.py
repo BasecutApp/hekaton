@@ -70,6 +70,21 @@ def claude_code():
     return found[max(found)]
 
 
+# How fast it acts, apart from which model thinks. gap: seconds of rest after each acting step (Talk puts a wait there). most: acting steps per list.
+# effort: how long the model thinks before each round. Careful is for jobs where a rushed move costs (2026-12-18: Slay the Spire, "too fast for its own thinking").
+PACES = {
+    "careful": {"gap": 0.6, "most": 4, "effort": "medium", "say": "Pace: careful. The person wants it slow and right. Put at most 4 acting steps in one list, check each move in its answer before the next round, and take the time to read every value that matters."},
+    "normal": {"gap": 0.15, "most": 10, "effort": "low", "say": ""},
+    "fast": {"gap": 0.0, "most": 25, "effort": "low", "say": "Pace: fast. Put every step you can predict in one list and leave out checks that cannot fail."}}
+SHOWING = (
+    " [show mode] before a request means the person wants to be shown, not to have it done: never click, type, drag or press anything for them. Look, then mark the first place they "
+    "must go with show, one mark with a note of at most 6 words. Then wait for them, with a loop of at most 12 seconds whose until is a word that appears once they have done that step; when it "
+    "comes, mark the next place. If it does not come, reply with a single dot and wait for their words. When the last step is marked, reply in one short sentence.")
+
+
+def pace(cfg): return PACES.get(cfg.get("pace") or "normal", PACES["normal"])
+
+
 def plan_line(text):
     """The one short sentence the model writes before a call: its last sentence, without Markdown, at most 90 characters."""
     t = re.sub(r"[*`#_]+", "", text).strip().splitlines()[-1].strip() if text.strip() else ""
@@ -104,15 +119,15 @@ class Claude:
     def __init__(self, cfg, show, work, env, hands=None, hand=None):
         self.show, self.ready, self.busy, self.look, self.gone, self.last = show, threading.Event(), True, None, False, ""; self.cut = self.fresh = False
         work.mkdir(parents=True, exist_ok=True); self.session, self.real, self.apps = f"{'hand' if hand else 'talk'}-{uuid.uuid4().hex[:8]}", not hands, cfg["apps"]
-        e = {**env, "HEKATON_ASK_FIRST": "1", **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {})}
+        e = {**env, "HEKATON_ASK_FIRST": "1", **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {"TALK_GAP": str(pace(cfg)["gap"])})}
         server = hands or {"command": sys.executable.replace("pythonw", "python"), "args": [str(Path(__file__).with_name("bridge.py")), self.session, str(HEKATON), "mcp"], "env": e}
         (work / "mcp.json").write_text(json.dumps({"mcpServers": {"hands": server}}))
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC", "PYTHON", "VIRTUAL"))}
         clean.update(CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
         tools = "mcp__hands__computer" + ("" if hand else ",mcp__hands__show,mcp__hands__hands,mcp__hands__remember")
         self.p = subprocess.Popen(
-            [claude_code(), "-p", "--model", MODELS[cfg["brain"]], "--effort", "low", "--tools", "", "--allowedTools", tools, "--restricted", "--strict-mcp-config", "--mcp-config", str(work / "mcp.json"),
-             "--disable-slash-commands", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", *([] if hand else ["--include-partial-messages"]), "--system-prompt", (HAND if hand else SYSTEM + HANDS) + f"\n\nToday is {time.strftime('%A, %B %d, %Y')}." + extra(cfg)],
+            [claude_code(), "-p", "--model", MODELS[cfg["brain"]], "--effort", "low" if hand else pace(cfg)["effort"], "--tools", "", "--allowedTools", tools, "--restricted", "--strict-mcp-config", "--mcp-config", str(work / "mcp.json"),
+             "--disable-slash-commands", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", *([] if hand else ["--include-partial-messages"]), "--system-prompt", (HAND if hand else SYSTEM + HANDS + SHOWING + (" " + pace(cfg)["say"] if pace(cfg)["say"] else "")) + f"\n\nToday is {time.strftime('%A, %B %d, %Y')}." + extra(cfg)],
             cwd=work, env=clean, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(work / "err.txt", "w"), text=True, encoding="utf-8", creationflags=QUIET)
         tie(self.p); threading.Thread(target=self._read, daemon=True).start()
         self.tell("[finished] " + hand["task"] if hand else "Take one screenshot now so you know the screen, then reply with a single dot and wait for me to talk." if self.real or hands else ".")
