@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+**Shortcuts first: open things by name, press a program's own keys by name.** A person who knows a computer does not click through menus to open the Downloads folder or start a new tab. A model driving Hekaton often did, at a picture and a turn per click.
+
+```json
+{"action": "shortcut", "text": "new tab"}
+{"action": "open_app", "text": "budget.xlsx"}
+```
+
+- `shortcut` presses the keyboard shortcut the program in front uses for a named command: `new tab`, `reopen closed tab`, `reply all`, `new folder`, `next sheet`, `start slideshow`, `mute`. It knows File Explorer, Finder, the browsers, Gmail, Google Docs and Sheets, YouTube, Word, Excel, PowerPoint, Outlook, VS Code, Terminal, Slack, Discord, Teams, Zoom, Spotify and Notepad, plus the keys most programs share and the system's own (Windows and macOS). The program's own table wins over the general one, so in Windows Terminal "copy" is Ctrl+Shift+C, not the Ctrl+C that would stop the command. `window=` names another window, which comes to the front first. With no `text` it lists the window's commands and presses nothing.
+- The keys go out as a `key` step, with every check a key has. A command that sends, deletes or leaves something (Outlook's Alt+S, Gmail's `#`, Zoom's leave meeting) is put to the person first when ask-first is on.
+- With ask-first on, Delete on a selected file, message or row now asks too, and so does Shift+Delete (Cmd+Backspace and Cmd+Option+Backspace on a Mac), whether it came from `key` or `shortcut`. Delete in a text box does not ask.
+- `open_app` takes more than program names. A known folder ("Downloads", "Documents", "Recycle Bin", "This PC") opens through the shell's own name for it, so a folder moved to OneDrive still opens. A Settings page ("Bluetooth settings", "dark mode settings", "Windows Update settings") opens that page directly on Windows. A file name with an extension ("budget.xlsx", "Q3 report.docx") is looked for in the person's own folders, newest first, then in the recently opened files, and opens in its default program; the reply says which file it found and whether others share the name. Programs and scripts are never opened by name, and the owner's command policy and installer refusal apply to the file found.
+- The tool description and the server instructions now say the order: open by name, then a shortcut, then a click.
+
 **The live view: Hekaton keeps watching between looks.** A model sees the screen only when it asks: one picture, then nothing until the next call. What happened in between it had to guess, or pay another reply to find out.
 
 - One watcher inside Hekaton now looks at the screen about 20 times a second while a call runs and for 20 seconds after it, and keeps two minutes of history: which parts of the screen changed and for how long, and which window came to the front. The wait for a calm screen, a rule that watches (`loop`) and `chase` write their own looks into the same history, so nothing is looked at twice.

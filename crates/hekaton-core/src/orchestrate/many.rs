@@ -829,6 +829,7 @@ impl Ctx<'_> {
                         | "recipe_list"
                         | "clipboard_get"
                 ) && !is_excel_read_step(step, action)
+                    && !step.as_object().is_some_and(super::named_keys::lists_only)
                     || step.get("wake").is_some_and(truthy)
                     || step.get("save_to").is_some_and(truthy)
                 {
@@ -1187,8 +1188,16 @@ impl Ctx<'_> {
                 .map(|v| py_str(v).trim().to_string())
                 .unwrap_or_default();
             completed_steps += 1;
-            last_executed = Some(step_action.clone());
-            if is_action(&step_action) && !is_passive(&step_action) {
+            // a shortcut that only listed commands answers in text, like recipe_list
+            last_executed = Some(if super::named_keys::lists_only(step) {
+                "recipe_list".to_string()
+            } else {
+                step_action.clone()
+            });
+            if is_action(&step_action)
+                && !is_passive(&step_action)
+                && !super::named_keys::lists_only(step)
+            {
                 self.o
                     .acted
                     .store(true, std::sync::atomic::Ordering::Relaxed);

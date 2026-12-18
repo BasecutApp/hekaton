@@ -24,6 +24,7 @@
 mod actions;
 mod args;
 mod ask_first;
+mod by_name;
 mod cells;
 mod chase;
 mod copy;
@@ -41,6 +42,7 @@ mod hidden;
 mod hover;
 mod live;
 mod many;
+mod named_keys;
 mod open;
 mod owner_rules;
 mod privacy;
@@ -92,6 +94,8 @@ mod tests_lean;
 mod tests_live;
 #[cfg(test)]
 mod tests_many;
+#[cfg(test)]
+mod tests_named_keys;
 #[cfg(test)]
 mod tests_open;
 #[cfg(test)]

@@ -92,7 +92,7 @@ pub(crate) const CALL_KEYS: [&str; 20] = [
 ];
 /// What a pass may do. Pictures and reads are left out (nobody would see them), and so are recipes,
 /// the Excel channel and a held mouse button.
-const BODY_ACTIONS: [&str; 25] = [
+const BODY_ACTIONS: [&str; 26] = [
     "left_click",
     "right_click",
     "middle_click",
@@ -106,6 +106,7 @@ const BODY_ACTIONS: [&str; 25] = [
     "press",
     "type",
     "key",
+    "shortcut",
     "hold_key",
     "wait",
     "wait_for_text",
