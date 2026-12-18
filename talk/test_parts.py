@@ -44,6 +44,10 @@ app = new(); app.typed("stop"); assert app.stopped and app.brain.out == []
 # a correction cuts off what is running, once, and only while it works
 app = new(); out, _ = play([[(.8, .1)], [(.5, 0)], [(1, .1), (1.7, 0)]], ["No wait.", "No wait. Use the second one."], app); assert app.brain.cut == 1 and out[-1] == F + "No wait. Use the second one." and not app.stopped, (app.brain.cut, out)
 time.sleep(.1); assert ran[:2] == ["pause", "resume"], ran; app.asked({"paused": True}); assert not app.stopped, "its own short pause is not a stop"
+# a Stop that lands inside that short pause stays a stop: the correction does not switch Hekaton back on (GPT review, 2026-12-17)
+app = new(); calls = []
+def during(*w): calls.append(w[0]); app.stop() if calls == ["pause"] else None
+app.hekaton = during; assert app.turn(["no", "wait"]); time.sleep(.2); assert calls == ["pause", "pause"] and app.stopped, calls
 app = new(); app.brain.busy = False; play([[(.8, .1)], [(1.7, 0)]], ["No wait use that"], app); assert app.brain.cut == 0
 app = new(); play([[(.8, .1)], [(1.7, 0)]], ["And use the second one"], app); assert app.brain.cut == 0, "an addition does not stop the work"
 # a job is announced when the first step is taken and is over when nobody works any more; a Hekaton that does not know the word is asked once

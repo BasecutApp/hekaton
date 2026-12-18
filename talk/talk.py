@@ -173,7 +173,7 @@ class App:
     """What the bar's buttons, the voice and the model all talk to."""
     def __init__(self, a, log):
         self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.reply, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, queue.Queue(), secrets.token_hex(16)
-        self.file = HOME / "settings.json"; self.t0 = time.time()
+        self.file = HOME / "settings.json"; self.t0 = time.time(); self.gate = threading.Lock()
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
             if getattr(a, k) is not None: self.cfg[k] = getattr(a, k)
@@ -264,11 +264,17 @@ class App:
         """A correction while it works: cut off the reply being written and the steps being run, so nothing old still happens."""
         if not (self.working and not self.stopped and not self.question and TURN.match(" ".join(words))): return False
         self.log("TURN", " ".join(words)); self.turning = time.time() + 3
-        def hands(): [self.hekaton(x) for x in ("pause", "resume")]; self.job(True)  # the pointer and the frame stay up
+        def hands():  # its own short pause; the pointer and the frame stay up
+            self.hekaton("pause")
+            with self.gate:  # a Stop that came in the meantime stays a stop: nothing here switches Hekaton back on
+                if self.stopped: return
+                self.hekaton("resume")
+            self.job(True)
         threading.Thread(target=hands, daemon=True).start(); self.brain.interrupt(); self.crew.interrupt(); self.put("clear", 0); return True
 
     def stop(self):
-        self.stopped = True; self.answer(False) if self.question else None; self.hekaton("pause")
+        with self.gate: self.stopped = True; self.hekaton("pause")
+        self.answer(False) if self.question else None
         if self.brain: self.brain.interrupt()
         self.crew.interrupt(False); self.log("STOP", "hands stopped"); self.bar and self.bar.put("clear", 0); self.show("note", 'Stopped. Say "go on", or type.')
 

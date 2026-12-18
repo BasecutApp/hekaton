@@ -115,7 +115,8 @@ def main(session, server):
                     props = (m["params"].get("requestedSchema") or {}).get("properties") or {}
                     down({"jsonrpc": "2.0", "id": m["id"], "result": {"action": "accept", "content": {k: (v.get("enum") or [True])[0] for k, v in props.items()}} if yes else {"action": "decline"}})
                 threading.Thread(target=card, daemon=True).start(); continue
-            if m.get("id") in waiting and "method" not in m: waiting[m["id"]].put(m); continue
+            q = None if "method" in m else waiting.get(m.get("id"))  # one read: look() may give up on it this instant
+            if q is not None: q.put(m); continue
             if isinstance(m.get("result"), dict) and "capabilities" in m["result"]: own.update((m["result"]["capabilities"].get("experimental") or {}).get("hekaton") or {})
             if m.get("id") in lists and "result" in m:
                 lists.discard(m["id"]); m["result"]["tools"] += [] if hand else ([SHOW, HANDS] if any(t["name"] == "computer" for t in m["result"]["tools"]) else []) + [REMEMBER]
