@@ -308,7 +308,10 @@ mod tests {
     // ---- ported from test_the_description_names_every_action_and_gives_the_one_or_two_sentences_of_advice
     #[test]
     fn the_description_names_every_action_and_gives_its_advice() {
-        for action in ACTIONS_SORTED {
+        for action in ACTIONS_SORTED
+            .iter()
+            .filter(|a| !crate::actions::VOICE_ONLY.contains(a))
+        {
             assert!(TOOL_DESCRIPTION.contains(action), "{action}");
         }
         assert!(TOOL_DESCRIPTION.contains("Prefer recipe/window/folder to clicking"));

@@ -18,7 +18,7 @@ pub const POINTER_ACTIONS: [&str; 12] = [
 ];
 
 /// The rest of computer.py `ACTIONS` (everything that is not a pointer action).
-pub const OTHER_ACTIONS: [&str; 34] = [
+pub const OTHER_ACTIONS: [&str; 36] = [
     "press",
     "chase",
     "follow",
@@ -53,11 +53,13 @@ pub const OTHER_ACTIONS: [&str; 34] = [
     "excel",
     "loop",
     "if",
+    "listen",
+    "say",
 ];
 
 /// Actions that only read state or touch the OS clipboard, never a window. They skip the
 /// human-input wait and target restore (computer.py `_PASSIVE_ACTIONS`).
-pub const PASSIVE_ACTIONS: [&str; 15] = [
+pub const PASSIVE_ACTIONS: [&str; 17] = [
     "screenshot",
     "zoom",
     "cursor_position",
@@ -73,11 +75,13 @@ pub const PASSIVE_ACTIONS: [&str; 15] = [
     "list_files",
     "recipe_list",
     "status",
+    "listen",
+    "say",
 ];
 
 /// Actions a client may use BEFORE the owner has acknowledged hekaton: reads only. `clipboard_set`
 /// is excluded because it changes state the user owns (computer.py `ACK_EXEMPT_ACTIONS`).
-pub const ACK_EXEMPT_ACTIONS: [&str; 14] = [
+pub const ACK_EXEMPT_ACTIONS: [&str; 16] = [
     "screenshot",
     "zoom",
     "cursor_position",
@@ -92,11 +96,13 @@ pub const ACK_EXEMPT_ACTIONS: [&str; 14] = [
     "list_files",
     "recipe_list",
     "status",
+    "listen",
+    "say",
 ];
 
 /// Text-only answers: a batch ending in one of these skips the trailing screenshot
 /// (computer.py `_NO_TRAILING_SHOT`).
-pub const NO_TRAILING_SHOT: [&str; 15] = [
+pub const NO_TRAILING_SHOT: [&str; 17] = [
     "screenshot",
     "zoom",
     "cursor_position",
@@ -112,6 +118,8 @@ pub const NO_TRAILING_SHOT: [&str; 15] = [
     "recipe_save",
     "status",
     "excel",
+    "listen",
+    "say",
 ];
 
 /// Routes the daemon answers before acknowledgement (daemon.py `READ_ONLY_ACTIONS` plus `files`).
@@ -122,7 +130,7 @@ pub const REPORTABLE_ACTIONS: [&str; 6] = ["click", "type", "key", "scroll", "dr
 
 /// Every action name in the order Python's `sorted(ACTIONS)` lists them (the "unknown action"
 /// message prints this).
-pub const ACTIONS_SORTED: [&str; 46] = [
+pub const ACTIONS_SORTED: [&str; 48] = [
     "chase",
     "click_text",
     "clipboard_get",
@@ -146,6 +154,7 @@ pub const ACTIONS_SORTED: [&str; 46] = [
     "left_mouse_up",
     "list_files",
     "list_windows",
+    "listen",
     "loop",
     "middle_click",
     "mouse_move",
@@ -159,6 +168,7 @@ pub const ACTIONS_SORTED: [&str; 46] = [
     "recipe_save",
     "replace_word",
     "right_click",
+    "say",
     "screenshot",
     "scroll",
     "status",
@@ -170,6 +180,11 @@ pub const ACTIONS_SORTED: [&str; 46] = [
     "window",
     "zoom",
 ];
+
+/// Steps for the person's voice. The tool description does not name them: it is at Claude Code's
+/// 4,096-character cut, and they matter only once an ear hears the person, so the reply that
+/// carries the person's first words teaches them (see `crate::voice::said_line`).
+pub const VOICE_ONLY: [&str; 2] = ["listen", "say"];
 
 /// The full name behind a friendly alias (`click` is `left_click`, `hover` is `mouse_move`).
 pub fn alias_of(action: &str) -> Option<&'static str> {
@@ -271,7 +286,7 @@ mod tests {
 
     #[test]
     fn the_action_set_has_the_documented_size() {
-        assert_eq!(POINTER_ACTIONS.len() + OTHER_ACTIONS.len(), 46); // 2026-12-18: + follow; 2026-12-06: + fill; 2026-12-07: + goto; 2026-12-15: + loop, if; 2026-12-17: + copy_text, chase
+        assert_eq!(POINTER_ACTIONS.len() + OTHER_ACTIONS.len(), 48); // 2026-12-18: + listen, say; 2026-12-18: + follow; 2026-12-06: + fill; 2026-12-07: + goto; 2026-12-15: + loop, if; 2026-12-17: + copy_text, chase
         assert!(PASSIVE_ACTIONS.iter().all(|a| is_action(a)));
         assert!(NO_TRAILING_SHOT.iter().all(|a| is_action(a)));
         assert!(!is_action("nope"));

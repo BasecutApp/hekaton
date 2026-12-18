@@ -22,6 +22,7 @@ mod shell;
 mod shortcuts;
 mod sign;
 mod spawn;
+mod speech;
 mod timezone;
 mod uia;
 mod uia_ops;
@@ -580,6 +581,14 @@ impl Backend for WindowsBackend {
         // SAFETY: no arguments; reads the person's mouse setting
         let ms = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
         std::time::Duration::from_millis(u64::from(ms.clamp(200, 5000)))
+    }
+
+    fn say(&self, text: &str) -> BackendResult<()> {
+        speech::say(text).map_err(BackendError::Os)
+    }
+
+    fn speaking(&self) -> bool {
+        speech::speaking()
     }
 
     fn set_folder_view(

@@ -37,6 +37,7 @@ mod find;
 mod folder;
 mod follow;
 mod guard;
+mod hear;
 mod hidden;
 mod hover;
 mod live;
@@ -114,6 +115,8 @@ mod tests_sessions;
 mod tests_shortcuts;
 #[cfg(test)]
 mod tests_sole_window;
+#[cfg(test)]
+mod tests_voice;
 #[cfg(test)]
 mod tests_waste;
 
@@ -269,6 +272,8 @@ pub struct Computer {
     /// Where and when the last single left click was checked, so that a second one on the same
     /// spot does not become a double-click (see `Ctx::check_click`).
     pub(crate) last_left: Mutex<Option<(crate::backend::Point, Duration)>>,
+    /// What the person says aloud, from an ear outside Hekaton (see [`crate::voice`]).
+    pub(crate) voice: Arc<crate::voice::Voice>,
 }
 
 /// See [`Computer::last_view`].
@@ -400,6 +405,7 @@ impl Computer {
             live: Arc::default(),
             landing: Mutex::new(None),
             last_left: Mutex::new(None),
+            voice: Arc::default(),
         }
     }
 
@@ -451,6 +457,11 @@ impl Computer {
             join_capped(p, Self::SETTLE_JOIN_CAP);
             true
         })
+    }
+
+    /// What the person says aloud (see [`crate::voice`]).
+    pub fn voice(&self) -> &crate::voice::Voice {
+        &self.voice
     }
 
     /// The pause flag the kill hotkey toggles.

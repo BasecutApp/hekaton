@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**Talk to it from any AI app, and interrupt it.** Hekaton can now hear the person, whichever app's model drives it: the Claude app, Claude Code, Codex, a local model. A program that reads speech (an "ear") sends what it hears to the daemon, and every app's calls get the same words the same way.
+
+- When the person starts talking, the running call stops before its next input, waits for the end of the sentence, and its reply carries what they said. A call that would act after they spoke does not run until the model has heard them. The newest words win.
+- A lone "stop" pauses Hekaton as the stop key does; "go on" resumes it. Shift+Esc still works.
+- `listen(timeout)` waits for the next thing said, so a model can keep a voice loop going. `say(text)` answers aloud with the Windows voice, on this computer; what the ear hears while it speaks is ignored.
+- With no ear running, nothing changes. An ear posts `{"event": "ready" | "words" | "done" | "cancel" | "bye", "text": ...}` to `/voice` with the daemon's token; the route has the control lane, so words arrive while a call runs.
+- `ear/` is a standalone ear that can stay on all day. It starts asleep: "hey Hekaton" wakes it, "go away" or "ignore me" (or 5 quiet minutes) puts it back to sleep, with a short chime each way. Asleep, only the microphone and a loudness check run; the speech readers start in their own processes when a sentence starts or the ear wakes, and end when they are not needed, so their memory comes back whole. Nothing said while it sleeps is sent anywhere except a lone "stop". With Hekaton Talk beside it, the wake word opens Talk with the rest of the sentence as the first request.
+- What the ear cannot do: tell the person from a television or someone else in the room. While it is awake, anything the microphone hears as a sentence reaches the model.
+
 **The live view: Hekaton keeps watching between looks.** A model sees the screen only when it asks: one picture, then nothing until the next call. What happened in between it had to guess, or pay another reply to find out.
 
 - One watcher inside Hekaton now looks at the screen about 20 times a second while a call runs and for 20 seconds after it, and keeps two minutes of history: which parts of the screen changed and for how long, and which window came to the front. The wait for a calm screen, a rule that watches (`loop`) and `chase` write their own looks into the same history, so nothing is looked at twice.

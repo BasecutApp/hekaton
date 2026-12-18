@@ -820,6 +820,7 @@ impl Ctx<'_> {
                     action,
                     "screenshot"
                         | "status"
+                        | "listen"
                         | "zoom"
                         | "read"
                         | "find_text"
@@ -1028,7 +1029,7 @@ impl Ctx<'_> {
             let outcome = (if release {
                 Ok(())
             } else {
-                self.check_cancelled()
+                self.check_cancelled_before(step)
             })
             .and_then(|()| self.skip_reason(step))
             .and_then(|skip| {
@@ -1221,7 +1222,7 @@ impl Ctx<'_> {
                 notes.push(t);
                 tipped = true;
             }
-            if !release && let Err(error) = self.check_cancelled() {
+            if !release && let Err(error) = self.check_cancelled_before(step) {
                 failure = Some(StepFailure {
                     step: (i + 1) as u32,
                     error,
@@ -1610,6 +1611,10 @@ impl Computer {
                 &StepError::permission("request expired before execution; no input sent"),
             );
         }
+        // the person spoke since the model last heard them: their words first, then the work
+        if let Some(words) = self.voice_first(args) {
+            return words;
+        }
         let mut outcome = self.execute_locked(args, who);
         self.idle.touch(self.clock.as_ref());
         // Last stop before the text goes to the model's provider (see `redact`). A local model has
@@ -1648,6 +1653,8 @@ impl Computer {
             *self.tainted_until.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(std::time::Instant::now() + Self::TAINT);
         }
+        // what the person said while it ran: their own words, so after the screen-text checks
+        self.voice_after(&mut outcome);
         outcome
     }
 

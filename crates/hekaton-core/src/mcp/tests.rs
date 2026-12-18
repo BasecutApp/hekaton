@@ -161,7 +161,10 @@ fn the_shortcut_and_recipe_parameters_have_the_right_types() {
 
 #[test]
 fn the_description_names_every_action_and_the_advice() {
-    for action in ACTIONS_SORTED {
+    for action in ACTIONS_SORTED
+        .iter()
+        .filter(|a| !crate::actions::VOICE_ONLY.contains(a))
+    {
         assert!(TOOL_DESCRIPTION.contains(action), "{action}");
     }
     for action in ["window", "folder", "recipe_list", "recipe_save"] {
