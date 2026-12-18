@@ -27,7 +27,7 @@ A small bar rises at the bottom of the screen, with a Hekaton button on the task
 
 With several windows at work, what you say goes to all of them. "Make it Denver" changes every one.
 
-Shift+Esc stops it too. It also waits while you use the mouse or keyboard yourself.
+Shift+Esc stops it too, and so does touching the mouse or keyboard while it works: it gives them back at once. Say "go on" to let it continue.
 
 ## What it may touch
 

@@ -17,6 +17,7 @@ mod cursor;
 pub(crate) mod draw;
 mod font;
 mod stop;
+mod takeover;
 mod view;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -162,7 +163,7 @@ pub(crate) fn start(
             let listener = if settings.stop == hekaton_core::backend::StopKey::Off {
                 None
             } else {
-                match stop::Listener::start(settings.stop, own, clock, on_stop) {
+                match stop::Listener::start(settings.stop, own, clock, on_stop.clone()) {
                     Ok(l) => Some(l),
                     Err(e) => {
                         let _ = tx.send(Err(e));
@@ -170,15 +171,31 @@ pub(crate) fn start(
                     }
                 }
             };
+            let hand_back = if settings.hand_back {
+                match takeover::Listener::start(settings.hand_back_keys, on_stop.clone()) {
+                    Ok(l) => Some(l),
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
             let _ = tx.send(Ok(shared.clone()));
-            run(&shared, listener, visual);
+            run(&shared, listener, hand_back, visual);
         })
         .map_err(|e| BackendError::Os(format!("could not start the sign thread: {e}")))?;
     rx.recv_timeout(Duration::from_secs(5))
         .map_err(|_| BackendError::Timeout)?
 }
 
-fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
+fn run(
+    shared: &Shared,
+    listener: Option<stop::Listener>,
+    hand_back: Option<takeover::Listener>,
+    visual: bool,
+) {
     let settings = shared.settings;
     let use_cursor = visual && settings.cursor;
     if use_cursor {
@@ -189,12 +206,18 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
         .then(|| view::View::new(settings.look, settings.stop, !settings.capture_visible));
     let mut timer = 0usize;
     let mut up = false;
+    // Hand-back listens on after the sign goes down, while the model thinks about its next step.
+    let mut listening = false;
     let mut msg = MSG::default();
     // SAFETY: `msg` is a live MSG; GetMessageW blocks and returns <= 0 to end the loop.
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
         let mouse_recent = shared.since_ms(&shared.mouse_ms) <= MOUSE_RECENT.as_millis() as u64;
         match msg.message {
             WM_SHOW => {
+                if let Some(h) = hand_back.as_ref() {
+                    h.arm();
+                    listening = true;
+                }
                 if !up {
                     up = true;
                     if let Some(v) = view.as_mut() {
@@ -206,8 +229,10 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
                     if use_cursor {
                         cursor::set();
                     }
-                    // SAFETY: a thread timer (no window); WM_TIMER comes to this queue.
-                    timer = unsafe { SetTimer(None, 0, TICK_MS, None) };
+                    if timer == 0 {
+                        // SAFETY: a thread timer (no window); WM_TIMER comes to this queue.
+                        timer = unsafe { SetTimer(None, 0, TICK_MS, None) };
+                    }
                 }
             }
             WM_CLICK => {
@@ -216,9 +241,10 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
                     v.tick(mouse_recent);
                 }
             }
-            WM_TIMER if up && msg.wParam.0 == timer => {
-                if shared.since_ms(&shared.last_ms) > HOLD.as_millis() as u64 {
-                    // Down: hide, stop listening, pointer back.
+            WM_TIMER if timer != 0 && msg.wParam.0 == timer => {
+                let since = shared.since_ms(&shared.last_ms);
+                if up && since > HOLD.as_millis() as u64 {
+                    // Down: hide, stop listening for the stop key, pointer back.
                     if let Some(v) = view.as_mut() {
                         v.hide();
                     }
@@ -228,8 +254,6 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
                     if use_cursor {
                         cursor::restore();
                     }
-                    // SAFETY: the thread timer this thread set.
-                    let _ = unsafe { KillTimer(None, timer) };
                     up = false;
                     shared.showing.store(false, Ordering::Release);
                     // A step that came in between the check and the store found `showing` still
@@ -239,8 +263,19 @@ fn run(shared: &Shared, listener: Option<stop::Listener>, visual: bool) {
                     {
                         shared.post(WM_SHOW, 0, 0);
                     }
-                } else if let Some(v) = view.as_mut() {
+                } else if up && let Some(v) = view.as_mut() {
                     v.tick(mouse_recent);
+                }
+                if listening && !up && since > takeover::HOLD.as_millis() as u64 {
+                    if let Some(h) = hand_back.as_ref() {
+                        h.disarm();
+                    }
+                    listening = false;
+                }
+                if !up && !listening {
+                    // SAFETY: the thread timer this thread set.
+                    let _ = unsafe { KillTimer(None, timer) };
+                    timer = 0;
                 }
             }
             _ => {
@@ -265,6 +300,8 @@ mod tests {
             cursor: true,
             stop: StopKey::Off,
             capture_visible: false,
+            hand_back: false,
+            hand_back_keys: false,
         }
     }
 
@@ -361,6 +398,8 @@ mod tests {
                 cursor: true,
                 stop: StopKey::Off,
                 capture_visible: false,
+                hand_back: false,
+                hand_back_keys: false,
             },
             Arc::new(|| {}),
             true,
@@ -579,6 +618,8 @@ mod tests {
                 cursor: false,
                 stop: StopKey::ShiftEsc,
                 capture_visible: true,
+                hand_back: false,
+                hand_back_keys: false,
             },
             Arc::new(|| {}),
             true,

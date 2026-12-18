@@ -28,7 +28,7 @@ pub const ACK_COMMAND: &str = "hekaton acknowledge";
 pub const LOOPBACK_ADDRESSES: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
 
 /// Every key this module knows, in the order of the Python `DEFAULTS` table.
-pub const KEYS: [&str; 38] = [
+pub const KEYS: [&str; 39] = [
     "port",
     "bind",
     "allow_remote_bind",
@@ -67,6 +67,7 @@ pub const KEYS: [&str; 38] = [
     "driving_cursor",
     "stop_key",
     "driving_sign_capture",
+    "hand_back",
 ];
 
 /// The built-in default of `key`, or `None` for a key hekaton does not know.
@@ -155,6 +156,10 @@ pub fn default_value(key: &str) -> Option<Value> {
         // 0.5.1: "visible" lets recorders, Parsec and the AI's own pictures see the sign (demos
         // and film shots only). Owner-set only; anything else keeps it out of every capture
         "driving_sign_capture" => Value::from("hidden"),
+        // 2026-12-18: the person's first real mouse move or click while Hekaton drives (and for
+        // 20 s after its last step) stops it, like the stop key: a low-level mouse hook while
+        // driving. "all" adds key presses (and a keyboard hook); "off" turns it off
+        "hand_back" => Value::from("mouse"),
         _ => return None,
     })
 }
@@ -488,6 +493,8 @@ impl Config {
             cursor: self.flag("driving_cursor"),
             stop: StopKey::parse(&text("stop_key")).unwrap_or(StopKey::ShiftEsc),
             capture_visible: text("driving_sign_capture") == "visible",
+            hand_back: !matches!(text("hand_back").as_str(), "off" | "0" | "false" | "no"),
+            hand_back_keys: matches!(text("hand_back").as_str(), "all" | "keys"),
         }
     }
 

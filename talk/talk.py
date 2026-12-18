@@ -6,7 +6,7 @@ Talk, or type in the bar. Speak up at any time while it works: the newest words 
   "stop"                   Hekaton's hands stop at once, without asking the model
   "go on", "resume"        it may act again ("go on, but use the other one" works too)
   "yes" / "no"             answers a question on the bar
-Shift+Esc stops it too. Touch the mouse or keyboard and it waits for you.
+Shift+Esc stops it too, and so does touching the mouse or keyboard while it works: it gives them back at once.
 
 Your voice is turned into words on this PC (Whisper) and is never saved. Only the words, and pictures of the screen, go to
 the model you choose in the bar's menu: Claude through Claude Code, or a model running on this PC.
@@ -235,7 +235,7 @@ class App:
             try: return {"empty": back.get(timeout=3)} if self.bar else {}
             except queue.Empty: return {}
         if q.get("paused") and time.time() < self.turning: return {}
-        if q.get("paused") and not self.stopped: self.stopped = True; self.show("note", 'Stopped. Say "go on", or type.'); return {}
+        if q.get("paused") and not self.stopped: self.stop(); return {}  # the person took the mouse back or pressed the stop key: the reply being written goes too, not only the steps
         if "hands" in q: return {"told": self.crew.send(q["hands"])}
         if "hold" in q or "press" in q:  # rect: the button itself, so the person sees which one
             return {"no": not self.wait({"text": "About to " + (q.get("press") or f'press "{q["hold"]}"'), "spot": q.get("rect"), "until": time.time() + self.a.hold_for, "yes": "Do it now"}, True)} if self.cfg["countdown"] else {}
@@ -250,7 +250,9 @@ class App:
         except queue.Empty: r = default
         self.question = None; self.log("answer", "yes" if r else "no"); self.bar and self.bar.put("question", None); return r
 
-    def answer(self, yes): self.reply.put(yes)
+    def answer(self, yes):
+        if yes and not self.stopped: self.hekaton("resume")  # moving the mouse to the bar's button handed the mouse back: that click says go ahead
+        self.reply.put(yes)
 
     # what the person does
     def brake(self, words):
@@ -307,6 +309,7 @@ class App:
         self.show("heard", text); self.glance(); self.tell("[finished] The whole request was: " + text)
 
     def tell(self, text):
+        if not self.stopped and self.brain and not self.brain.busy: self.hekaton("resume")  # a new request: Hekaton may act again after the person used the mouse in between
         if self.bar: self.bar.put("clear", 5)  # a mark made while this was still being said stays
         if self.crew.hands: self.crew.tell(text); text += " (Your hands heard this too.)"
         if self.brain and self.brain.gone: self.later = text; return self.restart()  # its session ended: start a new one and give it these words
