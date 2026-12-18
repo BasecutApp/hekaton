@@ -1156,6 +1156,9 @@ pub struct HotkeyChord {
 /// How the on-screen "AI is driving" sign looks (0.5.1, owner config `driving_sign`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SignLook {
+    /// A soft glow around the edges of every monitor while Hekaton acts, and a ripple on each
+    /// click (the default since 0.6.1). Nothing on or around the pointer.
+    Glow,
     /// The "hundred hands" mark turning on the AI's pointer, a ripple on each click, and a tag in
     /// the bottom-right corner. No frame.
     Hands,
@@ -1167,6 +1170,7 @@ impl SignLook {
     /// The config spelling, `None` for anything else.
     pub fn parse(text: &str) -> Option<Self> {
         Some(match text {
+            "glow" => Self::Glow,
             "hands" => Self::Hands,
             "off" | "0" | "false" | "none" => Self::Off,
             _ => return None,
@@ -1176,6 +1180,7 @@ impl SignLook {
     /// The config spelling.
     pub fn name(self) -> &'static str {
         match self {
+            Self::Glow => "glow",
             Self::Hands => "hands",
             Self::Off => "off",
         }

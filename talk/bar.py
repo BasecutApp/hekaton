@@ -185,9 +185,11 @@ class Bar:
         a, m = self.app, QMenu(); m.setStyleSheet(MENU); c = a.cfg; m.setWindowFlags(m.windowFlags() | F.FramelessWindowHint | F.NoDropShadowWindowHint); m.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         def choice(menu, label, on, do): x = menu.addAction(label); x.setCheckable(True); x.setChecked(on); x.triggered.connect(lambda _=False: do())
         def sub(label): q = m.addMenu(label); q.setStyleSheet(MENU); q.setWindowFlags(q.windowFlags() | F.FramelessWindowHint | F.NoDropShadowWindowHint); q.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground); return q
-        sp = sub("Speed and model")
-        for label, key in (("Fastest (Haiku)", "haiku"), ("Balanced (Sonnet)", "sonnet"), ("Smartest (Opus)", "opus"), ("A model on this PC", "local")): choice(sp, label, c["brain"] == key, lambda k=key: a.change("brain", k))
-        sp.addSeparator(); sp.addAction("Address of the local model...", lambda: self.edit("local_url", "Address of an OpenAI-style model server")); ap = sub("What it may touch")
+        sp = sub("Model")  # how smart it is
+        for label, key in (("Haiku", "haiku"), ("Sonnet", "sonnet"), ("Opus", "opus"), ("A model on this PC", "local")): choice(sp, label, c["brain"] == key, lambda k=key: a.change("brain", k))
+        sp.addSeparator(); sp.addAction("Address of the local model...", lambda: self.edit("local_url", "Address of an OpenAI-style model server")); pc = sub("Pace")  # how fast it clicks and acts, apart from the model
+        for label, key in (("Careful", "careful"), ("Normal", "normal"), ("Fast", "fast")): choice(pc, label, c.get("pace", "normal") == key, lambda k=key: a.change("pace", k))
+        ap = sub("What it may touch")
         for label, key in (("Web browsers only", a.BROWSERS), ("Any app", "")): choice(ap, label, c["apps"] == key, lambda k=key: a.change("apps", k))
         ap.addSeparator(); ap.addAction("Choose...", lambda: self.edit("apps", "Programs it may touch, for example: msedge.exe, spotify.exe")); choice(m, "Wait 3 seconds before Send, Buy or Delete", c["countdown"], lambda: a.change("countdown", not c["countdown"]))
         m.addAction("My standing instructions...", lambda: self.edit("instructions", "What should it always know or do?", True)); m.addAction("Forget what it remembered", a.forget); m.addSeparator(); m.addAction("Start over", a.restart); m.addAction("Quit", a.quit)

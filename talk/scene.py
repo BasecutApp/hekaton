@@ -66,7 +66,7 @@ class Scene:
         if rect: x, y, r, b = rect; self.marks.append({"kind": "box", "rect": [x, y, r - x, b - y], "note": "", "born": t, "gone": None, "n": 0, "asks": True})
 
     def caption(self, text, sub, t, fresh=False):
-        new = text.split(); old = self.words; self.words = [(w, old[i][1] if i < len(old) and old[i][0] == w else t + max(0, i - len(old)) * .028) for i, w in enumerate(new)]; self.sub, self.at, self.fresh = sub or "", t, fresh
+        new = text.split(); old = self.words; self.sub_born = self.sub_born if (sub or "") == self.sub else t; self.words = [(w, old[i][1] if i < len(old) and old[i][0] == w else t + max(0, i - len(old)) * .028) for i, w in enumerate(new)]; self.sub, self.at, self.fresh = sub or "", t, fresh
 
     def place(self):
         """Put every note where it covers neither a mark nor another note."""
@@ -81,7 +81,7 @@ class Scene:
             m["spot"] = (*min(c, key=cost), pw, ph); taken.append(m["spot"])
 
     # ---- how it moves
-    lines, px, fresh = (), 23, False
+    lines, px, fresh, sub_born = (), 23, False, -99.0
     def open(self): return bool(self.question or self.typing or self.state == "working" and self.words or self.words and self.t - self.at < max(4.5, 1.5 + .3 * len(self.words)))
     moving = property(lambda s: bool(s.hands or s.marks or any(s.t - x[2] < .6 for x in s.taps)))
 
@@ -170,7 +170,7 @@ class Scene:
             for j, l in enumerate(lines):
                 x, y = left, y0 + ((j - .5) * 28 * s if two else 0)
                 for word, n, born in l: a = ease((t - born) / .24); (tw, th), mk = words(word, self.px); P.picture(f"b{self.px:.0f}{word}", mk, x - 2, y - th / 2 + (1 - a) * 7 * s, a * fade); x += n + GAP * s
-            if sub: (tw, th), mk = words(self.sub, 15 * s, SOFT, W5, True); P.picture("s" + self.sub, mk, left - 2, base + 18 * s - th / 2, fade)
+            if sub: a = ease((t - self.sub_born) / .22); (tw, th), mk = words(self.sub, 15 * s, SOFT, W5, True); P.picture("s" + self.sub, mk, left - 2, base + 18 * s - th / 2 + (1 - a) * 4 * s, a * fade)  # each new step under the sentence rises in softly
             if not self.words and self.typing: (tw, th), mk = words("What should I do?", 23 * s); P.picture("ask", mk, left - 2, base - th / 2, fade)
         if q and q["end"]: f = min(1, max(0, (q["end"] - t) / max(.1, q["end"] - q["born"]))); r = 45 * s; P.picture(f"left{round(f * 60)}", lambda: clock(f, r, s), ex - r - 4, ey - r - 4, k)
         P.draw("ember", (ex - e / 2, ey - e / 2, e, e), k, t=t, level=self.loud.v, heat=self.heat.v, hurt=self.hurt.v * (.85 if self.state == "stopped" else .55))

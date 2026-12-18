@@ -580,7 +580,7 @@ mod transport_tests {
     #[test]
     fn control_lane_contains_only_health_and_control_commands() {
         assert!(control_route("GET", "/health"));
-        for path in ["/pause", "/resume", "/shutdown", "/pause/", "/voice"] {
+        for path in ["/pause", "/resume", "/shutdown", "/pause/", "/voice", "/job"] {
             assert!(control_route("POST", path));
         }
         assert!(!control_route("POST", "/computer"));

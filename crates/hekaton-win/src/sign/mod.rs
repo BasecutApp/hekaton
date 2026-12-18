@@ -1,4 +1,4 @@
-//! The "AI is driving" sign and the simple stop (0.5.1).
+//! The "AI is driving" sign and the simple stop (0.5.1; the edge glow is the default look since 0.6.1).
 //!
 //! From the first action of a job to its end, the sign shows on the monitor Hekaton acts on, the
 //! pointer becomes the Hekaton pointer, and the stop key is listened for. A program that knows when a job
@@ -20,6 +20,7 @@ mod assets;
 mod cursor;
 pub(crate) mod draw;
 mod font;
+mod glow;
 mod stop;
 mod takeover;
 mod view;
@@ -365,7 +366,9 @@ fn run(
                     if !shared.over(0) && !shared.showing.swap(true, Ordering::AcqRel) {
                         shared.post(WM_SHOW, 0, 0);
                     }
-                } else if up && let Some(v) = view.as_mut() {
+                }
+                // The glow fades out after the sign went down; the 0.5.1 look ignores a tick then.
+                if let Some(v) = view.as_mut() {
                     v.tick(mouse_recent);
                 }
                 if listening
@@ -377,7 +380,7 @@ fn run(
                     }
                     listening = false;
                 }
-                if !up && !listening {
+                if !up && !listening && !view.as_ref().is_some_and(view::View::busy) {
                     // SAFETY: the thread timer this thread set.
                     let _ = unsafe { KillTimer(None, timer) };
                     timer = 0;

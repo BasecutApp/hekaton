@@ -189,4 +189,15 @@ assert wake.rest("Hey Hekaton, show me the settings.") == "show me the settings.
 assert wake.wake("Hey, Hikitan! Show me")[0] and not wake.wake("A hackathon is next week")[0] and not wake.wake("Hekaton, open mail")[0] and not wake.wake("Hey, can you hand me that cup?")[0]
 assert wake.dismissed("All right, go away") and wake.dismissed("Ignor me until I say hey Hekaton again.") and not wake.dismissed("go to the settings")
 assert wake.may_dismiss("Go") and not wake.may_dismiss("Stop") and wake.is_stop("Hey Hekaton, stop!") and not wake.is_stop("stop the music")
+# the model's sentence on what it is doing is the bar's line, and each step goes under it until the next sentence or the answer
+class Shown:
+    def __init__(s): s.got = []
+    def put(s, kind, v): s.got.append((kind, v))
+app = new(); app.bar = Shown(); cap = lambda: [v for k, v in app.bar.got if k == "caption"][-1]
+app.show("acts", [{"action": "left_click"}]); assert cap() == ("Clicking", ""), cap()
+app.show("doing", "Killing the Cultist first, it attacks next turn"); assert cap()[0] == "Killing the Cultist first, it attacks next turn"
+app.show("acts", [{"action": "click_text", "text": "Strike"}]); assert cap() == ("Killing the Cultist first, it attacks next turn", "Clicking Strike"), cap()
+app.show("acts", [{"action": "click_text", "text": "End turn", "doing": "Ending the turn, nothing else is playable"}]); assert cap() == ("Ending the turn, nothing else is playable", "Clicking End turn"), cap()
+app.show("says", "Done, the Cultist is down."); app.show("acts", [{"action": "key", "text": "e"}]); assert cap() == ("Pressing e", ""), "a finished answer clears the sentence"
+app.over = True
 print("all parts pass")
