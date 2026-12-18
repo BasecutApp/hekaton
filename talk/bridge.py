@@ -82,6 +82,21 @@ def only_looks(a):
     s = a.get("actions") or [a]; return len(s) == 1 and isinstance(s[0], dict) and s[0].get("action") == "screenshot" and not any(k in s[0] or k in a for k in ("save_to", "region", "scope", "display"))
 
 
+WATCH_MOST = 12  # seconds: a wait for one sign that does not come must not hold the person up longer (2026-12-18: a 96 s stall in a game)
+
+
+def short_waits(a):
+    """Waits for one sign end after WATCH_MOST seconds, so the model looks again instead of staring at a cue it cannot see. A loop that acts on every new round keeps its time."""
+    for s in steps_in(a):
+        act = s.get("action")
+        try:
+            if act == "wait_for_text" or act == "find_text" and "timeout" in s: s["timeout"] = min(float(s.get("timeout") or WATCH_MOST), WATCH_MOST)
+            elif act == "wait" and isinstance(s.get("duration"), (int, float)): s["duration"] = min(s["duration"], WATCH_MOST)
+            elif act == "loop" and not s.get("when") and s.get("until"): s["timeout"] = min(float(s.get("timeout") or 30), WATCH_MOST)
+        except (TypeError, ValueError): pass  # Hekaton itself says what is wrong with it
+    return a
+
+
 def main(session, server):
     ctypes.windll.shcore.SetProcessDpiAwareness(2); hekaton = server[0]; hand, hwnd, held, dead = os.environ.get("TALK_HAND", ""), os.environ.get("TALK_HWND"), {}, set(); labels, own, waiting, old, legacy = {}, {}, {}, None, None  # labels: what the numbers of the last list of controls stand for. own: what this Hekaton can do by itself
     going, ended, loose, told, prev = {}, {}, set(), 0, None  # going: every call to `computer`, each tells whether its answer had a picture. ended: when that answer came. loose: sent next to another call instead of in its list
@@ -156,7 +171,7 @@ def main(session, server):
                     if before.get(timeout=20): loose.discard(i); return text(i, SEEN)
                 except queue.Empty: pass
             a["session_id"] = session
-            if not hand: a["shot_long"] = 1440  # every picture the same size, so the model never mixes two scales
+            if not hand: a["shot_long"] = 1440; short_waits(a)  # every picture the same size, so the model never mixes two scales
             if hwnd:
                 a["scope"] = f"hwnd:{hwnd}"
                 for x in [a, *(y for y in a.get("actions") or [] if isinstance(y, dict))]:  # a long wait would hold up every other hand

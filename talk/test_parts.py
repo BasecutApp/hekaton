@@ -162,4 +162,23 @@ import talk as T
 assert all(T.TERMS.match(x) for x in ("The second this says click,", "Okay, as soon as it opens", "When it is done,", "and if it fails")) and not any(T.TERMS.match(x) for x in ("Plan my weekend in Chicago.", "Open the second file", "Iffy", "Oh, actually, wait", "The weather"))
 import bridge
 assert bridge.unquote({"action": "loop", "when": '{"text":"Go"}', "until": "Done", "steps": '[{"action":"if","when":"{\\"text\\":\\"a\\"}","steps":[]}]'}) == {"action": "loop", "when": {"text": "Go"}, "until": "Done", "steps": [{"action": "if", "when": {"text": "a"}, "steps": []}]}
+# looking, planning and learning (hk-think 2026-12-18)
+a = bridge.short_waits({"actions": [{"action": "wait_for_text", "text": "Your turn", "timeout": 90}, {"action": "loop", "until": {"text": "Victory"}, "timeout": 100, "steps": [{"action": "wait", "duration": 30}]},
+                                    {"action": "loop", "when": {"text": "Go"}, "timeout": 60, "steps": [{"action": "click_text", "text": "Go"}]}, {"action": "wait_for_text", "text": "x", "timeout": "soon"}]})["actions"]
+assert a[0]["timeout"] == 12 and a[1]["timeout"] == 12 and a[1]["steps"][0]["duration"] == 12 and a[2]["timeout"] == 60 and a[3]["timeout"] == "soon", a
+import brains
+assert brains.plan_line("**Kill the slime** with two Strikes, then end the turn.") == "Kill the slime with two Strikes, then end the turn." and len(brains.plan_line("word " * 40)) <= 90
+assert brains.lessons("Won the fight.\nLearned: drag cards from their middle, the edge does not pick them up.\nlearned - End Turn stays visible in the enemy turn.\nLearned: three") == ("Won the fight.", ["drag cards from their middle, the edge does not pick them up.", "End Turn stays visible in the enemy turn."])
+assert brains.lessons("Done.") == ("Done.", [])
+import notes as N
+d = tempfile.mkdtemp(); N.add(d, "slaythespire2.exe", ["Drag from the middle of a card."]); N.add(d, "slaythespire2.exe", ["drag from the middle of a card", "Potions sit at the top left."])
+assert N.read(d, "slaythespire2.exe").splitlines() == ["Drag from the middle of a card.", "Potions sit at the top left."]
+N.add(d, "slaythespire2.exe", [f"lesson number {i} " + "x" * 120 for i in range(20)]); assert len(N.read(d, "slaythespire2.exe")) <= N.MOST and "lesson number 19" in N.read(d, "slaythespire2.exe")
+assert "slaythespire2.exe" in N.for_job(d, "[finished] Play Slay the Spire for me", "") and N.for_job(d, "[finished] open the orders", "") == "" and "slaythespire2" in N.for_job(d, "hi", "slaythespire2.exe")
+app = new(notes=d); app.brain.busy = False; app.tell("[finished] Play Slay the Spire"); assert app.brain.out[-1].startswith("[notes about this app, slaythespire2.exe") and app.brain.out[-1].endswith("Play Slay the Spire"), app.brain.out
+app.brain.busy = True; app.tell("[talking] more"); assert app.brain.out[-1] == "[talking] more", "notes come once, at the start of a job"
+app.job_app = "game.exe"; N.front_app = lambda: ""; app.show("learned", ["Wait for the energy number, not the banner."]); assert N.read(d, "game.exe") == "Wait for the energy number, not the banner."
+seen = []; app.bar = types.SimpleNamespace(put=lambda k, v: seen.append((k, v)), s=1); app.show("plan", "Kill the slime first."); app.show("acts", [{"action": "left_click_drag"}])
+assert ("plan", "Kill the slime first.") in seen and ("caption", ("Kill the slime first.", "Dragging")) in seen, seen
+app.show("says", "Won."); seen.clear(); app.show("acts", [{"action": "left_click"}]); assert ("caption", ("Clicking", "")) in seen, seen
 print("all parts pass")

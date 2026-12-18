@@ -14,7 +14,7 @@ the model you choose in the bar's menu: Claude through Claude Code, or a model r
 import argparse, json, os, queue, re, secrets, socketserver, subprocess, sys, threading, time, types, wave
 from pathlib import Path
 import numpy as np
-import brains
+import brains, notes
 from crew import Crew
 
 RATE, HOME, HEKATON, QUIET = 16000, Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk", brains.HEKATON, brains.QUIET
@@ -173,7 +173,7 @@ class App:
     """What the bar's buttons, the voice and the model all talk to."""
     def __init__(self, a, log):
         self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.reply, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, queue.Queue(), secrets.token_hex(16)
-        self.file = HOME / "settings.json"; self.t0 = time.time(); self.gate = threading.Lock()
+        self.file = HOME / "settings.json"; self.planned = self.job_app = ""; self.t0 = time.time(); self.gate = threading.Lock()
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
             if getattr(a, k) is not None: self.cfg[k] = getattr(a, k)
@@ -212,12 +212,16 @@ class App:
     def show(self, kind, v):
         if kind == "acts": self.acts += 1; self.acted = True
         if kind == "says": v = re.sub(r"[*`]+|^#+ ", "", v)  # the bar shows plain words, not Markdown
+        if kind == "learned": return self.learn(v)
+        if kind == "plan": self.planned = v
+        elif kind in ("says", "heard", "idle"): self.planned = ""
         if kind not in ("loud", "partial", "idle", "writing"): self.log(kind, plain(v) if kind == "acts" else v)
         b = self.bar
         if not b: return
         if kind == "loud": return b.put("loud", v)
         if kind in ("partial", "heard"): self.words = v; b.put("caption", (v, self.sub(), True)); b.put("state", "listening")
-        elif kind == "acts": b.put("state", "working"); v[0].get("action") == "hands" or self.crew.busy or b.put("caption", (plain(v), ""))
+        elif kind == "plan": b.put("plan", v); self.crew.busy or b.put("caption", (v, ""))  # what it is about to do and why, one short sentence
+        elif kind == "acts": b.put("state", "working"); v[0].get("action") == "hands" or self.crew.busy or b.put("caption", (self.planned, plain(v)) if self.planned else (plain(v), ""))
         elif kind == "writing": b.put("caption", (f"Writing it, {v} lines so far", ""))
         elif kind == "says" and self.crew.busy and len(v.split()) > 14: return  # chatter about the hands, which speak for themselves
         elif kind == "says": b.put("caption", (brief(v), "")); self.words = ""
@@ -306,7 +310,23 @@ class App:
         if self.stopped: self.go(); text = f"I stopped you earlier. {text}"
         self.show("heard", text); self.glance(); self.tell("[finished] The whole request was: " + text)
 
+    def learn(self, lines):
+        """Lessons the model wrote at the end of a job, kept for the program it worked in."""
+        where, home = notes.front_app() or self.job_app, self.notes_home()
+        if where and home: notes.add(home, where, lines)
+        self.log("learned", f"{where or 'no app'}: {' | '.join(lines)}")
+
+    def notes_home(self): return getattr(self.a, "notes", None) or (None if self.a.fresh else HOME)
+
+    def with_notes(self, text):
+        """At the start of a job, what the model learned before about the program in front or the one the request names."""
+        if self.working or not self.notes_home(): return text
+        self.job_app = notes.front_app() or self.job_app; got = notes.for_job(self.notes_home(), text, self.job_app)
+        if got: self.log("notes", f"{len(got)} characters for {self.job_app or 'the named app'}")
+        return f"{got}\n\n{text}" if got else text
+
     def tell(self, text):
+        text = self.with_notes(text)
         if self.bar: self.bar.put("clear", 5)  # a mark made while this was still being said stays
         if self.crew.hands: self.crew.tell(text); text += " (Your hands heard this too.)"
         if self.brain and self.brain.gone: self.later = text; return self.restart()  # its session ended: start a new one and give it these words
@@ -343,7 +363,7 @@ def main():
     p.add_argument("--apps", help="programs it may touch, for example msedge.exe,spotify.exe; empty means any"); p.add_argument("--brain", choices=[*brains.MODELS, "local"]); p.add_argument("--local-url", dest="local_url"); p.add_argument("--instructions", help="what it should always know or do")
     p.add_argument("--mic"); p.add_argument("--ear", choices=["auto", "gpu", "cpu"], help="where speech is read"); p.add_argument("--pause", type=float, default=1.6, help="seconds of silence that mean you are done (0.7 after words like 'save it')")
     p.add_argument("--mode", default="live", choices=["live", "wait"], help="wait: start only when you have finished"); p.add_argument("--no-bar", action="store_true"); p.add_argument("--film", action="store_true", help="let screen recordings show the bar and the marks")
-    t = p.add_argument_group("for tests"); t.add_argument("--wav"); t.add_argument("--scene"); t.add_argument("--at", help="x,y,scale of the bar"); t.add_argument("--browser", help="program and options the hands open pages with, split by |"); t.add_argument("--record", help="write what the bar shows to this file, for replay.py"); t.add_argument("--hands"); t.add_argument("--work", default=str(HOME / "work")); t.add_argument("--hold", type=float, default=0); t.add_argument("--hold-for", dest="hold_for", type=float, default=3); t.add_argument("--fresh", action="store_true", help="ignore and do not change saved settings"); t.add_argument("--no-mic", action="store_true")
+    t = p.add_argument_group("for tests"); t.add_argument("--wav"); t.add_argument("--scene"); t.add_argument("--at", help="x,y,scale of the bar"); t.add_argument("--browser", help="program and options the hands open pages with, split by |"); t.add_argument("--record", help="write what the bar shows to this file, for replay.py"); t.add_argument("--hands"); t.add_argument("--work", default=str(HOME / "work")); t.add_argument("--hold", type=float, default=0); t.add_argument("--hold-for", dest="hold_for", type=float, default=3); t.add_argument("--fresh", action="store_true", help="ignore and do not change saved settings"); t.add_argument("--no-mic", action="store_true"); t.add_argument("--notes", help="read app notes from this folder instead")
     a = p.parse_args(); HOME.mkdir(parents=True, exist_ok=True); t0 = time.time()
     if sys.stdout is None: sys.stdout = sys.stderr = open(HOME / "talk.log", "w", encoding="utf-8", buffering=1)
     log = lambda k, s: print(f"{time.time() - t0:7.2f}  {k:6} {s}", flush=True); app = App(a, log); name = None
