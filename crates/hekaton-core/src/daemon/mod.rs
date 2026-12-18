@@ -400,6 +400,16 @@ impl Daemon {
                     &json!({"ok": true, "result": if ends { "job over" } else { "job runs" }}),
                 )
             }
+            // What the person says aloud, from an ear (see `crate::voice`). Its own lane, so the
+            // words arrive while a call runs: that call stops before its next input.
+            "voice" => {
+                let event = args.get("event").and_then(Value::as_str).unwrap_or("");
+                let text = args.get("text").and_then(Value::as_str).unwrap_or("");
+                match self.computer.hear(event, text) {
+                    Ok(line) => Response::json(200, &json!({"ok": true, "result": line})),
+                    Err(why) => Response::json(400, &json!({"ok": false, "error": why})),
+                }
+            }
             // The person's answer to a chat approval code, sent by `hekaton approve|deny CODE`
             "approve" | "deny" => {
                 let code = args.get("code").and_then(Value::as_str).unwrap_or("");

@@ -349,6 +349,28 @@ fn until_the_owner_acknowledges_only_reads_run() {
 }
 
 #[test]
+fn the_voice_route_takes_an_ears_words_and_a_spoken_stop() {
+    let r = rig();
+    assert_eq!(
+        body(&r.post("/voice", json!({"event": "ready"}))),
+        json!({"ok": true, "result": "heard"})
+    );
+    assert_eq!(
+        body(&r.post("/voice", json!({"event": "done", "text": "Stop."}))),
+        json!({"ok": true, "result": "paused"})
+    );
+    let res = r.post("/computer", json!({"action": "list_windows"}));
+    assert_eq!(body(&res)["error"], "paused by user hotkey");
+    assert_eq!(
+        body(&r.post("/voice", json!({"event": "done", "text": "go on"}))),
+        json!({"ok": true, "result": "resumed"})
+    );
+    let res = r.post("/voice", json!({"event": "shout"}));
+    assert_eq!(res.status, 400);
+    assert!(r.fake.events().is_empty(), "nothing was sent");
+}
+
+#[test]
 fn a_paused_daemon_refuses_the_computer_route() {
     let r = rig();
     assert_eq!(

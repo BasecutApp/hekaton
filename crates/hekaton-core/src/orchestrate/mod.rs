@@ -37,6 +37,7 @@ mod find;
 mod folder;
 mod follow;
 mod guard;
+mod hear;
 mod hidden;
 mod hover;
 mod live;
@@ -114,6 +115,8 @@ mod tests_sessions;
 mod tests_shortcuts;
 #[cfg(test)]
 mod tests_sole_window;
+#[cfg(test)]
+mod tests_voice;
 #[cfg(test)]
 mod tests_waste;
 
@@ -266,6 +269,8 @@ pub struct Computer {
     pub(crate) last_view: Mutex<Option<LastView>>,
     /// What the screen did lately (see `live`).
     pub(crate) live: Arc<live::Watcher>,
+    /// What the person says aloud, from an ear outside Hekaton (see [`crate::voice`]).
+    pub(crate) voice: Arc<crate::voice::Voice>,
 }
 
 /// See [`Computer::last_view`].
@@ -396,6 +401,7 @@ impl Computer {
             last_view: Mutex::new(None),
             live: Arc::default(),
             landing: Mutex::new(None),
+            voice: Arc::default(),
         }
     }
 
@@ -447,6 +453,11 @@ impl Computer {
             join_capped(p, Self::SETTLE_JOIN_CAP);
             true
         })
+    }
+
+    /// What the person says aloud (see [`crate::voice`]).
+    pub fn voice(&self) -> &crate::voice::Voice {
+        &self.voice
     }
 
     /// The pause flag the kill hotkey toggles.

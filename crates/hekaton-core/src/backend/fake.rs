@@ -177,6 +177,8 @@ struct State {
     no_restore: bool,
     max_width: Option<i32>,
     folder_windows: Vec<(String, WindowRef)>,
+    said: Vec<String>,
+    speaking: bool,
     shell: ShellMode,
     shell_view: String,
     shell_sort: String,
@@ -322,6 +324,8 @@ impl FakeBackend {
                 no_restore: false,
                 max_width: None,
                 folder_windows: Vec::new(),
+                said: Vec::new(),
+                speaking: false,
                 shell: ShellMode::Works,
                 shell_view: String::new(),
                 shell_sort: String::new(),
@@ -907,6 +911,16 @@ impl FakeBackend {
     /// Every `window_op` the fake was asked for, in order.
     pub fn window_ops(&self) -> Vec<(WindowRef, WindowOp)> {
         self.st().window_ops.clone()
+    }
+
+    /// Every line `say` was given, in order (an empty one stopped the voice).
+    pub fn said(&self) -> Vec<String> {
+        self.st().said.clone()
+    }
+
+    /// Script `speaking`: a `say` line is still playing.
+    pub fn set_speaking(&self, on: bool) {
+        self.st().speaking = on;
     }
 
     /// Script `folder_window`: an open window already showing this folder.
@@ -2007,6 +2021,17 @@ impl Backend for FakeBackend {
             }
         }
         Ok(())
+    }
+
+    fn say(&self, text: &str) -> BackendResult<()> {
+        let mut s = self.st();
+        s.speaking = !text.is_empty();
+        s.said.push(text.to_string());
+        Ok(())
+    }
+
+    fn speaking(&self) -> bool {
+        self.st().speaking
     }
 
     fn window_folder(&self, window: WindowRef) -> BackendResult<Option<String>> {

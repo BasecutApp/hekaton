@@ -159,11 +159,17 @@ impl Ctx<'_> {
                 "left mouse button is held by this tool; send left_mouse_up before another acting action",
             ));
         }
-        self.check_cancelled()?;
+        if action == "listen" {
+            // listening is how the model takes the person's words, so they do not stop it
+            self.check_stopped()?;
+        } else {
+            self.check_cancelled()?;
+        }
         if self.o.read_only
             && (!matches!(
                 action.as_str(),
                 "status"
+                    | "listen"
                     | "screenshot"
                     | "zoom"
                     | "read"
@@ -199,6 +205,9 @@ impl Ctx<'_> {
             // Excel is reached through its own interface, not the screen: no person to wait for,
             // no window to bring back, no picture afterwards.
             "excel" => return self.run_excel(step).map(|note| (note, None)),
+            // the person's voice: heard through an ear outside Hekaton, answered with the system's
+            "listen" => return self.run_listen(step).map(|note| (note, None)),
+            "say" => return self.run_say(step).map(|note| (note, None)),
             _ => {}
         }
         let mut coord: Option<Value> = get(step, "coordinate").cloned();

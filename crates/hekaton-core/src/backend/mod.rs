@@ -645,6 +645,17 @@ pub trait Backend: Send + Sync {
         Ok(None)
     }
 
+    /// Speak a line aloud with the system's voice (the `say` step). Returns at once; a new line
+    /// cuts off the one still playing, and an empty one only stops it.
+    fn say(&self, _text: &str) -> BackendResult<()> {
+        Err(BackendError::Unsupported("speaking aloud".into()))
+    }
+
+    /// Is a `say` line still playing? What an ear hears meanwhile is Hekaton's own voice.
+    fn speaking(&self) -> bool {
+        false
+    }
+
     /// Set a file-manager window's view and sort through the OS's own interface (Windows: the Shell
     /// `IShellFolderViewDual`) and read them back. Waits up to `timeout` for a window that has only
     /// just opened to show up. `Ok(None)` when the window never appeared in that interface; an error

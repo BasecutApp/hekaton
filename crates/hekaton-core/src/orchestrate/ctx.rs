@@ -87,6 +87,33 @@ impl<'a> Ctx<'a> {
 
     /// Refuse an interrupted request even after the user resumes newer work.
     pub(crate) fn check_cancelled(&self) -> StepResult<()> {
+        self.check_stopped()?;
+        // The person started talking, or said something the model has not heard yet: stop before
+        // more input, and the reply carries their words (see `crate::voice`).
+        if self.c.voice.pending(self.clock().now()) {
+            return Err(super::error::StepError::permission(crate::voice::STOPPED));
+        }
+        Ok(())
+    }
+
+    /// [`Ctx::check_cancelled`] around a batch step; a `listen` step is how the model takes the
+    /// person's words, so their voice does not stop it.
+    pub(crate) fn check_cancelled_before(&self, step: &super::Args) -> StepResult<()> {
+        if step
+            .get("action")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            == Some("listen")
+        {
+            self.check_stopped()
+        } else {
+            self.check_cancelled()
+        }
+    }
+
+    /// The stop key, the tray, or the call's own deadline; not the person's voice (the `listen`
+    /// step waits for that).
+    pub(crate) fn check_stopped(&self) -> StepResult<()> {
         if self.c.pause.is_paused() || self.c.pause.generation() != self.o.cancel_generation {
             return Err(super::error::StepError::permission("paused by user hotkey"));
         }

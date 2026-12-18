@@ -109,7 +109,7 @@ fn control_route(method: &str, path: &str) -> bool {
         || (method == "POST"
             && matches!(
                 path.trim_matches('/'),
-                "pause" | "resume" | "job" | "shutdown"
+                "pause" | "resume" | "job" | "shutdown" | "voice"
             ))
 }
 
@@ -580,7 +580,7 @@ mod transport_tests {
     #[test]
     fn control_lane_contains_only_health_and_control_commands() {
         assert!(control_route("GET", "/health"));
-        for path in ["/pause", "/resume", "/shutdown", "/pause/"] {
+        for path in ["/pause", "/resume", "/shutdown", "/pause/", "/voice"] {
             assert!(control_route("POST", path));
         }
         assert!(!control_route("POST", "/computer"));

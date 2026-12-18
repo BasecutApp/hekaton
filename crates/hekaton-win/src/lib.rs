@@ -22,6 +22,7 @@ mod shell;
 mod shortcuts;
 mod sign;
 mod spawn;
+mod speech;
 mod timezone;
 mod uia;
 mod uia_ops;
@@ -574,6 +575,14 @@ impl Backend for WindowsBackend {
     fn window_folder(&self, window: WindowRef) -> BackendResult<Option<String>> {
         let _p = hekaton_core::prof::span("windows");
         shell::window_folder(window)
+    }
+
+    fn say(&self, text: &str) -> BackendResult<()> {
+        speech::say(text).map_err(BackendError::Os)
+    }
+
+    fn speaking(&self) -> bool {
+        speech::speaking()
     }
 
     fn set_folder_view(

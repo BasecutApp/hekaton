@@ -56,6 +56,8 @@ windows = { workspace = true, features = [
     "Win32_System_Com",
     "Win32_UI_Shell",
     "Win32_Storage_FileSystem",
+    # speech.rs: the say step speaks with the Windows voice (SAPI)
+    "Win32_Media_Speech",
     # excel.rs: a Job Object that kills the owned Excel when the daemon dies
     "Win32_System_JobObjects",
     # spawn.rs: GetStdHandle
