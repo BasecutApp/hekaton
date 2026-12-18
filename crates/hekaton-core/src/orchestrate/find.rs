@@ -45,6 +45,47 @@ pub(crate) struct UiaElem {
     pub offscreen: bool,
 }
 
+/// A word that says something about a name: not `to`, `a`, `of`. A sign that is not a letter of the
+/// alphabet (an emoji, a figure in another script) always does.
+fn weighs(word: &str) -> bool {
+    !word.is_ascii() || word.len() >= 3
+}
+
+/// Are two names one slip of the keys apart (a letter wrong, missing, added, or two swapped)? Short
+/// names are not: every three-letter word is one slip from many others.
+fn one_slip(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let (short, long) = if a.len() <= b.len() {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
+    if short.len() < 5 || long.len() - short.len() > 1 {
+        return false;
+    }
+    let head = short
+        .iter()
+        .zip(long.iter())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let tail = short[head..]
+        .iter()
+        .rev()
+        .zip(long[head..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let (s, l) = (
+        &short[head..short.len() - tail],
+        &long[head..long.len() - tail],
+    );
+    match (s.len(), l.len()) {
+        (0, 0) => false,
+        (0, 1) | (1, 1) => true,
+        (2, 2) => s[0] == l[1] && s[1] == l[0],
+        _ => false,
+    }
+}
+
 /// The kinds click_text prefers when a word matches both body text and a control: things a click
 /// does something to. Static text, panes and edit fields are not in it.
 pub(crate) fn is_actionable(role: &Role) -> bool {
@@ -398,11 +439,144 @@ impl Ctx<'_> {
         out
     }
 
+    /// What stands beside each of `spots` in its own row: the nearest other name there that no other
+    /// spot has in its row too, "" when there is none. 2026-12-18: "2 matches for 'Unload',
+    /// ambiguous" gave two places and nothing to tell them apart by; a model had to look again to
+    /// learn which row was the wolf's. The row is what a person goes by, and `near` takes it.
+    pub(crate) fn beside(&self, spots: &[Point]) -> Vec<String> {
+        const LONGEST: usize = 40;
+        // one row: as `near` judges it
+        const ROW: i32 = 12;
+        let none = vec![String::new(); spots.len()];
+        let Some(root) = self.read_root() else {
+            return none;
+        };
+        if !self.text_allowed(root)
+            || self.check_allowed(root).is_err()
+            || self.check_not_protected(root).is_err()
+            || self.refuse_host(root).is_err()
+        {
+            return none;
+        }
+        let (elems, _) = self.uia_elements_counted(Some(root), None);
+        let mut set: Option<hidden::HiddenSet> = None;
+        // per spot: the names of its row, nearest first
+        let mut rows: Vec<Vec<(i32, String)>> = vec![Vec::new(); spots.len()];
+        for e in elems {
+            let name = e.name.trim();
+            let c = e.rect.center();
+            if e.chrome || e.offscreen || name.is_empty() || name.chars().count() > LONGEST {
+                continue;
+            }
+            for (row, p) in rows.iter_mut().zip(spots) {
+                // not the thing itself, nor a box around it
+                if (c.y - p.y).abs() > ROW || e.rect.contains(*p) {
+                    continue;
+                }
+                let hides = set
+                    .get_or_insert_with(|| self.hidden_set(root))
+                    .hides(name, Some(e.rect))
+                    .is_some();
+                if !hides {
+                    row.push(((c.x - p.x).abs(), name.to_string()));
+                }
+            }
+        }
+        for row in &mut rows {
+            row.sort();
+        }
+        let shared = |i: usize, name: &str| {
+            rows.iter()
+                .enumerate()
+                .any(|(j, r)| j != i && r.iter().any(|(_, n)| n.eq_ignore_ascii_case(name)))
+        };
+        (0..rows.len())
+            .map(|i| {
+                rows[i]
+                    .iter()
+                    .find(|(_, n)| !shared(i, n))
+                    .map(|(_, n)| n.clone())
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+
+    /// The names in view that come closest to words nothing matched, as the end of a sentence, or "".
+    /// 2026-12-18: a model named a button after what it saw in the picture ('Emoji 🚙' where the page
+    /// had 🚕 and 🚗), was told only that nothing matched, guessed again and lost 2 s a guess. The
+    /// names a click can use are on the page; a miss hands them over.
+    pub(crate) fn closest_names(&self, query: &str) -> String {
+        const SHOWN: usize = 12;
+        const LONGEST: usize = 60;
+        let q = query.trim().to_lowercase();
+        let Some(root) = self.read_root() else {
+            return String::new();
+        };
+        let words: Vec<&str> = q.split_whitespace().filter(|w| weighs(w)).collect();
+        // the same three questions every other reply that quotes a window's text asks first
+        if q.is_empty()
+            || !self.text_allowed(root)
+            || self.check_allowed(root).is_err()
+            || self.check_not_protected(root).is_err()
+            || self.refuse_host(root).is_err()
+        {
+            return String::new();
+        }
+        let (elems, _) = self.uia_elements_counted(Some(root), None);
+        let mut set: Option<hidden::HiddenSet> = None;
+        let mut seen = std::collections::HashSet::new();
+        // (words shared, something to press, name), in the page's order
+        let mut close: Vec<(usize, bool, String)> = Vec::new();
+        for e in elems {
+            let name = e.name.trim();
+            let c = e.rect.center();
+            if e.chrome
+                || e.offscreen
+                || name.is_empty()
+                || name.chars().count() > LONGEST
+                || !self.in_view(f64::from(c.x), f64::from(c.y))
+            {
+                continue;
+            }
+            let low = name.to_lowercase();
+            let shared = words
+                .iter()
+                .filter(|w| low.split_whitespace().any(|n| n == **w))
+                .count();
+            // a name one slip away is the one that was meant, before any that share a word
+            let slip = one_slip(&q, &low);
+            if shared == 0 && !slip {
+                continue;
+            }
+            let shared = shared + if slip { words.len() + 1 } else { 0 };
+            let hides = set
+                .get_or_insert_with(|| self.hidden_set(root))
+                .hides(name, Some(e.rect))
+                .is_some();
+            if hides || !seen.insert(low) {
+                continue;
+            }
+            close.push((shared, e.actionable, name.to_string()));
+        }
+        if close.is_empty() {
+            return String::new();
+        }
+        close.sort_by_key(|c| std::cmp::Reverse((c.0, c.1)));
+        let more = match close.len().saturating_sub(SHOWN) {
+            0 => String::new(),
+            n => format!(" (+{n} more)"),
+        };
+        let shown: Vec<String> = close.iter().take(SHOWN).map(|c| py_repr(&c.2)).collect();
+        // names a page chose: between marks, like every other text from the screen
+        let names = format!("Closest names on the page: {}{more}", shown.join(", "));
+        format!(".\n{}", crate::redact::screen_quote(&names))
+    }
+
     /// How the page's elements that match `query` sit: (matches in the whole tree, of those off
     /// screen or outside the window). Browser chrome is not counted.
     pub(crate) fn match_census(&self, query: &str) -> (usize, usize) {
         let q = query.trim().to_lowercase();
-        let Some(root) = self.fg_root() else {
+        let Some(root) = self.read_root() else {
             return (0, 0);
         };
         let win = self.capture_rect(root);
@@ -426,7 +600,7 @@ impl Ctx<'_> {
     pub(crate) fn page_signature(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        let root = self.fg_root();
+        let root = self.read_root();
         for e in self.uia_elements(root, None) {
             e.name.hash(&mut h);
             (e.rect.left, e.rect.top, e.rect.right, e.rect.bottom).hash(&mut h);
@@ -484,6 +658,10 @@ impl Ctx<'_> {
         let Ok(tree) = self.be().element_tree(w, &TreeLimits::named(secs(budget))) else {
             return (Vec::new(), 0);
         };
+        self.o.no_page_seen.store(
+            tree.web_items.is_none(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let mut out = Vec::new();
         keep(&tree.root, false, &mut out);
         // the page's items come first; what follows is the browser's own tabs, toolbar and bookmarks
@@ -664,7 +842,7 @@ impl Ctx<'_> {
                 return Ok(cands);
             }
         }
-        let elems = self.uia_elements(self.fg_root(), None);
+        let elems = self.uia_elements(self.read_root(), None);
         let visible = |e: &UiaElem| {
             let c = e.rect.center();
             // scoped: the title bar is not in view
@@ -830,7 +1008,7 @@ impl Ctx<'_> {
         }
         lines.retain(|l| hidden::norm(l) != want);
         let mut removed = 0;
-        if let Some(root) = self.fg_root() {
+        if let Some(root) = self.read_root() {
             let set = self.hidden_set(root);
             let before = lines.len();
             lines.retain(|l| set.hides(l, None).is_none());
@@ -850,7 +1028,7 @@ impl Ctx<'_> {
         if q.is_empty() {
             return None;
         }
-        let root = self.fg_root()?;
+        let root = self.read_root()?;
         let win = self.capture_rect(root)?;
         // the whole tree: a normal Windows read holds on-screen elements only (round 1c)
         for e in self.uia_elements_all(Some(root)) {
@@ -874,6 +1052,67 @@ impl Ctx<'_> {
             .then_some(ScrollDirection::Down)
     }
 
+    /// Ask the thing named `query`, which is in the page but out of view, to come into view, by
+    /// the accessibility layer: its own container scrolls, whichever one that is. No wheel and no
+    /// pointer. True when it was asked and took it; the caller looks for it again.
+    ///
+    /// 2026-12-18: a button inside a box that scrolls on its own (a list in a side panel, a table
+    /// body, a row of cards that scrolls sideways) was never reached: the wheel turns over the
+    /// middle of the window, which scrolls the page or nothing, and after 6 steps the answer was
+    /// "it exists but stayed off screen". 0 of 6 runs, up and down or sideways.
+    pub(crate) fn bring_into_view(&self, query: &str) -> StepResult<bool> {
+        let q = query.trim().to_lowercase();
+        let Some(root) = self.read_root() else {
+            return Ok(false);
+        };
+        if q.is_empty()
+            || self.o.read_only
+            || !self.text_allowed(root)
+            || self.check_allowed(root).is_err()
+            || self.check_not_protected(root).is_err()
+            || self.refuse_host(root).is_err()
+        {
+            return Ok(false);
+        }
+        let limits = TreeLimits {
+            filter: crate::backend::ElementFilter::All,
+            ..TreeLimits::named(secs(self.cfg().uia_time_box_s()))
+        };
+        let Ok(tree) = self.be().element_tree(root, &limits) else {
+            return Ok(false);
+        };
+        let win = self.capture_rect(root);
+        let page = tree.web_items.unwrap_or(usize::MAX);
+        let words = words_of(query);
+        // the exact words before a longer name that holds them, a control before plain text
+        let best = tree
+            .root
+            .children
+            .iter()
+            .take(page)
+            .filter(|e| e.name.to_lowercase().contains(&q))
+            .filter(|e| {
+                e.offscreen
+                    || e.rect
+                        .is_none_or(|r| win.is_some_and(|w| !w.contains(r.center())))
+            })
+            .min_by_key(|e| (words_of(&e.name) != words, !is_actionable(&e.role)));
+        let Some(e) = best else {
+            return Ok(false);
+        };
+        self.input_guard()?;
+        self.check_cancelled()?;
+        if !matches!(
+            self.be()
+                .perform(&e.id, crate::backend::ElementAction::Show),
+            Ok(true)
+        ) {
+            return Ok(false);
+        }
+        self.settle(Some(0.5), 0.1, 2)?;
+        Ok(true)
+    }
+
     /// Scroll the window in front with real wheel steps until `query` is on screen, at most
     /// [`SCROLL_STEPS`] steps of [`SCROLL_NOTCHES`] notches, looking again after each. Returns the
     /// matches and the steps taken. The wheel turns over the window's centre, never outside it.
@@ -882,7 +1121,7 @@ impl Ctx<'_> {
         query: &str,
         dir: ScrollDirection,
     ) -> StepResult<(Vec<Cand>, u32)> {
-        let Some(win) = self.fg_root().and_then(|r| self.capture_rect(r)) else {
+        let Some(win) = self.read_root().and_then(|r| self.capture_rect(r)) else {
             return Ok((Vec::new(), 0));
         };
         let p = win.center();
@@ -930,7 +1169,10 @@ impl Ctx<'_> {
         let (title, text, gone) = (pick("title"), pick("text"), pick("gone_text"));
         let mut fails: Vec<String> = Vec::new();
         if let Some(t) = &title {
-            let cur = self.fg_root().map(|w| self.title_of(w)).unwrap_or_default();
+            let cur = self
+                .read_root()
+                .map(|w| self.title_of(w))
+                .unwrap_or_default();
             if !cur.contains(&t.trim().to_lowercase()) {
                 fails.push(format!("title is {}, wanted {}", py_repr(&cur), py_repr(t)));
             }
@@ -983,7 +1225,7 @@ impl Ctx<'_> {
         {
             return false;
         }
-        if let Some(info) = self.fg_root().and_then(|w| self.info(w))
+        if let Some(info) = self.read_root().and_then(|w| self.info(w))
             && info.rect.right > info.rect.left
         {
             let w = info.rect;
@@ -1006,7 +1248,7 @@ impl Ctx<'_> {
         let hit = hit.trim().to_lowercase();
         // round 1i: no listing of this window yet in this session (a batch that starts with
         // find_text): take one, so the numbers exist and press(text=N) works on them
-        let root = self.fg_root();
+        let root = self.read_root();
         if root.is_some() && self.c.element_refs().latest_window() != root {
             let Some(r) = root.filter(|r| {
                 self.text_allowed(*r)
@@ -1074,7 +1316,7 @@ impl Ctx<'_> {
         include_hidden: bool,
     ) -> Result<String, bool> {
         let root = self
-            .fg_root()
+            .read_root()
             .filter(|r| self.text_allowed(*r))
             .ok_or(false)?;
         if self.check_allowed(root).is_err() || self.check_not_protected(root).is_err() {
@@ -1121,7 +1363,7 @@ impl Ctx<'_> {
     /// Every match of `q` (lowercase) in the front window's document text, in order, as the line it
     /// sits on (a line with two matches appears twice). Empty when there is no document text.
     fn match_lines_in_order(&self, q: &str) -> Vec<String> {
-        let Some(root) = self.fg_root().filter(|r| self.text_allowed(*r)) else {
+        let Some(root) = self.read_root().filter(|r| self.text_allowed(*r)) else {
             return Vec::new();
         };
         let text = self.doc_text_uia(root);
@@ -1262,7 +1504,7 @@ impl Ctx<'_> {
         let judge = |judged: &mut Option<super::hidden::HiddenSet>| {
             judged
                 .get_or_insert_with(|| {
-                    self.fg_root()
+                    self.read_root()
                         .map(|r| self.hidden_set(r))
                         .unwrap_or_default()
                 })
@@ -1285,7 +1527,7 @@ impl Ctx<'_> {
             return Ok((note, img));
         }
         let mut source = "ocr";
-        let (uia, left_out) = self.uia_elements_counted(self.fg_root(), None);
+        let (uia, left_out) = self.uia_elements_counted(self.read_root(), None);
         let left_out_note = self.left_out_note(left_out);
         // (left, top, right, bottom, text)
         let mut items: Vec<(f64, f64, f64, f64, String)> = uia
@@ -1479,7 +1721,7 @@ impl Ctx<'_> {
         query: &str,
         max_hits: usize,
     ) -> Vec<crate::backend::DocumentHit> {
-        let Some(root) = self.fg_root().filter(|r| self.text_allowed(*r)) else {
+        let Some(root) = self.read_root().filter(|r| self.text_allowed(*r)) else {
             return Vec::new();
         };
         self.be()
@@ -1492,7 +1734,7 @@ impl Ctx<'_> {
     /// UIA elements (foreground window) whose centre falls inside the screen box, ready for
     /// [`group_into_rows`]. Python `_uia_items_in_box`.
     fn uia_items_in_box(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> (Vec<RowItem>, usize) {
-        let (elems, left_out) = self.uia_elements_counted(self.fg_root(), None);
+        let (elems, left_out) = self.uia_elements_counted(self.read_root(), None);
         let items = elems
             .into_iter()
             .filter_map(|e| {
@@ -1564,7 +1806,7 @@ impl Ctx<'_> {
         let Some(rows) = self.ocr_rows_of(&img, false) else {
             return none();
         };
-        let root = self.fg_root();
+        let root = self.read_root();
         let caret = if rows.is_empty() {
             None
         } else {
@@ -1722,7 +1964,7 @@ impl Ctx<'_> {
     /// `label` on the same row (a plain Win32 dialog with no LabeledBy link). `None` if UIA finds
     /// nothing, so the caller can fall back to the OCR row reader. Python `_read_field_uia`.
     pub(crate) fn read_field_uia(&self, label: &str) -> Option<String> {
-        let root = self.fg_root()?;
+        let root = self.read_root()?;
         let q = label.trim().to_lowercase();
         let q = q.trim_end_matches(':').trim().to_string();
         let elems = self.uia_elements(Some(root), None);
@@ -1911,7 +2153,7 @@ impl Ctx<'_> {
         let explicit = self.o.max_chars;
         let budget = explicit.map_or(MAX_CHARS, |n| n.saturating_sub(400).max(128));
         let line_cap = if explicit.is_some() { budget } else { 200 };
-        let fg = self.fg_root();
+        let fg = self.read_root();
         let root = if window.trim().is_empty() {
             fg
         } else {

@@ -897,12 +897,20 @@ impl TreeLimits {
         }
     }
 
-    /// The text-lookup defaults: named elements, flat, 12 levels, `deadline` (default `uia_ms`)
-    /// (`computer._uia_elements`).
+    /// The text-lookup defaults: named elements, flat, `deadline` (default `uia_ms`)
+    /// (`computer._uia_elements`), and as deep as a `read` goes.
+    ///
+    /// It was 12 levels until 2026-12-18. A browser's page starts some 9 levels below its window,
+    /// so anything more than 3 or 4 levels into the page was not there for click_text, find_text
+    /// and wait_for_text, while `read` (25 levels) listed it. The words were then found in the
+    /// name of a container further up, which holds the text of everything in it, and its middle
+    /// was pressed: "Edit" in a table row pressed Delete (the cell around both buttons was named
+    /// "Edit Delete"), and an entry of a fold-out menu pressed the entry that had opened it. Every
+    /// run, with a reply that named the wrong thing as clicked. The time limit still bounds it.
     pub fn named(deadline: Duration) -> Self {
         Self {
             max_items: usize::MAX,
-            max_depth: 12,
+            max_depth: 25,
             deadline,
             filter: ElementFilter::Named,
             flatten: true,
@@ -951,6 +959,9 @@ pub enum ElementAction {
     Focus,
     /// Replace its value (a settable text field).
     SetValue(String),
+    /// Bring it into view inside whatever scrolls it (a list, a box inside a page, the page
+    /// itself), with no wheel and no pointer. `Ok(false)` when the element cannot do that.
+    Show,
 }
 
 // ------------------------------------------------------------------------------------ text
@@ -1909,6 +1920,14 @@ mod tests {
     }
 
     #[test]
+    fn a_text_lookup_goes_as_deep_as_a_read() {
+        assert_eq!(
+            TreeLimits::named(Duration::from_millis(300)).max_depth,
+            TreeLimits::snapshot(120).max_depth
+        );
+    }
+
+    #[test]
     fn tree_limit_presets_match_the_python_defaults() {
         let s = TreeLimits::snapshot(120);
         assert_eq!((s.max_items, s.max_depth), (120, 25));
@@ -1917,7 +1936,7 @@ mod tests {
         let n = TreeLimits::named(Duration::from_millis(300));
         assert_eq!(
             (n.max_depth, n.filter, n.wake),
-            (12, ElementFilter::Named, WakePolicy::Never)
+            (25, ElementFilter::Named, WakePolicy::Never)
         );
     }
 

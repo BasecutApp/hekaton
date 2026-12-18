@@ -121,6 +121,8 @@ enum Kind {
     Select,
     Check,
     Radio,
+    /// A slider: a number set by its own action, or steered there with the arrow keys.
+    Range,
     Other,
 }
 
@@ -130,6 +132,7 @@ fn kind_of(e: &Element) -> Kind {
         Role::ComboBox => Kind::Select,
         Role::CheckBox => Kind::Check,
         Role::RadioButton => Kind::Radio,
+        Role::Slider => Kind::Range,
         Role::Other(_) if e.native_role.contains("Spinner") => Kind::Text,
         Role::Pane | Role::Other(_) if e.affordances.contains(&Affordance::Value) => Kind::Text,
         _ if e.affordances.contains(&Affordance::Toggle) && e.role != Role::Button => Kind::Check,
@@ -303,6 +306,29 @@ fn date_in_shown_order(iso: &(String, String, String), shown: &str) -> Option<St
     )
 }
 
+/// The month, day and year boxes of the date field at `at`, in that order, when the page lists
+/// them right after it (a browser's own date field does: three boxes that each take digits).
+fn date_parts(items: &[Element], at: usize) -> Option<[usize; 3]> {
+    let mut found = [None; 3];
+    for (i, e) in items.iter().enumerate().skip(at + 1).take(8) {
+        if !e.native_role.contains("Spinner") {
+            // the next field of the form ends the search
+            if is_field(e) {
+                break;
+            }
+            continue;
+        }
+        let name = e.name.to_lowercase();
+        let which = ["month", "day", "year"]
+            .iter()
+            .position(|w| name.split_whitespace().next() == Some(w));
+        if let Some(k) = which {
+            found[k].get_or_insert(i);
+        }
+    }
+    Some([found[0]?, found[1]?, found[2]?])
+}
+
 fn digits_of(s: &str) -> Vec<char> {
     let mut d: Vec<char> = s.chars().filter(char::is_ascii_digit).collect();
     d.sort_unstable();
@@ -349,10 +375,7 @@ impl Ctx<'_> {
             return Err(StepError::value("fill needs at least one field in params"));
         }
         let wanted = text_arg(step, "window");
-        let window = self
-            .c
-            .window_refs()
-            .resolve((!wanted.is_empty()).then_some(wanted.as_str()))?;
+        let window = self.meant_window(&wanted)?;
         let root = self.root_of(window);
         // the same gates as `type` and `press`: owner-protected apps, the agent's own host, the
         // consent window, the allowlist, read-only and the cancel flag
@@ -506,7 +529,11 @@ impl Ctx<'_> {
         if let Some(&at) = named.first() {
             let e = &items[at];
             return match kind_of(e) {
-                Kind::Text => self.set_text(step, window, e, text),
+                Kind::Text => match iso_date(text).zip(date_parts(items, at)) {
+                    Some((iso, parts)) => self.set_date(step, window, items, parts, &iso, text),
+                    None => self.set_text(step, window, e, text),
+                },
+                Kind::Range => self.set_range(window, e, text),
                 Kind::Select => self.set_select(step, window, items, at, text),
                 Kind::Check => match parse_bool_word(text) {
                     Some(want) => self.set_check(step, window, e, want),
@@ -703,6 +730,126 @@ impl Ctx<'_> {
             format!("set {}", quoted(text))
         };
         Ok(describe(&shown, &acted))
+    }
+
+    /// A date into a field that shows it as three boxes. 2026-12-18: the date typed as one text
+    /// went into the boxes in their own order ("2027-09-20" became month 02, day 02, year 70920),
+    /// and the field itself holds no value to read back, so even a right date read as a failure.
+    /// Each box gets its own digits and is read back.
+    fn set_date(
+        &self,
+        step: &Args,
+        window: WindowRef,
+        items: &[Element],
+        parts: [usize; 3],
+        iso: &(String, String, String),
+        text: &str,
+    ) -> StepResult<String> {
+        let (year, month, day) = iso;
+        let mut typed = true;
+        for (at, (digits, part)) in
+            parts
+                .into_iter()
+                .zip([(month, "month"), (day, "day"), (year, "year")])
+        {
+            let how = self
+                .set_text(step, window, &items[at], digits)
+                .map_err(|e| StepError::target(format!("the {part}: {}", e.message())))?;
+            typed &= how.starts_with("typed");
+        }
+        Ok(match typed {
+            true => format!("typed {}", quoted(text)),
+            false => format!("set {} (accessibility)", quoted(text)),
+        })
+    }
+
+    /// A slider put on a number: by its own action when it has one, else with the arrow keys, read
+    /// back after every push until it says the number. 2026-12-18: a slider was no field at all
+    /// for `fill` ("no option '11'").
+    fn set_range(&self, window: WindowRef, e: &Element, text: &str) -> StepResult<String> {
+        self.check_field(e)?;
+        let Ok(want) = text.trim().parse::<f64>() else {
+            return Err(StepError::value(format!(
+                "{} is a slider: give it a number",
+                quoted(&e.name)
+            )));
+        };
+        let now = || {
+            self.fresh(e)
+                .and_then(|f| f.value)
+                .and_then(|v| v.trim().parse::<f64>().ok())
+        };
+        let there = |v: f64| (v - want).abs() < 1e-9;
+        let acted = self.act_verified(&Attempt {
+            noun: "value",
+            accessibility: &|| {
+                if !e.affordances.contains(&Affordance::Value) {
+                    return Ok(false);
+                }
+                self.be()
+                    .perform(&e.id, ElementAction::SetValue(text.trim().to_string()))
+            },
+            verify: &|| match now() {
+                Some(v) if there(v) => Verdict::Yes,
+                Some(_) => Verdict::No,
+                None => Verdict::Unknown,
+            },
+            fallback: &|| {
+                self.focus_field(window, e)?;
+                self.arrow_to(want, &now)?;
+                Ok("keys")
+            },
+        });
+        let acted = match (acted, now()) {
+            // where it stands now says more than "did not take effect"
+            (Err(_), Some(at)) if !there(at) => {
+                return Err(StepError::target(format!(
+                    "the slider stands at {at} and the arrow keys did not bring it to {}: it may \
+                     move in steps that pass that number",
+                    text.trim()
+                )));
+            }
+            (acted, _) => acted?,
+        };
+        Ok(describe(&format!("set {}", quoted(text.trim())), &acted))
+    }
+
+    /// Steer a focused slider to `want` with the arrow keys: one push to learn how far a key moves
+    /// it, then the rest at once, read back each time. Stops when it is there, when it no longer
+    /// moves, or when the number lies between two places it can stand on.
+    fn arrow_to(&self, want: f64, now: &dyn Fn() -> Option<f64>) -> StepResult<()> {
+        const MOST_KEYS: u32 = 400;
+        let mut per_key: Option<f64> = None;
+        let mut sent = 0;
+        for _ in 0..8 {
+            let Some(at) = now() else {
+                return Ok(());
+            };
+            let gap = (want - at).abs();
+            if gap < 1e-9 || per_key.is_some_and(|k| gap < k * 0.5) {
+                return Ok(());
+            }
+            let keys = per_key.map_or(1.0, |k| (gap / k).round().max(1.0));
+            let keys = (keys as u32).min(MOST_KEYS - sent);
+            if keys == 0 {
+                return Ok(());
+            }
+            self.send_combo(if want > at { "right" } else { "left" }, keys)?;
+            sent += keys;
+            let end = self.now() + 0.4;
+            let moved = loop {
+                match now() {
+                    Some(v) if (v - at).abs() > 1e-9 => break Some(v),
+                    _ if self.now() >= end => break None,
+                    _ => self.sleep(0.05),
+                }
+            };
+            let Some(v) = moved else {
+                return Ok(());
+            };
+            per_key = Some((v - at).abs() / f64::from(keys));
+        }
+        Ok(())
     }
 
     fn set_check(

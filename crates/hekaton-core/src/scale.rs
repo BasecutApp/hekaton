@@ -148,6 +148,17 @@ impl Scale {
             }
             Coords::Pixels => {
                 let (sw, sh) = self.shot_size();
+                // The far edge itself is its last row or column: a picture 745 high has rows 0 to
+                // 744, and a model that means "the very bottom" writes 745 (2026-12-17: one drag
+                // refused for it, a call lost).
+                let edge = |v: f64, size: i32| {
+                    if v == f64::from(size) && size > 0 {
+                        v - 1.0
+                    } else {
+                        v
+                    }
+                };
+                let (x, y) = (edge(x, sw), edge(y, sh));
                 if !(0.0 <= x && x < f64::from(sw) && 0.0 <= y && y < f64::from(sh)) {
                     return invalid(format!(
                         "point ({}, {}) is outside the last picture ({sw}x{sh})",
@@ -437,6 +448,18 @@ mod tests {
         assert_eq!(err, "coordinate [1200, 10] is outside 0..1000");
     }
 
+    // 2026-12-17: a drag to row 745 of a 745 pixel picture was refused; the edge is its last row
+    #[test]
+    fn the_far_edge_of_the_picture_is_its_last_row_and_column() {
+        let s = pixels(1280);
+        assert_eq!(
+            s.to_screen(1280.0, 720.0).unwrap(),
+            s.to_screen(1279.0, 719.0).unwrap()
+        );
+        assert!(s.to_screen(1281.0, 10.0).is_err());
+        assert!(s.to_screen(10.0, 721.0).is_err());
+    }
+
     #[test]
     fn out_of_screenshot_coordinate_refused() {
         let err = pixels(1280)
@@ -640,7 +663,8 @@ mod tests {
         assert_eq!(s.factor(), 1.0);
         assert_eq!(s.shot_size(), (800, 600));
         assert_eq!(s.to_screen(799.0, 599.0), Ok((799, 599)));
-        assert!(s.to_screen(800.0, 0.0).is_err());
+        assert_eq!(s.to_screen(800.0, 600.0), Ok((799, 599)));
+        assert!(s.to_screen(801.0, 0.0).is_err());
         assert!(s.to_screen(-1.0, 0.0).is_err());
     }
 

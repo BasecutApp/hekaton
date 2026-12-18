@@ -421,7 +421,7 @@ fn enter_on_explorer_file_list_is_refused_under_an_allowlist() {
     let err = refused(ctx.refuse_explorer_open(Some(folder)));
     assert_eq!(
         err.to_string(),
-        "refused: Enter or double-click here would open the selected file in another app. To rename use F2; to read a file use its task's editor"
+        "refused: Enter or double-click here would open the selected file in another app. To rename use F2; to read a file use its task's editor; to go into a folder use the folder step with its path"
     );
     // typing a new name: Return confirms it
     kit.fake.set_window_caret(folder, true);

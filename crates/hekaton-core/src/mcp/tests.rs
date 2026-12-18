@@ -748,6 +748,31 @@ fn a_lone_loop_or_if_keeps_its_condition() {
     assert_eq!(p["actions"][0]["wen"], json!({"text": "Cue"}));
 }
 
+// 2026-12-18: a chase or a follow sent as the call itself was refused every time: the fixed fields
+// every call carries stood next to its own, and it takes none of them.
+#[test]
+fn a_lone_chase_or_follow_carries_only_what_the_caller_sent() {
+    let p = payload(
+        json!({"action": "chase", "text": "Catch", "repeat": 3, "timeout": 8,
+        "shot": false, "session_id": "s1", "region": null}),
+    );
+    assert_eq!(
+        p["actions"],
+        json!([{"action": "chase", "text": "Catch", "repeat": 3, "timeout": 8}])
+    );
+    assert!(!p.contains_key("action"));
+    assert_eq!(p["shot"], json!(false));
+    assert_eq!(p["session_id"], json!("s1"));
+    let p = payload(json!({"action": "follow", "coordinate": [217, 117], "axis": "x"}));
+    assert_eq!(
+        p["actions"],
+        json!([{"action": "follow", "coordinate": [217, 117], "axis": "x"}])
+    );
+    // a key neither takes goes along, so the daemon can refuse it by name
+    let p = payload(json!({"action": "chase", "text": "Catch", "times": 3}));
+    assert_eq!(p["actions"][0]["times"], json!(3));
+}
+
 #[test]
 fn only_the_owners_setting_turns_ask_first_on() {
     let args = |v: serde_json::Value| v.as_object().unwrap().clone();

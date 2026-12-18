@@ -849,3 +849,32 @@ fn find_text_shows_the_matched_line_even_when_the_backend_gives_the_wrong_row() 
     assert!(note.contains("PRIZE - code FEED-KHK79Y @"), "{note}");
     assert!(!note.contains("Update #45"), "{note}");
 }
+
+// 2026-12-18: a button in a box that scrolls on its own. The wheel over the middle of the window
+// never moved the box; the box brings its own button into view when asked.
+#[test]
+fn click_text_brings_a_match_into_view_by_its_own_container_before_the_wheel() {
+    let kit = Kit::new();
+    let w = kit.front("App", "app.exe", 11);
+    load_more_tree(&kit.fake, w, 100, true);
+    kit.fake.set_show_rect("b0", Rect::new(50, 60, 120, 80));
+    kit.step(json!({"action": "click_text", "text": "Load more"}))
+        .unwrap();
+    assert!(scrolls(&kit).is_empty(), "{:?}", scrolls(&kit));
+    assert_eq!(clicks(&kit), vec![Point::new(85, 70)]);
+}
+
+#[test]
+fn nothing_is_brought_into_view_on_a_call_that_may_only_look() {
+    let kit = Kit::new();
+    let w = kit.front("App", "app.exe", 11);
+    load_more_tree(&kit.fake, w, 100, true);
+    kit.fake.set_show_rect("b0", Rect::new(50, 60, 120, 80));
+    let _ = kit.run(json!({"action": "click_text", "text": "Load more", "read_only": true}));
+    assert!(
+        kit.fake.performed().is_empty(),
+        "{:?}",
+        kit.fake.performed()
+    );
+    assert!(clicks(&kit).is_empty());
+}

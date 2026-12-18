@@ -350,10 +350,7 @@ impl Ctx<'_> {
             return self.keep_only(step, words, &name);
         }
         let source = text_arg(step, "window");
-        let source = self
-            .c
-            .window_refs()
-            .resolve((!source.is_empty()).then_some(source.as_str()))?;
+        let source = self.meant_window(&source)?;
         self.input_guard()?;
         for root in [Some(self.root_of(source)), self.fg_root()]
             .into_iter()
@@ -409,10 +406,7 @@ impl Ctx<'_> {
     /// `copy_text` with a name and no box: read the value and keep it. Nothing is typed.
     fn keep_only(&self, step: &Args, words: &str, name: &str) -> StepResult<String> {
         let source = text_arg(step, "window");
-        let source = self
-            .c
-            .window_refs()
-            .resolve((!source.is_empty()).then_some(source.as_str()))?;
+        let source = self.meant_window(&source)?;
         let root = self.root_of(source);
         self.check_not_protected(root)?;
         self.refuse_host(root)?;

@@ -79,6 +79,73 @@
 
 **Typing: no pause and no false warning when the page moves the focus on.** A code field that submits itself left the check of the typed text looking at another element for 0.4 s, and the reply then said that the box did not show the text.
 
+**A window that is not in front is still the window a call means.** With one allowed window, pictures already showed that window while another app was in front, most often the AI client the person had just typed into. Reads did not: `find_text` answered that nothing on screen matched, about the client's window, and `at=[fx, fy]` was measured on the client and refused. Two or three calls of a task were lost to it before the first click.
+
+- `find_text`, `read`, `read_text`, `click_text` and the new text a reply reports now mean the window the call is scoped to while a window of another program is in front. A dialog or second window of the same program stays the one that is read.
+- `at=[fx, fy]` is measured on that window too. When another window lies over the point, the step is refused with the way out (`window op=focus`) and nothing is clicked.
+- What sends keys, and what watches for another app coming to the front, still go by the window that is really in front.
+
+**The first look at a browser that has just opened finds the page.** A browser describes its page only after something has asked for it, and the answer arrives a moment later. The first `find_text` after a browser start missed a button that was on screen, and the same call a moment later found it. The first read of a browser window now waits for the page, up to 1.2 s and inside the read's own time limit. A browser's menus and bubbles have no page and do not wait.
+
+**A call gets the time its waits ask for.** A `wait_for_text` of 75 s inside a call's 60 s ended as a deadline error at 60 s. A call's time now grows to what its `wait`, `wait_for_text`, `loop`, `chase` and `follow` steps ask for, up to 120 s. A wait that still runs into the end of its call stops in time and says so: `(asked 90s, but this call had only that long left; call again to keep waiting)`.
+
+**A search over many points is not a repeat.** The guard that stops a list pressing one spot without progress also stopped a list that tried 36 different points one after another, and a pixel hunt took 48 s where it had taken 7. A run of presses in which no point comes twice is now left alone. Points a few pixels apart pressed in turn are still stopped.
+
+**A step that did not do what was meant says more.**
+
+- A `click_text` that finds nothing names the closest things on the page: `Closest names on the page: 'Submit order', 'Pick the emojis in order'`. Names come only from a window the call may read, and stand between the screen marks like any other text of a page.
+- Several matches with one and the same label say what stands beside each in its row: `1: 'Unload'@[864, 373] near 'Wolf', 2: 'Unload'@[864, 425] near 'Goat'`. `near` takes that text, so the next call can pick the right one without another look. The neighbours stand between the screen marks.
+- A `loop` or `chase` whose `until` was already true before the first press says so, and where it saw the words, so a rule that never ran does not read as a rule that finished.
+- A step after which no text is new says `no new text`, with the number of lines that went away when some did.
+- A key pressed several times says how many times.
+- A wait inside `find_text` or `click_text` that the call's time cut short says so.
+
+**Text lookups see as deep into a page as `read` does.** `click_text`, `find_text` and `wait_for_text` looked 12 levels below a window, and a browser's page starts about 9 levels down. Anything more than 3 or 4 levels into the page was not there for them, while `read` listed it. The words were then found in the name of a container further up, which holds the text of everything inside it, and the middle of that container was pressed. `click_text "Edit" near "<row>"` pressed Delete in a table whose cells held both buttons, and an entry of a fold-out menu pressed the entry that had opened it, in every run, with a reply that named the wrong thing as clicked. Lookups now go as deep as `read`, 25 levels, inside the same time limit.
+
+- `near` now narrows its matches the way a click without `near` does: the exact words before a longer name that holds them, a control before plain text, the page before the browser's own bars.
+
+**A thing that moved is pressed where it is.** A page can move its things between the look that found one and the press: buttons that change places, a list that loads above the target, a panel that slides in. Right before the press, the point is asked once more what is at it.
+
+- When something else is there, or the match is still under the point but no longer with its middle on it, the page is read again and the match is pressed where it is now.
+- A thing that is somewhere else at every look is on the move. It is looked for until it rests, for up to 1.2 s, and pressed there.
+- One that never rests is not pressed: `'Catch 639M' keeps moving: it was at [397, 223], then at [401, 240], and at [404, 251] at the last of 12 looks. Nothing was pressed, a click would have missed it. chase presses a thing that moves: {"action": "chase", "text": "Catch 639M"}`. Such a click used to miss, and the reply said the thing had been clicked.
+- When it has left the screen, nothing is pressed and the step says so: `'Calm Falcon' was at [101, 151] when the page was read and is not on screen any more`.
+
+**`chase` does not follow one word of a pale button.** A button with a face as pale as the page has nothing that stands out but its label. When the keyboard got no answer, the mouse followed one word of that label: the place jumped about, the press missed, and the jump was counted as the page's answer. Now the reply says that the keyboard got no answer and that nothing distinct is drawn there to follow.
+
+**A button inside a box that scrolls on its own is reached.** `click_text` on a match that is in the page but out of view turned the wheel over the middle of the window, which scrolls the page or nothing. A button in a list, a table body or a row of cards that scrolls sideways was never reached: `it exists but stayed off screen after 6 scroll steps`. The match is now asked to come into view by its own container, with no wheel and no pointer, and the wheel is the fallback.
+
+**A browser's own question box takes the press.** A browser drops presses on its own boxes (a page's question, "Leave site?") for their first half second. `OK` pressed in the call after the one that opened the box did nothing, every time. A press on one of the browser's own buttons now waits until 650 ms have passed since Hekaton's last input.
+
+**`fill` sets a date field and a slider.**
+
+- A browser's date field is three boxes. A date typed as one text went into them in their own order (`2027-09-20` became month 02, day 02, year 70920) and was called a failure whatever went in, since the field itself holds no value to read back. Each box now gets its own digits and is read back.
+- A slider was no field at all (`no option "11"`). It is now set by its own action, or steered there with the arrow keys and read back after every push. A number it cannot stand on is told with the number it stopped at.
+
+**A text click under another window is refused.** A `click_text` or `replace_word` whose match lies under a window of another program was pressed into that window. It is now refused with the way out (`window op=focus`).
+
+**A click on a thing that a small window lies over is refused.** A browser shows its own small windows over a page: after text is selected it puts a bar of buttons beside it. A `click_text` whose match was under that bar pressed the bar's "Search" button, and a search window opened. Before a press, Hekaton now asks which window is at the point. When it is not the window the step means, nothing is pressed, and the step says what covers it and the way out: `'Send' at [412, 300] is covered: another window lies on top of it there. Nothing was pressed, the click would have gone to that window. Close what covers it first (the escape key closes most menus and bubbles), then click again.`
+
+**`fill` and `copy_text` work in the window the call means.** With a call scoped to a page while another app was in front (a sum had just been done in a calculator), `fill` looked for the page's field in the calculator: `no fields found in this window`. `fill` and `copy_text` that name no window now use the window a read means, as `find_text` and `read` do.
+
+**A refused double click in a folder window names the way in.** Enter or a double click in a folder window stays refused, because it can open a file in another app. The refusal now also says how to go into a folder: the `folder` step with its path.
+
+**A reply says when another window came to the front.** A press that brings up a window of another program now says `another window is in front now: 'Title'` where it used to say `no new text`, and a `read` later in the same call reads that window.
+
+**`follow`: keep the pointer on a thing that moves.** `chase` presses a moving thing. `follow` only stays on it, for a bat that has to stay under a ball or a slider that tracks a marker.
+
+```json
+{"action": "follow", "coordinate": [412, 300], "axis": "x", "timeout": 20}
+```
+
+- `coordinate` is where the thing is in the last picture. With `axis` the pointer keeps its own row (`"x"`) or column (`"y"`) and follows along the other one. It ends when `until` turns true, the time is up, the thing is gone or another window comes to the front, and the reply says how long it stayed on and how fast the thing went.
+- It presses nothing. The stop key ends it like any other step, and so does a person who takes the mouse: it stops at once and says so.
+- `follow` and `chase` work in the window in front. A call scoped to a window that is behind another one is refused with the way out (`window op=focus`).
+
+**A drag split over two calls is no longer refused.** With the mouse button held, a call's `scope` was refused even when its window was already in front. Only a scope that would have to bring another window to the front is refused now, and the message names the way out (`left_mouse_up`).
+
+**The far edge of a picture is its last row and column.** A picture 745 high has rows 0 to 744; a model that means the very bottom writes 745, and the step was refused. 745 now means row 744. One past that is still refused.
+
 ## 0.6.0 (2026-12-16)
 
 **Rules that run without the model.** A model spends most of a task waiting for its own next reply. `loop` and `if` let it write a rule once, and Hekaton then runs it with no reply in between.

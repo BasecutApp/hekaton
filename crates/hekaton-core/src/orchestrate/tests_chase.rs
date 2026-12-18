@@ -69,6 +69,8 @@ struct Game {
     /// Another button of the same name stands elsewhere, and has the focus first.
     twin: bool,
     twin_presses: u32,
+    /// It is drawn as a pale button on a pale page: only a word in its middle stands out.
+    pale: bool,
 }
 
 const ERASE: Rect = Rect {
@@ -103,12 +105,18 @@ impl Game {
     }
 }
 
-fn picture(at: Option<(i32, i32)>) -> Image {
+fn picture(at: Option<(i32, i32)>, pale: bool) -> Image {
     let base = textured(W as u32, H as u32);
     let mut px = base.rgba().to_vec();
     if let Some((x, y)) = at {
-        for r in y.max(0)..(y + SIZE).min(H) {
-            for c in x.max(0)..(x + SIZE).min(W) {
+        // the word of a pale button: 8 by 4 pixels in the middle of its 24 by 24
+        let (x, y, w, h) = if pale {
+            (x + 8, y + 10, 8, 4)
+        } else {
+            (x, y, SIZE, SIZE)
+        };
+        for r in y.max(0)..(y + h).min(H) {
+            for c in x.max(0)..(x + w).min(W) {
                 let i = ((r * W + c) * 4) as usize;
                 px[i..i + 3].copy_from_slice(&[255, 40, 40]);
             }
@@ -154,7 +162,7 @@ fn show(f: &FakeBackend, w: WindowRef, g: &mut Game, ms: i64) {
     let shown = g.at(ms - GLASS_MS);
     g.drawn = shown;
     g.erase = g.erase_at.is_some_and(|t| ms >= t);
-    f.set_screen(picture((!g.gone).then_some(shown)));
+    f.set_screen(picture((!g.gone).then_some(shown), g.pale));
     f.set_tree(w, tree(g, shown));
     let part = |id: &str| tree(g, shown).children.into_iter().find(|e| e.id.0 == id);
     let twin = part("twin").filter(|_| !g.focused);
@@ -376,6 +384,30 @@ fn a_thing_named_by_its_words_is_found_too() {
     assert_eq!(g.lock().unwrap().hits, 2, "{}", note(&r));
 }
 
+// 2026-12-18: a pale button on a white page, 300 pixels a second, that did not show what a press
+// did. After the keyboard the mouse followed one word of its label: the place jumped about, the one
+// press that went out missed, and the jump was counted as the page's answer.
+#[test]
+fn a_button_of_which_only_a_word_stands_out_is_not_followed_by_that_word() {
+    let (kit, g, _) = start(Game {
+        button: true,
+        deaf: true,
+        pale: true,
+        ..moving((200, 90))
+    });
+    let r = kit
+        .run(json!({"action": "chase", "text": "catch me", "repeat": 3}))
+        .unwrap();
+    let said = note(&r);
+    assert!(
+        said.contains("2 sent, the page showed no answer to any of them")
+            && said.contains("nothing distinct is drawn there to follow with the mouse"),
+        "{said}"
+    );
+    assert!(clicks(&kit).is_empty(), "{:?}", clicks(&kit));
+    assert_eq!(g.lock().unwrap().hits, 0);
+}
+
 #[test]
 fn a_button_that_cannot_be_undone_is_never_chased() {
     let (kit, _, _) = start(moving((0, 0)));
@@ -522,4 +554,284 @@ fn the_keyboard_goes_to_the_thing_itself_not_to_a_namesake_that_has_the_focus() 
         .unwrap();
     let g = g.lock().unwrap();
     assert_eq!((g.twin_presses, g.hits), (0, 2), "{}", note(&r));
+}
+
+// ------------------------------------------------------------------------------------ follow
+
+/// The kit's clock, which also notes at every sleep how far the pointer is from the box's middle.
+struct Watching {
+    inner: Arc<dyn Clock>,
+    fake: Arc<FakeBackend>,
+    game: Arc<Mutex<Game>>,
+    far: Arc<Mutex<Vec<(i64, f64, f64)>>>,
+}
+
+impl Clock for Watching {
+    fn now(&self) -> Duration {
+        self.inner.now()
+    }
+
+    fn sleep(&self, d: Duration) {
+        self.inner.sleep(d);
+        let ms = self.inner.now().as_millis() as i64;
+        let (x, y) = self.game.lock().unwrap().at(ms);
+        let p = crate::backend::Backend::cursor_position(&*self.fake).unwrap();
+        let (dx, dy) = (p.x - x - SIZE / 2, p.y - y - SIZE / 2);
+        self.far
+            .lock()
+            .unwrap()
+            .push((ms, f64::from(dx).abs(), f64::from(dy).abs()));
+    }
+}
+
+type Far = Arc<Mutex<Vec<(i64, f64, f64)>>>;
+
+/// A box that flies and answers nothing, with the pointer put at `from` and watched.
+fn steered(speed: (i32, i32), from: Point) -> (Kit, Arc<Mutex<Game>>, Far) {
+    let (mut kit, g, _) = start(Game {
+        home: (40, 40),
+        speed,
+        ..Game::default()
+    });
+    crate::backend::Backend::mouse_move(&*kit.fake, from).unwrap();
+    let far = Far::default();
+    kit.computer.clock = Arc::new(Watching {
+        inner: kit.computer.clock.clone(),
+        fake: kit.fake.clone(),
+        game: g.clone(),
+        far: far.clone(),
+    });
+    (kit, g, far)
+}
+
+fn follow(g: &Mutex<Game>, more: Value) -> Value {
+    let mut step = chase(g, more);
+    step["action"] = json!("follow");
+    step
+}
+
+/// The share of the looks after the first half second at which `on` held.
+fn share(far: &Far, on: impl Fn(f64, f64) -> bool) -> f64 {
+    let far = far.lock().unwrap();
+    let from = far.first().map_or(0, |f| f.0) + 500;
+    let late: Vec<_> = far.iter().filter(|f| f.0 >= from).collect();
+    late.iter().filter(|f| on(f.1, f.2)).count() as f64 / late.len().max(1) as f64
+}
+
+#[test]
+fn the_pointer_stays_on_a_box_that_flies_and_presses_nothing() {
+    for speed in [(0, 0), (120, 0), (300, 140), (-420, 260)] {
+        let (kit, g, far) = steered(speed, Point::new(20, 20));
+        let r = kit.run(follow(&g, json!({"timeout": 4}))).unwrap();
+        assert!(r.failure.is_none(), "{speed:?}: {}", note(&r));
+        let said = note(&r);
+        assert!(
+            said.contains("follow: kept the pointer on it for"),
+            "{said}"
+        );
+        assert!(said.contains("stopped: time is up"), "{said}");
+        let half = f64::from(SIZE / 2);
+        let on = share(&far, |dx, dy| dx <= half && dy <= half);
+        assert!(
+            on >= 0.9,
+            "{speed:?}: on the box at {on:.2} of the looks, {said}"
+        );
+        let pressed = |e: &InputEvent| !matches!(e, InputEvent::MouseMove(_));
+        assert!(!kit.fake.events().iter().any(pressed), "{speed:?}");
+        let _ = g;
+    }
+}
+
+#[test]
+fn with_an_axis_the_pointer_keeps_its_own_line() {
+    let (kit, g, far) = steered((300, 140), Point::new(100, 150));
+    let r = kit
+        .run(follow(&g, json!({"axis": "x", "timeout": 4})))
+        .unwrap();
+    assert!(r.failure.is_none(), "{}", note(&r));
+    let rows: Vec<i32> = kit
+        .fake
+        .events()
+        .iter()
+        .skip(1)
+        .filter_map(|e| match e {
+            InputEvent::MouseMove(p) => Some(p.y),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        rows.len() > 20 && rows.iter().all(|y| *y == 150),
+        "{rows:?}"
+    );
+    let under = share(&far, |dx, _| dx <= f64::from(SIZE / 2));
+    assert!(under >= 0.9, "under the box at {under:.2} of the looks");
+    let _ = g;
+}
+
+#[test]
+fn a_follow_that_is_not_well_formed_says_what_it_takes() {
+    let (kit, g, _) = steered((0, 0), Point::new(100, 150));
+    let said = |v: Value| kit.run(v).unwrap_err().to_string();
+    let no_point = said(json!({"action": "follow"}));
+    assert!(no_point.contains("follow needs coordinate"), "{no_point}");
+    let axis = said(follow(&g, json!({"axis": "z"})));
+    assert!(axis.contains("follow axis must be"), "{axis}");
+    let extra = said(follow(&g, json!({"repeat": 3})));
+    assert!(extra.contains("follow has no 'repeat'"), "{extra}");
+    // a line outside the window is no line to keep to
+    crate::backend::Backend::mouse_move(&*kit.fake, Point::new(5000, 5000)).unwrap();
+    let r = kit.run(follow(&g, json!({"axis": "x"}))).unwrap();
+    assert!(note(&r).contains("outside the window"), "{}", note(&r));
+}
+
+#[test]
+fn a_call_with_a_long_follow_gets_the_time_for_it() {
+    let (kit, g, _) = steered((120, 0), Point::new(20, 20));
+    let r = kit.run(follow(&g, json!({"timeout": 60}))).unwrap();
+    assert!(
+        note(&r).contains("for 59") || note(&r).contains("for 60"),
+        "{}",
+        note(&r)
+    );
+}
+
+/// A clock under which somebody takes the mouse at a set time.
+struct Grabbing {
+    inner: Arc<dyn Clock>,
+    fake: Arc<FakeBackend>,
+    at_ms: u128,
+    to: Point,
+    done: std::sync::atomic::AtomicBool,
+}
+
+impl Clock for Grabbing {
+    fn now(&self) -> Duration {
+        self.inner.now()
+    }
+
+    fn sleep(&self, d: Duration) {
+        self.inner.sleep(d);
+        if self.inner.now().as_millis() >= self.at_ms
+            && !self.done.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            crate::backend::Backend::mouse_move(&*self.fake, self.to).unwrap();
+        }
+    }
+}
+
+// 2026-12-18 (review): a move went out every few milliseconds, so the last input was always the
+// tool's own and the question "is a person at the mouse" could never say yes. Somebody who took the
+// mouse had it pulled back to the thing for up to a minute.
+#[test]
+fn a_person_who_takes_the_mouse_ends_the_follow() {
+    let (mut kit, g, _) = steered((120, 0), Point::new(20, 20));
+    let to = Point::new(300, 150);
+    kit.computer.clock = Arc::new(Grabbing {
+        inner: kit.computer.clock.clone(),
+        fake: kit.fake.clone(),
+        at_ms: 1500,
+        to,
+        done: false.into(),
+    });
+    let r = kit.run(follow(&g, json!({"timeout": 10}))).unwrap();
+    let said = note(&r);
+    assert!(r.failure.is_some(), "{said}");
+    assert!(said.contains("a person moved the mouse"), "{said}");
+    // the pointer is left where they put it, and the follow is over at once
+    let at = crate::backend::Backend::cursor_position(&*kit.fake).unwrap();
+    assert_eq!(at, to, "{said}");
+    assert!(kit.computer.clock.now() < Duration::from_secs(3), "{said}");
+}
+
+// 2026-12-18 (review): a follow asked for longer than the call had left was cut by the call's own
+// deadline, with the deadline's words instead of its own.
+#[test]
+fn a_follow_longer_than_the_call_has_left_ends_in_its_own_words() {
+    let (kit, g, _) = steered((120, 0), Point::new(20, 20));
+    let r = kit
+        .run(follow(&g, json!({"timeout": 30, "budget_ms": 6000})))
+        .unwrap();
+    let said = note(&r);
+    assert!(r.failure.is_none(), "{said}");
+    assert!(
+        said.contains(
+            "stopped: time is up (asked 30s, but this call had only that long left; call again"
+        ),
+        "{said}"
+    );
+}
+
+// 2026-12-18 (review): scoped to a window behind another program's, a follow looked for its thing
+// in the window in front and said it was not on the screen any more.
+#[test]
+fn a_follow_or_a_chase_scoped_to_a_window_behind_another_says_so() {
+    for action in ["follow", "chase"] {
+        let (kit, g, _) = steered((120, 0), Point::new(20, 20));
+        // in front, and over none of the places a scope looks at to see whether its window is covered
+        let other = kit.window("Chat", "chat.exe", 9, Rect::new(290, 158, 308, 168));
+        kit.fake.set_foreground(Some(other));
+        let mut step = follow(&g, json!({"timeout": 3, "scope": "Game"}));
+        step["action"] = json!(action);
+        let r = kit.run(step).unwrap();
+        let said = note(&r);
+        assert!(r.failure.is_some(), "{action}: {said}");
+        assert!(
+            said.contains(&format!("{action} works in the window in front")),
+            "{action}: {said}"
+        );
+        assert!(said.contains("window op=focus"), "{action}: {said}");
+    }
+}
+
+/// A clock that never gives the same time twice, like a real one.
+struct Ticking {
+    inner: Arc<dyn Clock>,
+    n: std::sync::atomic::AtomicU64,
+}
+
+impl Clock for Ticking {
+    fn now(&self) -> Duration {
+        let n = self.n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.now() + Duration::from_nanos(n)
+    }
+
+    fn sleep(&self, d: Duration) {
+        self.inner.sleep(d);
+    }
+}
+
+fn ticking(kit: &mut Kit) {
+    kit.computer.clock = Arc::new(Ticking {
+        inner: kit.computer.clock.clone(),
+        n: 0.into(),
+    });
+}
+
+// 2026-12-18: on a real screen a chase or a follow named on a `screenshot` answered "there is none
+// now: take a screenshot first", every time. The screenshot noted its picture twice, a moment
+// apart, and the picture kept for the tracker carried the first moment. The test clock stood still
+// between the two, so no test saw it.
+#[test]
+fn a_thing_named_on_a_screenshot_is_found_on_a_clock_that_never_stands_still() {
+    let (mut kit, g, _) = start(moving((0, 0)));
+    ticking(&mut kit);
+    kit.run(json!({"action": "screenshot"})).unwrap();
+    let r = kit.run(chase(&g, json!({"repeat": 2}))).unwrap();
+    assert!(r.failure.is_none(), "{}", note(&r));
+    assert!(note(&r).contains("2 of 2 answered"), "{}", note(&r));
+}
+
+// The way a bat is steered: put the pointer on its line, then follow along that line, in one call.
+#[test]
+fn a_pointer_move_before_a_follow_in_one_call_keeps_the_picture_it_was_named_on() {
+    let (mut kit, g, far) = steered((300, 140), Point::new(20, 20));
+    ticking(&mut kit);
+    kit.run(json!({"action": "screenshot"})).unwrap();
+    let step = follow(&g, json!({"axis": "x", "timeout": 4}));
+    let r = kit
+        .run(json!({"actions": [{"action": "mouse_move", "coordinate": [100, 150]}, step]}))
+        .unwrap();
+    assert!(r.failure.is_none(), "{}", note(&r));
+    let under = share(&far, |dx, _| dx <= f64::from(SIZE / 2));
+    assert!(under >= 0.9, "under the box at {under:.2} of the looks");
 }

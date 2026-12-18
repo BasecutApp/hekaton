@@ -206,10 +206,14 @@ fn opt_obj(args: &Map<String, Value>, key: &str) -> Result<Option<Value>, ArgErr
 /// is an object are no parameters of the tool, so the fixed list below would drop them without a word
 /// and the steps would run with no condition at all. Everything that is not an option of the whole
 /// call goes along, so a misspelt key is refused and not lost.
+///
+/// A chase and a follow go the same way. 2026-12-18: sent as the call itself, each got the fixed
+/// fields of the list below next to its own, and refused the first of them it does not take
+/// ("chase has no 'start_coordinate'"): neither could be called on its own at all.
 fn lone_rule(args: &Map<String, Value>) -> Option<Map<String, Value>> {
     use crate::orchestrate::reflex::{CALL_KEYS, is_reflex};
     let action = args.get("action").and_then(Value::as_str)?;
-    if !is_reflex(action) {
+    if !is_reflex(action) && !matches!(action.trim(), "chase" | "follow") {
         return None;
     }
     let (call, step): (Map<_, _>, Map<_, _>) = args

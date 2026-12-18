@@ -635,3 +635,175 @@ fn a_typed_value_that_reads_back_is_reported_as_typed() {
     assert_eq!(note, "Email: typed \"buyer@acme.test\"");
     assert!(!note.contains("stick"), "{note}");
 }
+
+// ------------------------------------------------------------------ a date in three boxes, a slider
+
+// 2026-12-18: a sum was done in a calculator, then the page behind it was to get the answer, in a
+// call scoped to the page. `fill` looked for the field in the calculator: "no fields found in this
+// window".
+#[test]
+fn fill_works_in_the_scoped_window_while_another_program_is_in_front() {
+    let kit = Kit::new();
+    form(&kit);
+    let other = kit.window("Calculator", "calc.exe", 9, Rect::new(400, 250, 600, 350));
+    kit.fake
+        .set_tree(other, Element::new("root", Role::Window, "Calculator"));
+    kit.fake.set_foreground(Some(other));
+    let r = kit
+        .run(
+            json!({"scope": "Fleet sign-up", "shot": false, "action": "fill",
+            "params": {"Full name": "Ada Lovelace"}}),
+        )
+        .unwrap();
+    assert!(r.failure.is_none(), "{}", r.text);
+    assert_eq!(el(&kit, "name").value.as_deref(), Some("Ada Lovelace"));
+}
+
+fn spinner(id: &str, name: &str, n: i32, value: &str) -> Element {
+    let mut e = Element::new(id, Role::Other("Spinner".into()), name)
+        .at(rect(n))
+        .valued(value);
+    e.native_role = "SpinnerControl".into();
+    e.affordances.push(Affordance::Value);
+    e
+}
+
+fn slider(id: &str, name: &str, n: i32, value: &str) -> Element {
+    let mut e = Element::new(id, Role::Slider, name)
+        .at(rect(n))
+        .valued(value);
+    e.affordances.push(Affordance::Value);
+    e
+}
+
+/// A date field as a browser lists its own: the field, which holds no value, then a box each for
+/// month, day and year, then a slider and one more field.
+fn dated(kit: &Kit, set_value: bool) -> WindowRef {
+    let w = kit.front("Booking", "brave.exe", 77);
+    kit.fake.set_tree(
+        w,
+        Element::new("root", Role::Window, "Booking")
+            .with_child(edit("start", "Start date", 1, ""))
+            .with_child(spinner("mm", "Month Start date", 2, ""))
+            .with_child(Element::new("s1", Role::Text, "/").at(rect(2)))
+            .with_child(spinner("dd", "Day Start date", 3, ""))
+            .with_child(spinner("yy", "Year Start date", 4, ""))
+            .with_child(slider("vol", "Volume", 5, "50"))
+            .with_child(edit("notes", "Notes", 6, "")),
+    );
+    kit.fake.set_live(Live {
+        press: true,
+        click: true,
+        set_value,
+        typing: true,
+    });
+    w
+}
+
+// 2026-12-18, a browser's own date field: "2027-09-20" typed as one text ended as month 02, day 02,
+// year 70920, and it was called a failure whatever went in, since the field itself holds no value.
+#[test]
+fn a_date_goes_into_the_three_boxes_of_a_date_field_each_with_its_own_digits() {
+    for (set_value, said) in [
+        (false, "Start date: typed \"2027-09-20\""),
+        (true, "Start date: set \"2027-09-20\" (accessibility)"),
+    ] {
+        let kit = Kit::new();
+        dated(&kit, set_value);
+        assert_eq!(
+            fill(&kit, json!({"Start date": "2027-09-20"})).unwrap(),
+            said
+        );
+        let now = |id: &str| el(&kit, id).value.unwrap_or_default();
+        assert_eq!(
+            (now("mm"), now("dd"), now("yy")),
+            ("09".into(), "20".into(), "2027".into())
+        );
+        assert_eq!(now("start"), "");
+    }
+}
+
+#[test]
+fn a_date_field_with_no_boxes_is_filled_as_before() {
+    let kit = Kit::new();
+    form(&kit);
+    let note = fill(&kit, json!({"Start date": "2027-01-15"})).unwrap();
+    assert_eq!(note, "Start date: set \"2027-01-15\" (accessibility)");
+}
+
+#[test]
+fn a_slider_is_set_by_its_own_action() {
+    let kit = Kit::new();
+    dated(&kit, true);
+    let note = fill(&kit, json!({"Volume": 11})).unwrap();
+    assert_eq!(note, "Volume: set \"11\" (accessibility)");
+    assert_eq!(el(&kit, "vol").value.as_deref(), Some("11"));
+}
+
+/// Arrow keys move the slider `per_key` a push, between 0 and 100.
+fn arrows_move_the_slider(kit: &Kit, per_key: i32) {
+    kit.fake.set_chord_hook(move |f, keys| {
+        let by = match keys {
+            [Key::Right] => per_key,
+            [Key::Left] => -per_key,
+            _ => return,
+        };
+        let id = ElementId("vol".into());
+        let now: i32 = crate::backend::Backend::element(f, &id)
+            .ok()
+            .and_then(|e| e.value)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        f.set_element_value(&id, &(now + by).clamp(0, 100).to_string());
+    });
+}
+
+fn arrow_keys(kit: &Kit) -> usize {
+    kit.fake
+        .events()
+        .into_iter()
+        .filter(|e| matches!(e, InputEvent::KeyDown(Key::Left | Key::Right)))
+        .count()
+}
+
+// its own action said yes and changed nothing: the arrow keys, read back after every push
+#[test]
+fn a_slider_that_does_not_take_a_value_is_steered_there_with_the_arrow_keys() {
+    for (per_key, want, keys) in [(1, 11, 39), (1, 97, 47), (5, 20, 6)] {
+        let kit = Kit::new();
+        dated(&kit, false);
+        arrows_move_the_slider(&kit, per_key);
+        let note = fill(&kit, json!({"Volume": want})).unwrap();
+        assert_eq!(note, format!("Volume: set \"{want}\" (keys)"));
+        assert_eq!(el(&kit, "vol").value, Some(want.to_string()));
+        assert_eq!(arrow_keys(&kit), keys, "{per_key} a key to {want}");
+    }
+}
+
+// 11 on a slider that moves in fives: it stops on the nearer side and says it is not there
+#[test]
+fn a_slider_that_cannot_stand_on_the_number_says_so_and_stops() {
+    let kit = Kit::new();
+    dated(&kit, false);
+    arrows_move_the_slider(&kit, 5);
+    let err = fill(&kit, json!({"Volume": 11})).unwrap_err();
+    assert_eq!(
+        err.message(),
+        "Volume: failed, the slider stands at 10 and the arrow keys did not bring it to 11: it may \
+         move in steps that pass that number"
+    );
+    assert_eq!(el(&kit, "vol").value.as_deref(), Some("10"));
+    assert!(arrow_keys(&kit) <= 9, "{}", arrow_keys(&kit));
+}
+
+#[test]
+fn a_slider_given_words_is_refused_before_anything_moves() {
+    let kit = Kit::new();
+    dated(&kit, true);
+    let err = fill(&kit, json!({"Volume": "loud"})).unwrap_err();
+    assert_eq!(
+        err.message(),
+        "Volume: failed, \"Volume\" is a slider: give it a number"
+    );
+    assert_eq!(el(&kit, "vol").value.as_deref(), Some("50"));
+}

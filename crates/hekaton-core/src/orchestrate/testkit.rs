@@ -183,6 +183,17 @@ impl Kit {
 
 /// The key the core presses for select-all, copy, paste and new-tab on this OS: Ctrl on Windows,
 /// Command on a Mac. (A step that says `ctrl+c` still presses Ctrl everywhere.)
+/// What a message quotes from the screen: the lines between its marks, and what stands before
+/// them. The marks carry a number that differs from call to call.
+pub(crate) fn quoted(message: &str) -> (String, String) {
+    let Some((said, rest)) = message.split_once("\n<<screen ") else {
+        return (message.to_string(), String::new());
+    };
+    let inner = rest.split_once(">>\n").map_or("", |(_, r)| r);
+    let inner = inner.rsplit_once("\n<<end ").map_or(inner, |(i, _)| i);
+    (said.to_string(), inner.to_string())
+}
+
 pub(crate) fn cmd_key() -> crate::keys::Key {
     match crate::keys::Platform::current() {
         crate::keys::Platform::Windows => crate::keys::Key::Ctrl,

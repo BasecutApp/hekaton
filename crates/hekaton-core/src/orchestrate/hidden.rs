@@ -306,7 +306,14 @@ impl Ctx<'_> {
     /// [`Self::hidden_set`] over elements the caller already read (`read` has them), so a read pays
     /// for one capture and no second tree walk. `win` is the window's capture rect.
     pub(crate) fn hidden_among(&self, root: WindowRef, win: Rect, elems: &[Element]) -> HiddenSet {
-        let covered = self.covered(root, win);
+        // The capture is a crop of the screen. A window that is read while another one in front lies
+        // over any part of it would be judged by that window's pixels there.
+        let under_front = self
+            .fg_root()
+            .filter(|f| *f != root)
+            .and_then(|f| self.info(f))
+            .is_some_and(|i| i.rect.intersect(&win).is_some());
+        let covered = under_front || self.covered(root, win);
         let img = if covered {
             None
         } else {

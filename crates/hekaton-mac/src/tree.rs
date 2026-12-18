@@ -696,6 +696,11 @@ pub(crate) fn perform(
             AXError::Success => Ok(true),
             e => Err(map_err(e)),
         },
+        ElementAction::Show => match ax.perform("AXScrollToVisible") {
+            AXError::Success => Ok(true),
+            AXError::InvalidUIElement => Err(BackendError::ElementGone),
+            _ => Ok(false),
+        },
     }
 }
 

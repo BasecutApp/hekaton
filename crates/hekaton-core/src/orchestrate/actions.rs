@@ -6,6 +6,7 @@
 //! input as ours, prefix the note, and run the step's `expect` check if it has one.
 
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -14,7 +15,9 @@ use super::error::{StepError, StepResult};
 use super::snapshot::WAKE_HINT;
 use super::{Ctx, secs};
 use crate::actions::{ACTIONS_SORTED, NO_TRAILING_SHOT, is_action, is_excel_read, is_passive};
-use crate::backend::{ClipboardContent, ElementAction, MouseButton, Point, Role, ScrollDirection};
+use crate::backend::{
+    ClipboardContent, Element, ElementAction, MouseButton, Point, Role, ScrollDirection,
+};
 use crate::keys::{
     Key, Platform, is_calc_like, key_from_name, normalize_key_text, parse_key_combo,
 };
@@ -56,6 +59,11 @@ fn sends_input(action: &str) -> bool {
 
 /// How long a `click_text` repeat waits for the page to change after a click (round 1c).
 const REPEAT_CHANGE_WAIT_S: f64 = 4.0;
+
+/// How many times a `click_text` looks for a match that is somewhere else at every look, and for
+/// how long, before it says that the thing keeps moving.
+const MOVED_LOOKS: u32 = 12;
+const MOVED_REST_S: f64 = 1.2;
 
 impl Ctx<'_> {
     /// Do one action. Returns the result text and, for `screenshot`, `zoom` and the find actions, a
@@ -180,6 +188,7 @@ impl Ctx<'_> {
             "if" => return self.run_if(step),
             // it follows its target and waits for the person itself, press by press
             "chase" => return self.run_chase(step),
+            "follow" => return self.run_follow(step),
             // Excel is reached through its own interface, not the screen: no person to wait for,
             // no window to bring back, no picture afterwards.
             "excel" => return self.run_excel(step).map(|note| (note, None)),
@@ -254,7 +263,7 @@ impl Ctx<'_> {
                     .map_or_else(String::new, |n| format!("\n{n}"));
                 // the picture the model asked for sets the frame later acting calls answer in
                 let img = self.screenshot_b64(None)?;
-                self.note_picture(&self.scale(), true);
+                self.picture_was_asked_for();
                 if self.scoped() {
                     // say what the picture is, so the model knows its coordinate space is the window
                     return Ok((
@@ -339,7 +348,8 @@ impl Ctx<'_> {
                     };
                     return Ok((note, img));
                 }
-                let timeout = wait_timeout(step)?;
+                let asked = wait_timeout(step)?;
+                let timeout = self.fit_wait(asked);
                 let mut failure: Option<StepError> = None;
                 let (_, took) = self.poll(
                     || match self.locate_text(&text) {
@@ -358,7 +368,11 @@ impl Ctx<'_> {
                 }
                 let (note, img) = self.find_text_with(&text, hidden)?;
                 let note = if note.starts_with("no text on screen matches") {
-                    format!("{note} (waited {timeout:.0} s)")
+                    format!(
+                        "{note} (waited {} s){}",
+                        fmt_g(timeout),
+                        Ctx::cut_short(asked, timeout)
+                    )
                 } else if took >= 0.3 {
                     format!("{note} (appeared after {took:.1} s)")
                 } else {
@@ -420,7 +434,12 @@ impl Ctx<'_> {
                 } else {
                     text.clone()
                 };
-                let hwnd = match refs.resolve((!target.is_empty()).then_some(target.as_str())) {
+                // no window named: the one a read means (see `read_root`), not always the front one
+                let meant = self.read_root().filter(|_| target.is_empty());
+                let hwnd = match meant.map_or_else(
+                    || refs.resolve((!target.is_empty()).then_some(target.as_str())),
+                    Ok,
+                ) {
                     Ok(h) => h,
                     // 2026-12-07 (round 1b, item 4): `read PRIZE` named no window; the model meant
                     // read_text. Only the plain "no title matches" miss falls back, and only for the
@@ -639,13 +658,14 @@ impl Ctx<'_> {
                         "wait_for_text needs text: the words to wait for",
                     ));
                 }
-                let timeout = wait_timeout(step)?;
+                let asked = wait_timeout(step)?;
+                let timeout = self.fit_wait(asked);
                 let wait_began = self.now();
                 // new_only: what matches now was there before the wait began (the page's own
                 // instructions); only a match that was not, or one in another window, counts
                 let new_only = flag(step.get("new_only"), false);
                 let (start_fg, before) = if new_only {
-                    (self.fg_root(), self.locate_text(&text)?)
+                    (self.read_root(), self.locate_text(&text)?)
                 } else {
                     (None, Vec::new())
                 };
@@ -653,7 +673,7 @@ impl Ctx<'_> {
                 let (found, took) = self.poll(
                     || match self.locate_text(&text) {
                         Ok(c) if new_only => {
-                            let c = if self.fg_root() == start_fg {
+                            let c = if self.read_root() == start_fg {
                                 super::find::new_since(&before, c)
                             } else {
                                 c
@@ -703,15 +723,17 @@ impl Ctx<'_> {
                         )
                     }
                     None if new_only => format!(
-                        "wait_for_text: no new {} appeared within {}s ({} already on screen when the wait began)",
+                        "wait_for_text: no new {} appeared within {}s{} ({} already on screen when the wait began)",
                         py_repr(&text),
                         fmt_g(timeout),
+                        Ctx::cut_short(asked, timeout),
                         before.len()
                     ),
                     None => format!(
-                        "wait_for_text: {} did not appear within {}s{}{}",
+                        "wait_for_text: {} did not appear within {}s{}{}{}",
                         py_repr(&text),
                         fmt_g(timeout),
+                        Ctx::cut_short(asked, timeout),
                         self.meanwhile(wait_began),
                         self.text_rows_now()
                     ),
@@ -729,15 +751,17 @@ impl Ctx<'_> {
                     ));
                 }
                 self.check_wait_path_allowed(&path, "wait_for_file may only watch")?;
-                let timeout = wait_timeout(step)?;
+                let asked = wait_timeout(step)?;
+                let timeout = self.fit_wait(asked);
                 let (found, took) =
                     self.poll(|| Path::new(&path).exists().then_some(()), timeout, 0.05);
                 if found.is_some() {
                     format!("wait_for_file: {path} appeared after {took:.1}s")
                 } else {
                     format!(
-                        "wait_for_file: {path} did not appear within {}s",
-                        fmt_g(timeout)
+                        "wait_for_file: {path} did not appear within {}s{}",
+                        fmt_g(timeout),
+                        Ctx::cut_short(asked, timeout)
                     )
                 }
             }
@@ -912,8 +936,9 @@ impl Ctx<'_> {
                     break;
                 }
             };
+            self.let_a_browser_box_wake(&c)?;
             before = self.page_signature();
-            self.click_cand(step, &c)?;
+            let c = self.press_where_it_is(step, text, c)?;
             done += 1;
             if first.is_none() {
                 first = Some(c.label.clone());
@@ -1081,9 +1106,15 @@ impl Ctx<'_> {
     /// The first line of the front window's whole text (document text, else every element's name,
     /// off-screen part included) that holds `query`, cut around the match. Text a person cannot see
     /// does not count.
-    fn page_line_with(&self, query: &str) -> Option<String> {
+    pub(super) fn page_line_with(&self, query: &str) -> Option<String> {
         let q = query.trim().to_lowercase();
-        let root = self.fg_root().filter(|r| self.text_allowed(*r))?;
+        // the questions every reply that quotes a window's text asks first
+        let root = self.read_root().filter(|r| {
+            self.text_allowed(*r)
+                && self.check_allowed(*r).is_ok()
+                && self.check_not_protected(*r).is_ok()
+                && self.refuse_host(*r).is_ok()
+        })?;
         let terms = vec![query.trim().to_string()];
         let set = self.hidden_set(root);
         let text = self.doc_text_uia(root);
@@ -1111,7 +1142,7 @@ impl Ctx<'_> {
     /// 8, about 400 characters, the hidden-text judgement applied), so the model sees the page's
     /// state without another call. Empty when the window cannot be read or shows no text.
     fn text_rows_now(&self) -> String {
-        let Some(root) = self.fg_root().filter(|r| self.text_allowed(*r)) else {
+        let Some(root) = self.read_root().filter(|r| self.text_allowed(*r)) else {
             return String::new();
         };
         if self.check_allowed(root).is_err() || self.check_not_protected(root).is_err() {
@@ -1137,7 +1168,7 @@ impl Ctx<'_> {
     /// may not be read or lists nothing.
     pub(crate) fn page_listing(&self) -> Option<String> {
         let t0 = std::time::Instant::now();
-        let root = self.fg_root().filter(|r| self.text_allowed(*r))?;
+        let root = self.read_root().filter(|r| self.text_allowed(*r))?;
         if self.check_allowed(root).is_err() || self.check_not_protected(root).is_err() {
             return None;
         }
@@ -1231,7 +1262,7 @@ impl Ctx<'_> {
         if q.is_empty() {
             return None;
         }
-        let root = self.fg_root().filter(|r| self.text_allowed(*r))?;
+        let root = self.read_root().filter(|r| self.text_allowed(*r))?;
         let win = self.capture_rect(root)?;
         let mut limits = crate::backend::TreeLimits::snapshot(300);
         limits.wake = crate::backend::WakePolicy::Never;
@@ -1335,9 +1366,15 @@ impl Ctx<'_> {
         if cands.is_empty()
             && let Some(dir) = self.offscreen_direction(text)
         {
-            let (found, steps) = self.scroll_to_text(text, dir)?;
-            cands = found;
-            scrolled = steps;
+            // its own container first: the wheel only turns what is under the window's middle
+            if self.bring_into_view(text)? {
+                cands = self.locate_click_text(text)?;
+            }
+            if cands.is_empty() {
+                let (found, steps) = self.scroll_to_text(text, dir)?;
+                cands = found;
+                scrolled = steps;
+            }
         }
         if cands.is_empty() {
             if !first {
@@ -1361,8 +1398,9 @@ impl Ctx<'_> {
             };
             return Err(StepError::target(format!(
                 "no text on screen matches {} (tried UIA then OCR); zoom or find_text first to see \
-                 what is actually there{tried}{census}",
-                py_repr(text)
+                 what is actually there{tried}{census}{}",
+                py_repr(text),
+                self.closest_names(text)
             )));
         }
         // round 1h (Q): near = a text of the same row; the match closest to it wins, nth is ignored
@@ -1375,17 +1413,44 @@ impl Ctx<'_> {
         let typing = self.o.types_next.load(std::sync::atomic::Ordering::Relaxed);
         let choices = super::find::click_choices(&cands, text, typing);
         if nth_arg.is_none() && choices.len() > 1 {
-            let labels = choices
+            let shown: Vec<usize> = choices.iter().take(8).copied().collect();
+            // matches with one and the same label are told apart by what stands beside each
+            let alike = shown
                 .iter()
-                .take(8)
+                .all(|&i| cands[i].label.eq_ignore_ascii_case(&cands[shown[0]].label));
+            let rows = if alike {
+                let spots: Vec<Point> = shown
+                    .iter()
+                    .map(|&i| Point {
+                        x: cands[i].x,
+                        y: cands[i].y,
+                    })
+                    .collect();
+                self.beside(&spots)
+            } else {
+                vec![String::new(); shown.len()]
+            };
+            let labels = shown
+                .iter()
                 .map(|&i| {
                     let c = &cands[i];
                     format!("{}: {}@{}", i + 1, py_repr(&c.label), self.pt(c.x, c.y))
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
+            // what a page wrote goes between marks, after the tool's own sentence
+            let rows: Vec<String> = shown
+                .iter()
+                .zip(&rows)
+                .filter(|(_, row)| !row.is_empty())
+                .map(|(&i, row)| format!("{} is near {}", i + 1, py_repr(row)))
+                .collect();
+            let rows = match rows.is_empty() {
+                true => String::new(),
+                false => format!("\n{}", crate::redact::screen_quote(&rows.join(", "))),
+            };
             return Err(StepError::target(format!(
-                "{} matches for {}, ambiguous: {labels}. Pass nth to pick one",
+                "{} matches for {}, ambiguous: {labels}. Pass nth to pick one{rows}",
                 choices.len(),
                 py_repr(text)
             )));
@@ -1435,14 +1500,16 @@ impl Ctx<'_> {
                 )
             }));
         };
-        let pool: Vec<&super::find::Cand> = {
-            let own: Vec<_> = cands.iter().filter(|c| !c.chrome).collect();
-            if own.is_empty() {
-                cands.iter().collect()
-            } else {
-                own
-            }
-        };
+        // The same narrowing a click without `near` gets: the exact words before a longer name that
+        // holds them, a control before plain text, the page before the browser's own bars.
+        // 2026-12-18: "Edit" near a row's name took the table cell around both buttons (its name
+        // was "Edit Delete", and its middle stood one pixel closer to the row's line), and the press
+        // in the middle of that cell landed on Delete. Every run.
+        let typing = self.o.types_next.load(std::sync::atomic::Ordering::Relaxed);
+        let pool: Vec<&super::find::Cand> = super::find::click_choices(cands, text, typing)
+            .into_iter()
+            .map(|i| &cands[i])
+            .collect();
         // one row: within 12 px vertically counts as the same line
         let best = pool
             .into_iter()
@@ -1456,11 +1523,202 @@ impl Ctx<'_> {
         Ok(c)
     }
 
+    /// A browser's own boxes (a page's question box, "Leave site?", a permission prompt) take no
+    /// press for the first half second after they show up, so that nobody is led to press one
+    /// by a page that puts it under the pointer. A press that comes sooner is dropped without a
+    /// word. 2026-12-18: "OK" pressed 150 ms after the press that opened the box did nothing, in
+    /// every run, and the same press a second later went in. So a press on one of the browser's
+    /// own buttons waits until that long has passed since the tool's last input.
+    ///
+    /// The browser's own: flagged so by the read, or a button in a browser window that lists no
+    /// page at all (with such a box up, the box is all a browser lists).
+    fn let_a_browser_box_wake(&self, c: &super::find::Cand) -> StepResult<()> {
+        const AWAKE_AFTER: Duration = Duration::from_millis(650);
+        if c.source != "uia" || !c.actionable {
+            return Ok(());
+        }
+        let Some(since) = self
+            .c
+            .human
+            .since_ours(self.clock())
+            .filter(|since| *since < AWAKE_AFTER)
+        else {
+            return Ok(());
+        };
+        let own = c.chrome
+            || (self
+                .o
+                .no_page_seen
+                .load(std::sync::atomic::Ordering::Relaxed)
+                && self.read_root().is_some_and(|r| self.is_browser(r)));
+        if !own {
+            return Ok(());
+        }
+        self.sleep_checked((AWAKE_AFTER - since).as_secs_f64())
+    }
+
+    /// The match as it stands right before the press. A page can move its things between the
+    /// reading that found one and the press: buttons that change places after every click, a list
+    /// that loads above the target, a banner that pushes the page down. 2026-12-18: four click_text
+    /// steps in one call, with buttons that changed places 300 ms after each press, pressed the
+    /// wrong button in every run (the reply named the right one), and the build before it had
+    /// pressed the right one only because each of its steps took 25 ms longer.
+    ///
+    /// So the point is asked once more what is at it. When that is something else, the page is read
+    /// again and the match is taken where it is now.
+    fn press_where_it_is(
+        &self,
+        step: &Args,
+        text: &str,
+        mut c: super::find::Cand,
+    ) -> StepResult<super::find::Cand> {
+        // The look at the point is the last thing before the press: every check of the click
+        // comes first. The first cut of this looked, then read the whole page for its fingerprint
+        // and ran the click's checks, and a page that changed in that time (some 60 ms) still got
+        // the press in the old place: 1 press of 4 on the real screen.
+        //
+        // A thing that is somewhere else at every look is on the move (a button that slides in, a
+        // game's target). It is looked for until it rests, for a moment; one that never rests is
+        // not pressed at all. The cut before this one gave up looking after two moves and pressed
+        // where it had last been: on the real screen every such click missed, and the reply named
+        // the thing as clicked.
+        let start = self.now();
+        let mut seen = vec![(c.x, c.y)];
+        for _ in 0..MOVED_LOOKS {
+            self.check_cancelled()?;
+            let how = self.click_checks(step, &c)?;
+            if c.source != "uia" || c.chrome || !self.moved_from(&c) {
+                self.press_at(&c, how)?;
+                return Ok(c);
+            }
+            let t0 = std::time::Instant::now();
+            let again = self.click_text_target(step, text, false)?;
+            crate::prof::step_done("(click_text: moved, read again)".into(), t0.elapsed());
+            match again {
+                Ok(again) if (again.x - c.x).abs() > 1 || (again.y - c.y).abs() > 1 => {
+                    seen.push((again.x, again.y));
+                    c = again;
+                }
+                // where it was found: what is at the point only could not be told apart from it,
+                // unless that is in another window
+                Ok(_) => {
+                    self.check_not_covered(&c)?;
+                    self.press_at(&c, how)?;
+                    return Ok(c);
+                }
+                Err(_) => {
+                    return Err(StepError::target(format!(
+                        "{} was at {} when the page was read and is not on screen any more: the \
+                         page changed. Nothing was pressed; look again",
+                        py_repr(&c.label),
+                        self.pt(c.x, c.y)
+                    )));
+                }
+            }
+            if self.now() - start >= MOVED_REST_S {
+                break;
+            }
+        }
+        let own = c.label.split(" near '").next().unwrap_or(&c.label);
+        let (first, last) = (seen[0], seen[seen.len() - 1]);
+        Err(StepError::target(format!(
+            "{} keeps moving: it was at {}, then at {}, and at {} at the last of {} looks. Nothing \
+             was pressed, a click would have missed it. chase presses a thing that moves: \
+             {{\"action\": \"chase\", \"text\": {}}}",
+            py_repr(own),
+            self.pt(first.0, first.1),
+            self.pt(seen[1].0, seen[1].1),
+            self.pt(last.0, last.1),
+            seen.len(),
+            serde_json::Value::from(own),
+        )))
+    }
+
+    /// A match that is where it was found, while its point answers with something else: is that
+    /// something in another window than the one the match was read in? Then a press goes to that
+    /// window. 2026-12-18: a browser puts a small menu next to text that was just selected, as a
+    /// window of its own. It lay over a button of the page, the click for that button pressed
+    /// "Search" in the menu, and a search for the selected words opened in a new window. One run
+    /// in three, and every later step of the run worked on the wrong window.
+    fn check_not_covered(&self, c: &super::find::Cand) -> StepResult<()> {
+        let p = Point { x: c.x, y: c.y };
+        let (Some(w), Ok(Some(top))) = (self.read_root(), self.be().window_at_point(p)) else {
+            return Ok(());
+        };
+        if self.root_of(top) == self.root_of(w) {
+            return Ok(());
+        }
+        let shows = self
+            .be()
+            .element_at(p, 0, secs(0.25))
+            .ok()
+            .flatten()
+            .map(|hit| hit.element.name.trim().to_string())
+            .filter(|n| !n.is_empty())
+            // a page wrote it: between the screen marks, like any other text of a page
+            .map(|n| format!(". It shows:\n{}", crate::redact::screen_quote(&n)))
+            .unwrap_or_default();
+        let own = c.label.split(" near '").next().unwrap_or(&c.label);
+        Err(StepError::target(format!(
+            "{} at {} is covered: another window lies on top of it there. Nothing was pressed, \
+             the click would have gone to that window. Close what covers it first (the escape \
+             key closes most menus and bubbles), then click again{shows}",
+            py_repr(own),
+            self.pt(c.x, c.y),
+        )))
+    }
+
+    /// Is the match somewhere else than where it was found? It is when its point holds something
+    /// that is not the match, and when the match is still under the point but no longer with its
+    /// middle there: it is moving. False when it cannot be told: nothing answers for the point, or
+    /// nothing there has a name.
+    fn moved_from(&self, c: &super::find::Cand) -> bool {
+        // a match picked by `near` carries that in its label
+        let own = c.label.split(" near '").next().unwrap_or(&c.label);
+        let want = super::find::words_of(own);
+        if want.is_empty() {
+            return false;
+        }
+        let p = Point { x: c.x, y: c.y };
+        let Ok(Some(hit)) = self.be().element_at(p, 3, secs(0.25)) else {
+            return false;
+        };
+        let mut named = false;
+        // a match's point is the middle of it, so on a page at rest one of the things that answer
+        // for the point has its middle there, to the pixel
+        let mut centred = false;
+        let mut is_it = |e: &Element| {
+            let texts = [Some(&e.name), e.value.as_ref()];
+            let it = texts.into_iter().flatten().any(|t| {
+                let t = super::find::words_of(t);
+                named |= !t.is_empty();
+                !t.is_empty() && (t.contains(&want) || want.contains(&t))
+            });
+            if it && let Some(m) = e.rect.map(|r| r.center()) {
+                centred |= (m.x - c.x).abs() <= 1 && (m.y - c.y).abs() <= 1;
+            }
+            it
+        };
+        // every one of them is asked: the match may be the button around the text that answered
+        let mut found = is_it(&hit.element);
+        for e in &hit.ancestors {
+            found |= is_it(e);
+        }
+        named && !(found && centred)
+    }
+
     /// Press one match of `click_text`, with every check a click gets.
     fn click_cand(&self, step: &Args, c: &super::find::Cand) -> StepResult<()> {
+        let how = self.click_checks(step, c)?;
+        self.press_at(c, how)
+    }
+
+    /// Every check a click on this match gets, and which button it is to be and how many times.
+    fn click_checks(&self, step: &Args, c: &super::find::Cand) -> StepResult<(MouseButton, u8)> {
         let p = Point { x: c.x, y: c.y };
         self.set_last_point(p);
         self.host_at(p)?;
+        self.check_not_under(p, &py_repr(&c.label))?;
         let button_name = if is_truthy(step, "button") {
             text_arg(step, "button")
         } else {
@@ -1471,14 +1729,21 @@ impl Ctx<'_> {
         if button == MouseButton::Left {
             self.check_click(p, double, step)?;
         }
+        Ok((button, if double { 2 } else { 1 }))
+    }
+
+    /// The press itself, after [`Self::click_checks`].
+    fn press_at(
+        &self,
+        c: &super::find::Cand,
+        (button, count): (MouseButton, u8),
+    ) -> StepResult<()> {
+        let p = Point { x: c.x, y: c.y };
         self.with_modifiers("", || {
             self.be()
-                .mouse_click(p, button, if double { 2 } else { 1 }, &|| {
-                    self.pointer_guard(p)
-                })
+                .mouse_click(p, button, count, &|| self.pointer_guard(p))
                 .map_err(StepError::from)
-        })?;
-        Ok(())
+        })
     }
 
     /// `press`: do an element's own action (AXPress, UIA Invoke) by its number in the last `read`,
@@ -1597,6 +1862,7 @@ impl Ctx<'_> {
         let p = Point { x: c.x, y: c.y };
         self.set_last_point(p);
         self.host_at(p)?;
+        self.check_not_under(p, &py_repr(&c.label))?;
         let hit = self.be().window_at_point(p).ok().flatten();
         self.refuse_explorer_open(hit.map(|h| self.root_of(h)))?;
         // 2026-10-11 (TextEdit): a double click selects one word, so "line here" became "line row".
@@ -1814,7 +2080,11 @@ impl Ctx<'_> {
                             self.sleep(0.012);
                         }
                     }
-                    return Ok(format!("pressed {} in turn", pieces.join(", ")));
+                    return Ok(if reps > 1 {
+                        format!("pressed {} in turn, {reps} times", pieces.join(", "))
+                    } else {
+                        format!("pressed {} in turn", pieces.join(", "))
+                    });
                 }
                 self.ask_about_keys(&combo)?;
                 let focus = self.be().focus_token().unwrap_or(0);
@@ -1840,7 +2110,12 @@ impl Ctx<'_> {
                         self.send_combo(&combo, reps)?;
                     }
                 }
-                let mut note = format!("pressed {combo}");
+                // the count is said back, so a reply shows how many presses went out (2026-12-17)
+                let mut note = if reps > 1 {
+                    format!("pressed {combo} {reps} times")
+                } else {
+                    format!("pressed {combo}")
+                };
                 if COPY_COMBOS.contains(&combo.as_str()) {
                     note.push_str(&self.copy_result(seq0));
                 }

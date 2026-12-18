@@ -35,23 +35,23 @@ use crate::textutil::py_repr;
 /// The most presses one chase may answer for.
 const MOST: i64 = 100;
 /// Seconds when the step names no `timeout`, and the most it may name.
-const TIME_DEFAULT_S: f64 = 15.0;
-const TIME_LIMIT_S: f64 = 60.0;
+pub(super) const TIME_DEFAULT_S: f64 = 15.0;
+pub(super) const TIME_LIMIT_S: f64 = 60.0;
 /// Between two looks. The screen shows something new every 4 to 17 ms.
-const LOOK_GAP_S: f64 = 0.004;
+pub(super) const LOOK_GAP_S: f64 = 0.004;
 /// The same place again counts as a look of its own only after this long: between two pictures of the
 /// screen nothing can have moved.
-const SAME_PLACE_S: f64 = 0.02;
+pub(super) const SAME_PLACE_S: f64 = 0.02;
 /// From the picture on the glass to the press in the program: a page draws one or two pictures ahead
 /// of the glass, and the press goes down 5 ms after the pointer arrives and up 15 ms later. After a
 /// miss on a thing that moves, the next one is tried.
-const AHEAD_S: [f64; 4] = [0.035, 0.055, 0.018, 0.075];
+pub(super) const AHEAD_S: [f64; 4] = [0.035, 0.055, 0.018, 0.075];
 /// How long a press may take to show what it did.
 const ANSWER_S: f64 = 0.4;
 /// A thing that is nowhere for this long is gone.
-const GONE_S: f64 = 1.5;
+pub(super) const GONE_S: f64 = 1.5;
 /// A check of what lies under the pointer is good for this long.
-const CHECKED_S: f64 = 0.25;
+pub(super) const CHECKED_S: f64 = 0.25;
 /// Presses without an answer before the keyboard is given up.
 const KEY_TRIES: u32 = 2;
 
@@ -110,7 +110,7 @@ pub(super) fn check(step: &Args, lone: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn until_of(step: &Args) -> Option<&Value> {
+pub(super) fn until_of(step: &Args) -> Option<&Value> {
     step.get("until").filter(|v| !v.is_null())
 }
 
@@ -130,16 +130,26 @@ fn times(step: &Args) -> Result<u32, String> {
 }
 
 fn seconds(step: &Args) -> Result<f64, String> {
+    seconds_of(step, "chase")
+}
+
+/// The seconds a chase or a follow may take, by the name of the action for the error.
+pub(super) fn seconds_of(step: &Args, action: &str) -> Result<f64, String> {
     let Some(v) = step.get("timeout").filter(|v| !v.is_null()) else {
         return Ok(TIME_DEFAULT_S);
     };
-    let s = to_float(v).map_err(|e| format!("chase timeout: {e}"))?;
+    let s = to_float(v).map_err(|e| format!("{action} timeout: {e}"))?;
     if !(0.5..=TIME_LIMIT_S).contains(&s) {
         return Err(format!(
-            "chase timeout must be 0.5 to {TIME_LIMIT_S:.0} seconds"
+            "{action} timeout must be 0.5 to {TIME_LIMIT_S:.0} seconds"
         ));
     }
     Ok(s)
+}
+
+/// Seconds a chase step asks for, 0 when its timeout is not a number it would take.
+pub(super) fn seconds_asked(step: &Args) -> f64 {
+    seconds(step).unwrap_or(0.0)
 }
 
 /// How the presses went.
@@ -202,13 +212,14 @@ impl Ctx<'_> {
         let mut mark = step
             .get("coordinate")
             .filter(|v| !v.is_null())
-            .map(|c| self.named_on_picture(c))
+            .map(|c| self.named_on_picture(c, "chase"))
             .transpose()?;
         let (watch, raised) = self.start_watch()?;
         let start = self.now();
-        let window = self
-            .fg_root()
-            .ok_or_else(|| StepError::target("no window is in front"))?;
+        let window = self.window_to_watch("chase")?;
+        // no longer than this call has left, so the chase ends with its own words
+        let asked = seconds(step).map_err(StepError::value)?;
+        let fitted = self.fit_wait(asked);
         let full = self
             .info(window)
             .and_then(|i| i.rect.intersect(&self.display_rect()))
@@ -236,7 +247,7 @@ impl Ctx<'_> {
                 Some(_) => want.max(3),
                 None => 3,
             },
-            end: start + seconds(step).map_err(StepError::value)?,
+            end: start + fitted,
             until,
             watch,
             until_at: 0.0,
@@ -296,7 +307,13 @@ impl Ctx<'_> {
                 // where it is now: the presses took a moment, and it moves
                 let rect = self.fresh(&e).and_then(|n| n.rect).or(e.rect);
                 let at = rect.map_or(area.center(), |r| r.center());
-                mark = Mark::learn(&self.raw(area)?, area, at);
+                // A pale button on a pale page has nothing that stands out but its label, and one
+                // word of a label is no thing to follow: on the real screen (2026-12-18) its place
+                // jumped about (1,917 pixels a second for a button that did 300), the press missed,
+                // and the jump was taken for the page's answer. What is learned must be most of it.
+                mark = Mark::learn(&self.raw(area)?, area, at).filter(|m| {
+                    rect.is_none_or(|r| 4 * m.half.0 >= r.width() && 4 * m.half.1 >= r.height())
+                });
             }
         }
         let why = match (why, mark) {
@@ -314,6 +331,10 @@ impl Ctx<'_> {
                      screenshot and name it by coordinate",
                 ));
             }
+        };
+        let why = match why.as_str() {
+            "time is up" => format!("{why}{}", Self::cut_short(asked, fitted)),
+            _ => why,
         };
         let mut out = format!("{raised}chase: ");
         out.push_str(&match (tally.sent, tally.answered) {
@@ -341,21 +362,36 @@ impl Ctx<'_> {
         }
         out.push_str(&format!("; stopped: {why}"));
         if tally.sent == 0 {
+            // 2026-12-18: until="password" matched the name of the box the password goes in
+            if why.starts_with("until met") {
+                out.push_str(": that was true before any press");
+                if h.until.as_ref().is_some_and(|u| u.has_text()) {
+                    out.push_str(
+                        ". If those words were there from the start, name words that are not on \
+                         screen yet",
+                    );
+                }
+                // a line of the page inside an error: between its own marks
+                let seen = self.seen_in(h.until.as_ref());
+                if !seen.is_empty() {
+                    out.push_str(&format!("\n{}", crate::redact::screen_quote(seen.trim())));
+                }
+            }
             return Err(StepError::target(out));
         }
         Ok((out, None))
     }
 
     /// The thing at a point of the last picture this session was sent.
-    fn named_on_picture(&self, c: &Value) -> StepResult<Mark> {
+    pub(super) fn named_on_picture(&self, c: &Value, action: &str) -> StepResult<Mark> {
         let (x, y) = self.read_scale().to_screen_value(c)?;
         let at = self.c.mem().last_frame.map(|f| f.at);
         let held = self.c.last_view.lock().unwrap_or_else(|e| e.into_inner());
         let Some(view) = held.as_ref().filter(|v| Some(v.at) == at) else {
-            return Err(StepError::value(
-                "chase reads coordinate on the last full picture of this session, and there is none \
-                 now: take a screenshot first",
-            ));
+            return Err(StepError::value(format!(
+                "{action} reads coordinate on the last full picture of this session, and there is \
+                 none now: take a screenshot first"
+            )));
         };
         Mark::learn(&view.img, view.area, Point { x, y }).ok_or_else(|| {
             StepError::target(format!(
@@ -367,34 +403,68 @@ impl Ctx<'_> {
     }
 
     /// Pixels for the tracker alone: they never leave this process.
-    fn raw(&self, area: Rect) -> StepResult<Image> {
+    pub(super) fn raw(&self, area: Rect) -> StepResult<Image> {
         Ok(self.be().capture(CaptureTarget::Region(area))?)
     }
 
     /// Why the chase is over, if it is.
     fn over(&self, h: &mut Hunt, tally: &Tally) -> StepResult<Option<String>> {
+        let ended =
+            self.watch_ended(h.window, h.end, &mut h.until, &mut h.watch, &mut h.until_at)?;
+        Ok(ended.or_else(|| enough(tally, h)))
+    }
+
+    /// The window a chase or a follow works in: the one in front once [`Ctx::start_watch`] has
+    /// brought up what it may. A call scoped to a window that is still behind another program's
+    /// would look for its thing in the wrong window and report it gone.
+    pub(super) fn window_to_watch(&self, action: &str) -> StepResult<WindowRef> {
+        let window = self
+            .fg_root()
+            .ok_or_else(|| StepError::target("no window is in front"))?;
+        if let Some(scoped) = self.scoped_window()
+            && scoped != window
+            && !self.same_program(window, scoped)
+        {
+            return Err(StepError::target(format!(
+                "{action} works in the window in front, and the window this call is scoped to is \
+                 behind another one; bring it to the front first (window op=focus)"
+            )));
+        }
+        Ok(window)
+    }
+
+    /// What ends a chase or a follow whatever its presses did: the time, another window in front,
+    /// its `until`.
+    pub(super) fn watch_ended(
+        &self,
+        window: WindowRef,
+        end: f64,
+        until: &mut Option<Live>,
+        watch: &mut Watch,
+        until_at: &mut f64,
+    ) -> StepResult<Option<String>> {
         let now = self.now();
-        if now >= h.end {
+        if now >= end {
             return Ok(Some("time is up".into()));
         }
-        if let Some(front) = self.fg_root().filter(|f| *f != h.window) {
+        if let Some(front) = self.fg_root().filter(|f| *f != window) {
             let title = self
                 .info(front)
                 .filter(|_| self.text_allowed(front))
                 .map_or("another app".into(), |i| py_repr(&i.title));
             return Ok(Some(format!("{title} came to the front")));
         }
-        if let Some(u) = h.until.as_mut()
-            && now >= h.until_at
+        if let Some(u) = until.as_mut()
+            && now >= *until_at
         {
-            h.until_at = now + 0.3;
-            if let Some(look) = self.look(&mut h.watch)
-                && self.holds(&mut h.watch, &look, u, false)? == Some(true)
+            *until_at = now + 0.3;
+            if let Some(look) = self.look(watch)
+                && self.holds(watch, &look, u, false)? == Some(true)
             {
                 return Ok(Some(format!("until met ({})", u.words())));
             }
         }
-        Ok(enough(tally, h))
+        Ok(None)
     }
 
     /// Look, aim, press, check, until something ends it. Returns what did.

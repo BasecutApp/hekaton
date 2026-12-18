@@ -138,7 +138,7 @@ impl Ctx<'_> {
         let img = self.grab(rect)?;
         let out = self.encode_frame(&img, out_w, out_h, region.is_none())?;
         if region.is_none() {
-            self.note_picture(&scale, false);
+            self.note_picture(&scale);
         }
         Ok(out)
     }
@@ -162,7 +162,7 @@ impl Ctx<'_> {
         let (w, h) = scale.shot_size();
         let img = self.hide_private(img.clone());
         let out = self.encode_frame(&img, w.max(1) as u32, h.max(1) as u32, true)?;
-        self.note_picture(&scale, false);
+        self.note_picture(&scale);
         Ok(out)
     }
 

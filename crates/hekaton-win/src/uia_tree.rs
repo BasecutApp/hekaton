@@ -137,6 +137,15 @@ pub(crate) fn element_tree(window: WindowRef, limits: &TreeLimits) -> BackendRes
 fn read_window(raw: u64, limits: &TreeLimits) -> BackendResult<Read> {
     let u = uia()?;
     let hwnd = hwnd_of(WindowRef::from_raw(raw));
+    // A browser that has just opened gets the moment it needs to describe its page. The moment comes
+    // out of this read's own time, so the wait and the read together stay inside the limit the
+    // caller set around them.
+    let began = Instant::now();
+    crate::uia_text::await_page(u, WindowRef::from_raw(raw), limits.deadline / 2);
+    let limits = &TreeLimits {
+        deadline: limits.deadline.saturating_sub(began.elapsed()),
+        ..*limits
+    };
     // SAFETY: ElementFromHandle on a window that was just checked to exist.
     let root_el = unsafe { u.auto.ElementFromHandleBuildCache(hwnd, &u.cache) }.map_err(|e| {
         if wnd::is_window(hwnd) {

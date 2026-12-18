@@ -149,6 +149,8 @@ struct State {
     perform_hook: Option<PerformHook>,
     /// Hooks that run at the start of an `element_tree` read once their countdown of reads is over.
     tree_hooks: Vec<(u32, TreeHook)>,
+    point_hooks: Vec<TreeHook>,
+    show_rects: HashMap<ElementId, Rect>,
     popup_delay: u32,
     /// Round 1h (P): a press takes effect only after this many later `element` reads (a page
     /// that redraws a checkbox a moment after the click). 0 = at once.
@@ -296,6 +298,8 @@ impl FakeBackend {
                 scroll_hook: None,
                 perform_hook: None,
                 tree_hooks: Vec::new(),
+                point_hooks: Vec::new(),
+                show_rects: HashMap::new(),
                 look_timing: None,
                 popup_delay: 0,
                 press_late_reads: 0,
@@ -784,6 +788,18 @@ impl FakeBackend {
     /// tree read (1 = the very next one).
     pub fn set_tree_hook(&self, reads: u32, hook: impl Fn(&FakeBackend) + Send + Sync + 'static) {
         self.st().tree_hooks.push((reads, Arc::new(hook)));
+    }
+
+    /// Let element `id` be brought into view by its own container ([`ElementAction::Show`]): it is
+    /// then at `rect` and no longer off screen. An element with no such entry cannot be shown.
+    pub fn set_show_rect(&self, id: &str, rect: Rect) {
+        self.st().show_rects.insert(ElementId(id.to_string()), rect);
+    }
+
+    /// Script a page that moves between the reading that found a thing and the press: `hook` runs
+    /// once, just before the next question about what is at a point.
+    pub fn set_point_hook(&self, hook: impl Fn(&FakeBackend) + Send + Sync + 'static) {
+        self.st().point_hooks.push(Arc::new(hook));
     }
 
     /// Make a live press take effect only after `reads` later `element` reads, as a page that
@@ -1504,6 +1520,10 @@ impl Backend for FakeBackend {
         max_ancestors: usize,
         _budget: Duration,
     ) -> BackendResult<Option<ElementHit>> {
+        let due: Vec<TreeHook> = std::mem::take(&mut self.st().point_hooks);
+        for hook in due {
+            hook(self);
+        }
         let s = self.st();
         for tree in s.trees.values() {
             let mut path = Vec::new();
@@ -1542,6 +1562,7 @@ impl Backend for FakeBackend {
             type_ahead,
             trees,
             late_presses,
+            show_rects,
             ..
         } = &mut *s;
         let tree = trees
@@ -1570,6 +1591,14 @@ impl Backend for FakeBackend {
                 }
                 Ok(can)
             }
+            ElementAction::Show => match show_rects.get(id) {
+                Some(rect) => {
+                    el.rect = Some(*rect);
+                    el.offscreen = false;
+                    Ok(true)
+                }
+                None => Ok(false),
+            },
             ElementAction::Focus => {
                 if live.typing {
                     clear_focus(tree);

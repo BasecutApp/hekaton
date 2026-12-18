@@ -18,9 +18,10 @@ pub const POINTER_ACTIONS: [&str; 12] = [
 ];
 
 /// The rest of computer.py `ACTIONS` (everything that is not a pointer action).
-pub const OTHER_ACTIONS: [&str; 33] = [
+pub const OTHER_ACTIONS: [&str; 34] = [
     "press",
     "chase",
+    "follow",
     "screenshot",
     "zoom",
     "cursor_position",
@@ -121,7 +122,7 @@ pub const REPORTABLE_ACTIONS: [&str; 6] = ["click", "type", "key", "scroll", "dr
 
 /// Every action name in the order Python's `sorted(ACTIONS)` lists them (the "unknown action"
 /// message prints this).
-pub const ACTIONS_SORTED: [&str; 45] = [
+pub const ACTIONS_SORTED: [&str; 46] = [
     "chase",
     "click_text",
     "clipboard_get",
@@ -134,6 +135,7 @@ pub const ACTIONS_SORTED: [&str; 45] = [
     "fill",
     "find_text",
     "folder",
+    "follow",
     "goto",
     "hold_key",
     "if",
@@ -269,7 +271,7 @@ mod tests {
 
     #[test]
     fn the_action_set_has_the_documented_size() {
-        assert_eq!(POINTER_ACTIONS.len() + OTHER_ACTIONS.len(), 45); // 2026-12-06: + fill; 2026-12-07: + goto; 2026-12-15: + loop, if; 2026-12-17: + copy_text, chase
+        assert_eq!(POINTER_ACTIONS.len() + OTHER_ACTIONS.len(), 46); // 2026-12-18: + follow; 2026-12-06: + fill; 2026-12-07: + goto; 2026-12-15: + loop, if; 2026-12-17: + copy_text, chase
         assert!(PASSIVE_ACTIONS.iter().all(|a| is_action(a)));
         assert!(NO_TRAILING_SHOT.iter().all(|a| is_action(a)));
         assert!(!is_action("nope"));

@@ -172,7 +172,9 @@ fn pixel_coordinates_map_both_ways_at_the_scaled_size() {
     assert_eq!(sc.from_screen(344, 229), [159, 89]); // clamped inside the picture
     assert_eq!(sc.from_screen(5000, 5000), [159, 89]);
     assert_eq!(sc.from_screen(-9, -9), [0, 0]);
-    let outside = sc.to_screen(160.0, 10.0).unwrap_err().to_string();
+    // the far edge itself is the last column
+    assert_eq!(sc.to_screen(160.0, 10.0), sc.to_screen(159.0, 10.0));
+    let outside = sc.to_screen(161.0, 10.0).unwrap_err().to_string();
     assert!(
         outside.contains("outside the last picture (160x90)"),
         "{outside}"
@@ -995,4 +997,271 @@ fn a_title_scoped_entry_may_name_a_mac_app_by_its_short_name() {
         entry_names_app("textedit", "com.apple.textedit"),
         !cfg!(windows)
     );
+}
+
+// 2026-12-17: a drag split over two calls. The second call names the same window, which is already
+// in front, and was refused for the button the first call still held.
+#[test]
+fn a_held_button_does_not_refuse_a_scope_that_moves_no_window() {
+    let w = world();
+    let r = run(
+        &w,
+        json!({"scope": GAME, "shot": false, "actions": [
+            {"action": "left_mouse_down", "coordinate": [50, 50]},
+            {"action": "mouse_move", "coordinate": [90, 60]}]}),
+    );
+    assert_eq!(r.failure, None, "{}", r.text);
+    assert!(*w.kit.computer.owned_mouse.lock().unwrap(), "still held");
+    let r = run(
+        &w,
+        json!({"scope": GAME, "shot": false, "actions": [
+            {"action": "left_mouse_up", "coordinate": [90, 60]}]}),
+    );
+    assert_eq!(r.failure, None, "{}", r.text);
+    assert!(!*w.kit.computer.owned_mouse.lock().unwrap(), "released");
+}
+
+#[test]
+fn a_held_button_still_refuses_a_scope_that_must_raise_a_window() {
+    let w = world();
+    let r = run(
+        &w,
+        json!({"scope": GAME, "shot": false, "actions": [
+            {"action": "left_mouse_down", "coordinate": [50, 50]}]}),
+    );
+    assert_eq!(r.failure, None, "{}", r.text);
+    let editor = cover(&w, DESKTOP);
+    let err = err_of(w.kit.run(json!({"action": "screenshot", "scope": GAME})));
+    assert!(
+        err.message()
+            .contains("while the tool holds a mouse button"),
+        "{err}"
+    );
+    assert_eq!(foreground(&w), Some(editor), "nothing was raised");
+}
+
+// 2026-12-18: the scoped window stood on one monitor and another app was in front on a second one.
+// at=[fx, fy] was measured on the app in front, so the click was refused or went to the wrong window.
+#[test]
+fn a_fraction_point_is_measured_on_the_scoped_window_not_the_one_in_front() {
+    let w = world();
+    let other = w
+        .kit
+        .window("Other", "other.exe", 9, Rect::new(400, 300, 500, 350));
+    w.kit.fake.set_foreground(Some(other));
+    let r = run(
+        &w,
+        json!({"scope": GAME, "action": "left_click", "at": [0.5, 0.5], "shot": false}),
+    );
+    assert_eq!(r.failure, None, "{}", r.text);
+    assert_eq!(
+        clicks(&w),
+        vec![Point::new(185, 140)],
+        "the middle of the game"
+    );
+}
+
+#[test]
+fn without_a_scope_a_fraction_point_is_still_of_the_window_in_front() {
+    let w = world();
+    let other = w
+        .kit
+        .window("Other", "other.exe", 9, Rect::new(400, 300, 500, 350));
+    w.kit.fake.set_foreground(Some(other));
+    let r = run(
+        &w,
+        json!({"scope": false, "action": "left_click", "at": [0.5, 0.5], "shot": false}),
+    );
+    assert_eq!(r.failure, None, "{}", r.text);
+    assert_eq!(clicks(&w), vec![Point::new(450, 325)]);
+}
+
+/// The game says two things, and another program's window with words of its own is in front.
+fn behind_another_program(w: &World) -> WindowRef {
+    let page = Element::new("root", Role::Window, GAME)
+        .with_child(Element::new("gold", Role::Text, "Gold 99").at(Rect::new(40, 70, 120, 86)))
+        .with_child(
+            Element::new("end", Role::Button, "End turn").at(Rect::new(200, 180, 280, 210)),
+        );
+    w.kit.fake.set_tree(w.game, page);
+    let other = w
+        .kit
+        .window("Chat", "chat.exe", 9, Rect::new(400, 250, 600, 350));
+    let said = Element::new("root", Role::Window, "Chat").with_child(
+        Element::new("m", Role::Text, "Gold is up today").at(Rect::new(410, 260, 560, 276)),
+    );
+    w.kit.fake.set_tree(other, said);
+    w.kit.fake.set_foreground(Some(other));
+    other
+}
+
+// 2026-12-18: a browser opened behind the AI client. The call was scoped to the browser and its
+// picture showed the browser, but find_text and read answered about the client's window.
+#[test]
+fn a_read_means_the_scoped_window_while_another_program_is_in_front() {
+    let w = world();
+    let other = behind_another_program(&w);
+    let found = run(
+        &w,
+        json!({"scope": GAME, "action": "find_text", "text": "Gold"}),
+    );
+    assert!(found.text.contains("Gold 99"), "{}", found.text);
+    assert!(!found.text.contains("up today"), "{}", found.text);
+    let listed = run(&w, json!({"scope": GAME, "action": "read"}));
+    assert!(listed.text.contains("End turn"), "{}", listed.text);
+    // neither look raised a window: the other program is still in front
+    assert_eq!(foreground(&w), Some(other));
+    let clicked = run(
+        &w,
+        json!({"scope": GAME, "action": "click_text", "text": "End turn", "shot": false}),
+    );
+    assert_eq!(clicked.failure, None, "{}", clicked.text);
+    assert_eq!(clicks(&w), vec![Point::new(240, 195)]);
+}
+
+#[test]
+fn without_a_scope_a_read_still_means_the_window_in_front() {
+    let w = world();
+    behind_another_program(&w);
+    let found = run(
+        &w,
+        json!({"scope": false, "action": "find_text", "text": "Gold"}),
+    );
+    assert!(found.text.contains("Gold is up today"), "{}", found.text);
+}
+
+#[test]
+fn a_window_of_the_same_program_in_front_is_the_one_that_is_read() {
+    let w = world();
+    behind_another_program(&w);
+    // the game's own dialog: the same process
+    let dialog = w.kit.window(
+        "Quit?",
+        "slaythespire2.exe",
+        7,
+        // it covers none of the places a scope looks at to see whether its window is covered
+        Rect::new(60, 60, 180, 120),
+    );
+    let asks = Element::new("root", Role::Window, "Quit?")
+        .with_child(Element::new("q", Role::Text, "Lose 99 Gold?").at(Rect::new(66, 70, 176, 86)));
+    w.kit.fake.set_tree(dialog, asks);
+    w.kit.fake.set_foreground(Some(dialog));
+    let found = run(
+        &w,
+        json!({"scope": GAME, "action": "find_text", "text": "Gold"}),
+    );
+    assert!(found.text.contains("Lose 99 Gold?"), "{}", found.text);
+}
+
+// A small window of another program lies over the point and over none of the places a scope looks
+// at to see whether its window is covered.
+#[test]
+fn a_fraction_point_under_another_window_is_refused_with_the_way_out() {
+    let w = world();
+    // the window opened last lies on top
+    let other = w
+        .kit
+        .window("Note", "note.exe", 9, Rect::new(100, 90, 150, 120));
+    w.kit.fake.set_foreground(Some(other));
+    let r = run(
+        &w,
+        json!({"scope": GAME, "action": "left_click", "at": [0.3, 0.3], "shot": false}),
+    );
+    let why = format!("{:?}", r.failure.expect("the step fails"));
+    assert!(why.contains("is under another window"), "{why}");
+    assert!(clicks(&w).is_empty());
+    // a point of the same window that nothing lies over goes through
+    let r = run(
+        &w,
+        json!({"scope": GAME, "action": "left_click", "at": [0.8, 0.8], "shot": false}),
+    );
+    assert_eq!(r.failure, None, "{}", r.text);
+}
+
+// 2026-12-18 (review): the words were found in the scoped window behind another program's, and
+// the press went to whatever lay on top of them.
+#[test]
+fn a_text_target_under_another_window_is_refused_with_the_way_out() {
+    let w = world();
+    let page = Element::new("root", Role::Window, GAME).with_child(
+        Element::new("end", Role::Button, "End turn").at(Rect::new(200, 180, 280, 210)),
+    );
+    w.kit.fake.set_tree(w.game, page);
+    // it lies over the button, and over none of the places a scope looks at to see whether its
+    // window is covered
+    let other = w
+        .kit
+        .window("Chat", "chat.exe", 9, Rect::new(210, 170, 300, 220));
+    w.kit.fake.set_foreground(Some(other));
+    let r = run(
+        &w,
+        json!({"scope": GAME, "action": "click_text", "text": "End turn", "shot": false}),
+    );
+    let why = format!("{:?}", r.failure.expect("the step fails"));
+    assert!(
+        why.contains("'End turn' is under another window; bring its window to the front first"),
+        "{why}"
+    );
+    assert!(clicks(&w).is_empty());
+}
+
+/// The game with a button that opens another program's window over it.
+fn opens_another_program(w: &World) {
+    let page = Element::new("root", Role::Window, GAME)
+        .with_child(Element::new("gold", Role::Text, "Gold 99").at(Rect::new(40, 70, 120, 86)))
+        .with_child(
+            Element::new("help", Role::Button, "Open help").at(Rect::new(200, 180, 280, 210)),
+        );
+    w.kit.fake.set_tree(w.game, page);
+    w.kit.fake.set_click_hook(move |f, _| {
+        let other = f.add_window(crate::backend::WindowInfo::basic(
+            "Help",
+            "browser.exe",
+            9,
+            Rect::new(60, 60, 300, 170),
+        ));
+        let said = Element::new("root", Role::Window, "Help").with_child(
+            Element::new("m", Role::Text, "Gold buys cards").at(Rect::new(70, 80, 220, 96)),
+        );
+        f.set_tree(other, said);
+        f.set_foreground(Some(other));
+    });
+}
+
+// 2026-12-18 (review): a press that brought up another program's window was answered with "no new
+// text", read from the window it had left: the same words as a press that did nothing.
+#[test]
+fn a_press_that_brings_up_another_program_says_which_window_is_in_front() {
+    let w = world();
+    opens_another_program(&w);
+    let call = json!({"scope": GAME, "action": "click_text", "text": "Open help", "shot": false});
+    let pressed = run(&w, call.clone());
+    assert_ne!(foreground(&w), Some(w.game));
+    assert!(
+        pressed
+            .text
+            .contains("another window is in front now: 'Help'"),
+        "{}",
+        pressed.text
+    );
+    assert!(!pressed.text.contains("no new text"), "{}", pressed.text);
+    // a title is text from the screen: the reply goes out between its marks
+    assert!(super::many::quotes_screen(&call, &pressed.text));
+}
+
+// 2026-12-18 (review): a window that was in front before the call began is looked past (it is the
+// AI client). One that came to the front while the call ran is where its own steps led.
+#[test]
+fn a_read_after_a_press_in_the_same_call_means_the_window_the_press_opened() {
+    let w = world();
+    opens_another_program(&w);
+    let found = run(
+        &w,
+        json!({"scope": GAME, "shot": false, "actions": [
+            {"action": "click_text", "text": "Open help"},
+            {"action": "find_text", "text": "Gold"},
+        ]}),
+    );
+    assert_eq!(found.failure, None, "{}", found.text);
+    assert!(found.text.contains("Gold buys cards"), "{}", found.text);
 }

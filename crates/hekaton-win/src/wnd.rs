@@ -184,7 +184,7 @@ fn rect_of(hwnd: HWND) -> Option<Rect> {
     Some(Rect::new(r.left, r.top, r.right, r.bottom))
 }
 
-fn pid_of(hwnd: HWND) -> u32 {
+pub(crate) fn pid_of(hwnd: HWND) -> u32 {
     let mut pid = 0u32;
     // SAFETY: `pid` is a live out-parameter.
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
@@ -423,6 +423,17 @@ pub(crate) fn is_chromium(hwnd: HWND) -> bool {
             .into_iter()
             .take(40)
             .any(|c| is_chromium_class(&class_of(c)))
+}
+
+/// Does this Chromium window show a web page: is it, or does it hold, the window a page is drawn
+/// in? A menu, a bubble or a tooltip of the same browser does not, and has no page to wait for.
+pub(crate) fn shows_a_page(hwnd: HWND) -> bool {
+    const PAGE: &str = "Chrome_RenderWidgetHostHWND";
+    class_of(hwnd) == PAGE
+        || children(hwnd)
+            .into_iter()
+            .take(40)
+            .any(|c| class_of(c) == PAGE)
 }
 
 /// The top-level window that contains `window` (Python `root_hwnd`).

@@ -172,11 +172,16 @@ impl Ctx<'_> {
     /// Returns its label. Python `set_scope`.
     pub(crate) fn set_scope(&self, spec: &str) -> StepResult<String> {
         self.check_cancelled()?;
-        if *self.c.owned_mouse.lock().unwrap_or_else(|e| e.into_inner()) {
-            return Err(StepError::permission(
-                "scope cannot change focus while tool mouse button is held; release it first",
-            ));
-        }
+        // 2026-12-17: a drag split over two calls (button down and a move, then the move and the
+        // release) was refused at the second call's scope, though that window was already in front
+        // and nothing had to move. Only a scope that must restore or raise a window is refused.
+        let held = *self.c.owned_mouse.lock().unwrap_or_else(|e| e.into_inner());
+        let held_refusal = || {
+            StepError::permission(
+                "scope cannot bring another window to the front while the tool holds a mouse button; \
+                 release it first (left_mouse_up)",
+            )
+        };
         // 2026-12-06 (defect 6): under read_only a scope is a passive look. The window is captured
         // as it is: never restored, never raised, and no later key press is aimed at it.
         let passive = self.o.read_only;
@@ -202,6 +207,9 @@ impl Ctx<'_> {
             )));
         }
         if self.state_of(window)? == WindowState::Minimized {
+            if held {
+                return Err(held_refusal());
+            }
             self.wait_for_human()?;
             self.check_cancelled()?;
             waited = true;
@@ -225,6 +233,9 @@ impl Ctx<'_> {
         if passive {
             note_covered = self.covered(window, rect);
         } else if self.covered(window, rect) {
+            if held {
+                return Err(held_refusal());
+            }
             if !waited {
                 self.wait_for_human()?;
             }

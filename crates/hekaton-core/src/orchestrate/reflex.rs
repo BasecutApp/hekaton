@@ -441,11 +441,29 @@ fn seconds(step: &Args) -> Result<f64, String> {
     Ok(s)
 }
 
-/// Seconds the loops of a call may take together, so the call's own budget leaves room for them.
-pub(crate) fn loop_seconds(args: &Args) -> f64 {
-    let of = |v: &Value| match v.as_object() {
-        Some(m) if step_action_text(m).trim() == "loop" => seconds(m).unwrap_or(0.0),
-        _ => 0.0,
+/// Seconds the steps of a call asked to wait, loop or chase for, added up, so the call's own budget
+/// leaves room for them. 2026-12-17: a wait_for_text of 75 s inside the 60 s default ended at 60 s as
+/// "request deadline exceeded", twice, and each time the game was lost to it.
+pub(crate) fn asked_seconds(args: &Args) -> f64 {
+    let num = |m: &Args, k: &str| {
+        m.get(k)
+            .filter(|v| !v.is_null())
+            .and_then(|v| to_float(v).ok())
+            .filter(|f| f.is_finite() && *f > 0.0)
+    };
+    let of = |v: &Value| {
+        let Some(m) = v.as_object() else { return 0.0 };
+        match step_action_text(m).trim() {
+            "loop" => seconds(m).unwrap_or(0.0),
+            "chase" => super::chase::seconds_asked(m),
+            "follow" => super::follow::seconds_asked(m),
+            "wait" => num(m, "duration")
+                .or_else(|| num(m, "timeout"))
+                .map_or(0.0, |d| d.min(115.0)),
+            "wait_for_text" | "wait_for_file" => num(m, "timeout").unwrap_or(10.0).min(120.0),
+            "find_text" | "click_text" => num(m, "timeout").map_or(0.0, |t| t.min(120.0)),
+            _ => 0.0,
+        }
     };
     match args.get("actions").and_then(Value::as_array) {
         Some(list) => list.iter().map(of).sum(),
@@ -717,6 +735,11 @@ impl Live {
 
     pub(super) fn words(&self) -> String {
         self.cond.words()
+    }
+
+    /// Does it wait for words to show?
+    pub(super) fn has_text(&self) -> bool {
+        self.cond.text.is_some()
     }
 }
 
@@ -1263,6 +1286,20 @@ impl Ctx<'_> {
             )
             .map_err(|e| e.with_message(format!("{e}; {}", run.fired_words())))?;
         let mut out = format!("{raised}loop: {}, stopped: {why}", run.fired_words());
+        // 2026-12-17: until="password" matched the name of the box the password goes in, the loop
+        // ran no pass, and the reply read like a loop that had finished its job
+        if run.at_once {
+            // a loop that waited for its cue and never got it before `until` came true is not this
+            out.push_str(&format!(
+                ": it was already true before the first pass{}, so no step ran",
+                ctx.seen_in(until.as_ref())
+            ));
+            if until.as_ref().is_some_and(|u| u.cond.text.is_some()) {
+                out.push_str(
+                    ". To run until something new shows, name words that are not on screen yet",
+                );
+            }
+        }
         if let Some(w) = &when
             && run.still_true
         {
@@ -1291,6 +1328,18 @@ impl Ctx<'_> {
         Ok((out, None))
     }
 
+    /// Where the words of a text condition stand on the page now, as " (seen in '...')", or "".
+    /// Said when an `until` was true before anything was done, so the caller sees what it matched.
+    /// It is read from the page's own text, the text the condition was judged on, and never from a
+    /// reading of the picture.
+    pub(super) fn seen_in(&self, until: Option<&Live>) -> String {
+        until
+            .and_then(|u| u.cond.text.as_deref())
+            .and_then(|t| self.page_line_with(t))
+            .map(|line| format!(" (seen in {line})"))
+            .unwrap_or_default()
+    }
+
     /// The loop itself: look, decide, act, until something stops it. Returns what did.
     #[allow(clippy::too_many_arguments)]
     fn passes_of(
@@ -1316,6 +1365,7 @@ impl Ctx<'_> {
                 "open_app" | "goto" | "window" | "folder"
             )
         });
+        let mut first_look = true;
         loop {
             // the sign stays up and the stop key stays live while the loop only watches
             self.be().driving();
@@ -1329,8 +1379,10 @@ impl Ctx<'_> {
             if let (Some(u), Some(l)) = (until.as_mut(), &look)
                 && self.holds(watch, l, u, false)? == Some(true)
             {
+                run.at_once = first_look;
                 return Ok(format!("until met ({})", u.cond.words()));
             }
+            first_look &= look.is_none();
             if run.fired >= limit {
                 return Ok(format!("{limit} times reached"));
             }
@@ -1447,6 +1499,8 @@ impl Ctx<'_> {
 struct Run {
     /// Passes begun.
     fired: u32,
+    /// `until` held at the very first look, before anything could have been done.
+    at_once: bool,
     /// Milliseconds until the first step of each pass was done, from the last look without the cue,
     /// or from the start of the pass when there was no `when`.
     ms: Vec<f64>,

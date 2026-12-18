@@ -154,6 +154,12 @@ pub fn wrap_untrusted(text: &str, id: &str) -> String {
     format!("<<screen {id}>>\n{clean}\n<<end {id}>>")
 }
 
+/// Page text quoted inside an error, between its own marks. Errors are the tool's own words and
+/// go out as they are, so the part of one that a page wrote carries the marks itself.
+pub fn screen_quote(text: &str) -> String {
+    wrap_untrusted(text, &marker_id())
+}
+
 /// True when `text` holds something [`redact`] would hide: the agent must not type it or put it on
 /// the clipboard, where a form, a terminal or an address bar could carry it off.
 pub fn has_secret(text: &str) -> bool {

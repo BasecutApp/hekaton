@@ -577,7 +577,8 @@ impl Ctx<'_> {
     ///
     /// Fractions are of the target window's client area (the part inside the frame and title bar), or
     /// of the whole window when `at_rect` is `window` or the client area is unknown. The target is
-    /// `window` (same forms as the window action) or the window in front. 1,1 is the last pixel.
+    /// `window` (same forms as the window action), else the window the call is scoped to, else the
+    /// window in front. 1,1 is the last pixel.
     /// Python `shortcuts.at_point`.
     pub(crate) fn at_point(&self, step: &Args, key: &str) -> StepResult<Option<Point>> {
         let Some(value) = get(step, key) else {
@@ -585,13 +586,21 @@ impl Ctx<'_> {
         };
         let (fx, fy) = Self::fractions(value, key)?;
         let spec = text_arg(step, "window");
+        // the window the point is measured on is not the one in front
+        let mut behind = false;
         let target = if spec.is_empty() {
-            let Some(fg) = self.fg_root() else {
+            // The window a read means (see `read_root`): the one the call is scoped to while another
+            // program is in front. 2026-12-18: a test window opened behind another app on a second
+            // monitor; every picture showed the test window, and at=[0.5, 0.6] was measured on the
+            // other app and refused, with scope and without (the first calls of both races that
+            // night).
+            let Some(w) = self.read_root() else {
                 return Err(StepError::target(format!(
                     "{key} needs a window: none is in front, so pass window=..."
                 )));
             };
-            self.target_of(fg, &[])
+            behind = self.fg_root() != Some(w);
+            self.target_of(w, &[])
         } else {
             self.resolve_window(&spec, false)?
                 .0
@@ -620,10 +629,24 @@ impl Ctx<'_> {
                 target.label()
             )));
         }
-        Ok(Some(Point {
+        let p = Point {
             x: area.left + (width - 1).min((fx * f64::from(width)) as i32),
             y: area.top + (height - 1).min((fy * f64::from(height)) as i32),
-        }))
+        };
+        // a point of a window that is not in front may lie under another window: say so before a
+        // click goes to whatever is on top there
+        if behind
+            && let Ok(Some(hit)) = self.be().window_at_point(p)
+            && self.root_of(hit) != target.window
+        {
+            return Err(StepError::target(format!(
+                "{key} {} of {} is under another window; bring it to the front first (window \
+                 op=focus)",
+                py_value_repr(value),
+                target.label()
+            )));
+        }
+        Ok(Some(p))
     }
 
     // ------------------------------------------------------------------ screenshot save_to

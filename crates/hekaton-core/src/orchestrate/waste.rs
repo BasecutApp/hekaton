@@ -53,6 +53,14 @@ impl Spot {
         }
     }
 
+    /// The very same point, or the same name.
+    fn exactly(&self, other: &Spot) -> bool {
+        match (self, other) {
+            (Spot::At(a, x, y), Spot::At(b, v, w)) => a == b && x == v && y == w,
+            (a, b) => a == b,
+        }
+    }
+
     fn words(&self) -> String {
         match self {
             Spot::At(_, x, y) => format!("[{}, {}]", fmt_g(*x), fmt_g(*y)),
@@ -223,22 +231,39 @@ impl Guard {
             trusted: false,
             page: None,
         };
-        let mut open: Option<(Spot, Vec<usize>)> = None;
-        let mut close = |open: &mut Option<(Spot, Vec<usize>)>| {
-            if let Some((spot, at)) = open.take().filter(|(_, at)| at.len() > 1) {
-                for (n, i) in at.iter().enumerate() {
-                    g.place.insert(*i, (g.runs.len(), n + 1));
-                }
-                g.runs.push((spot, at.len()));
+        // the spot a run began at, its steps, and every point of it
+        let mut open: Option<(Spot, Vec<usize>, Vec<Spot>)> = None;
+        let mut close = |open: &mut Option<(Spot, Vec<usize>, Vec<Spot>)>| {
+            let Some((spot, at, points)) = open.take().filter(|(_, at, _)| at.len() > 1) else {
+                return;
+            };
+            // Presses close together that never name one point twice are a search, not a repeat: a
+            // list that tries 36 neighbouring points one after the other (2026-12-18: a hunt for a
+            // single pixel was cut after three presses as "pressed 3 times", and the game took 48 s
+            // where it had taken 7). One point named twice makes it a repeat again, so two points
+            // pressed in turn are still watched.
+            let search = points
+                .iter()
+                .enumerate()
+                .all(|(n, p)| !points[..n].iter().any(|q| q.exactly(p)));
+            if search {
+                return;
             }
+            for (n, i) in at.iter().enumerate() {
+                g.place.insert(*i, (g.runs.len(), n + 1));
+            }
+            g.runs.push((spot, at.len()));
         };
         for (i, step) in steps.iter().enumerate() {
             match spot_of(step) {
                 Some(s) => match &mut open {
-                    Some((spot, at)) if spot.same(&s) => at.push(i),
+                    Some((spot, at, points)) if spot.same(&s) => {
+                        at.push(i);
+                        points.push(s);
+                    }
                     _ => {
                         close(&mut open);
-                        open = Some((s, vec![i]));
+                        open = Some((s.clone(), vec![i], vec![s]));
                     }
                 },
                 None if between(step) => {}

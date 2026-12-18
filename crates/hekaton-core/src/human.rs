@@ -65,6 +65,15 @@ impl HumanGate {
             .is_some()
     }
 
+    /// How long ago this gate was last told about input of ours, `None` when it never was.
+    pub fn since_ours(&self, clock: &dyn Clock) -> Option<Duration> {
+        let at = *self
+            .last_ours
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        at.map(|at| clock.now().saturating_sub(at))
+    }
+
     /// Record that we just injected input. Python `_mark_ours`.
     pub fn mark_ours(&self, clock: &dyn Clock) {
         *self

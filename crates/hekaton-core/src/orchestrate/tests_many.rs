@@ -475,7 +475,7 @@ fn shot_false_skips_the_picture_but_an_acting_call_still_settles() {
     assert!(!out.text.contains("[image"), "{}", out.text);
     // an ordinary window: the 130 ms floor, so two calm looks end it at 40 + 2 x 70 ms
     assert!(
-        out.text.ends_with("screen settled in 180 ms"),
+        out.text.ends_with("screen settled in 180 ms\nno new text"),
         "{}",
         out.text
     );

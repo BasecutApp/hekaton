@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use super::error::StepResult;
+use super::error::{StepError, StepResult};
 use super::{Computer, Ctx, secs};
 use crate::backend::{
     Backend, BackendError, BackendResult, Display, HeldKeys, Rect, WindowInfo, WindowKind,
@@ -102,6 +102,31 @@ impl<'a> Ctx<'a> {
         Ok(())
     }
 
+    /// Seconds a wait may take: what was asked, or what this call has left when that is less, with a
+    /// moment kept for the reply. A wait that ran into the end of its call came back as a deadline
+    /// error under a line that named the full time it never waited.
+    pub(crate) fn fit_wait(&self, asked: f64) -> f64 {
+        match self.o.deadline {
+            Some(deadline) => {
+                let left = deadline.saturating_sub(self.clock().now()).as_secs_f64();
+                // in tenths, so the reply names a time a person would say
+                asked.min((((left - 2.0) * 10.0).floor() / 10.0).max(0.1))
+            }
+            None => asked,
+        }
+    }
+
+    /// What to say after a wait that [`Ctx::fit_wait`] cut short, "" when it was not.
+    pub(crate) fn cut_short(asked: f64, waited: f64) -> String {
+        if waited + 0.05 >= asked {
+            return String::new();
+        }
+        format!(
+            " (asked {}s, but this call had only that long left; call again to keep waiting)",
+            crate::textutil::fmt_g(asked)
+        )
+    }
+
     pub(crate) fn input_guard(&self) -> BackendResult<()> {
         if self.o.read_only {
             return Err(BackendError::Denied(
@@ -195,6 +220,76 @@ impl<'a> Ctx<'a> {
     pub(crate) fn fg_root(&self) -> Option<WindowRef> {
         let fg = self.be().foreground_window().ok().flatten()?;
         Some(self.root_of(fg))
+    }
+
+    /// The window a read means when its step names none: the one in front, or the one the call is
+    /// scoped to while another program's window is in front. At the first call of most tasks that
+    /// other program is the AI client the person typed into. 2026-12-18: a browser opened behind the
+    /// client; every picture showed the browser (the call was scoped to it), and find_text answered
+    /// "no text on screen matches" about the client's window, three calls in a row.
+    ///
+    /// A window of the same program (a dialog, a second window the task opened) stays the one that
+    /// is read: it is in front because the task is in it. Only reads use this. What sends input and
+    /// what watches for another app coming to the front keep asking for the real front window.
+    pub(crate) fn read_root(&self) -> Option<WindowRef> {
+        let front = self.fg_root();
+        let Some(scoped) = self.scoped_window() else {
+            return front;
+        };
+        match front {
+            Some(f) if f == scoped || self.same_program(f, scoped) => front,
+            // A window that came to the front while this call ran is where the call's own steps
+            // led (a link that opened a browser, a print box): the picture shows it, so a read
+            // means it. Only a program that was in front before the call began is looked past.
+            Some(f) if self.o.front_at_start.get().is_some_and(|s| *s != Some(f)) => front,
+            _ => Some(scoped),
+        }
+    }
+
+    /// The window a step works in: the one it names, else the one a read means ([`Self::read_root`]),
+    /// else the one in front. 2026-12-18: `fill` and `copy_text` took the front window when they
+    /// named none. A call scoped to a page, made while another app was in front (a sum had just
+    /// been done in a calculator), looked for the page's field in the calculator: "no fields found
+    /// in this window".
+    pub(crate) fn meant_window(&self, named: &str) -> StepResult<WindowRef> {
+        if named.is_empty()
+            && let Some(w) = self.read_root()
+        {
+            return Ok(w);
+        }
+        self.c
+            .window_refs()
+            .resolve((!named.is_empty()).then_some(named))
+    }
+
+    /// A point found in the window a read means, while that window is behind another program's: is
+    /// it that window at the point? If not, a press there goes to whatever lies on top. `what`
+    /// names the thing for the refusal.
+    pub(crate) fn check_not_under(&self, p: crate::backend::Point, what: &str) -> StepResult<()> {
+        let Some(w) = self.read_root() else {
+            return Ok(());
+        };
+        if self.fg_root() == Some(w) {
+            return Ok(());
+        }
+        match self.be().window_at_point(p) {
+            Ok(Some(hit)) if self.root_of(hit) != w => Err(StepError::target(format!(
+                "{what} is under another window; bring its window to the front first (window \
+                 op=focus)"
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    /// Do two windows belong to one program: the same process, or one owned by the other?
+    pub(crate) fn same_program(&self, a: WindowRef, b: WindowRef) -> bool {
+        let pid = |w: WindowRef| self.info(w).map(|i| i.pid);
+        let owned = |w: WindowRef, by: WindowRef| {
+            self.be()
+                .owner_chain(w)
+                .is_ok_and(|chain| chain.contains(&by))
+        };
+        pid(a).is_some_and(|p| Some(p) == pid(b)) || owned(a, b) || owned(b, a)
     }
 
     // ------------------------------------------------------------------ the display

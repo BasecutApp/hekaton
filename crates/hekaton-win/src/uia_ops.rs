@@ -14,10 +14,11 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     AccessibleObjectFromPoint, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
     IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
-    IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
-    TreeScope_Children, TreeScope_Descendants, UIA_ControlTypePropertyId,
-    UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_LegacyIAccessiblePatternId,
-    UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
+    IUIAutomationScrollItemPattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
+    IUIAutomationValuePattern, TreeScope_Children, TreeScope_Descendants,
+    UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_InvokePatternId,
+    UIA_LegacyIAccessiblePatternId, UIA_ScrollItemPatternId, UIA_SelectionItemPatternId,
+    UIA_TogglePatternId, UIA_ValuePatternId,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 use windows::core::BSTR;
@@ -308,6 +309,18 @@ pub(crate) fn perform(id: &ElementId, action: ElementAction) -> BackendResult<bo
                 unsafe { p.SetValue(&BSTR::from(text.as_str())) }
                     .map(|()| true)
                     .map_err(|e| action_failed("SetValue", &e))
+            }
+            ElementAction::Show => {
+                let Some(p) =
+                    pattern::<IUIAutomationScrollItemPattern>(&el, UIA_ScrollItemPatternId)
+                else {
+                    return Ok(false);
+                };
+                require_action_time(deadline)?;
+                // SAFETY: asks the element's own container to scroll it into view.
+                unsafe { p.ScrollIntoView() }
+                    .map(|()| true)
+                    .map_err(|e| action_failed("ScrollIntoView", &e))
             }
         }
     });

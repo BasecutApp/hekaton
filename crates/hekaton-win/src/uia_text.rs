@@ -4,7 +4,9 @@
 //!
 //! Python reference: `computer.py:_text_docs`, `_doc_text_uia`, `_doc_text_hits`, `_exact_line_at`.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use hekaton_core::backend::{BackendResult, DocumentHit, Point, WindowRef};
@@ -16,8 +18,8 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationTextRange,
     IUIAutomationValuePattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start,
-    TextUnit_Character, TextUnit_Line, TreeScope_Descendants, UIA_ControlTypePropertyId,
-    UIA_TextPatternId, UIA_ValuePatternId,
+    TextUnit_Character, TextUnit_Line, TreeScope_Children, TreeScope_Descendants,
+    UIA_ControlTypePropertyId, UIA_TextPatternId, UIA_ValuePatternId,
 };
 use windows::core::BSTR;
 
@@ -147,6 +149,85 @@ fn text_docs(u: &Uia, window: WindowRef, max_n: usize) -> Vec<IUIAutomationTextP
         .collect()
 }
 
+// ------------------------------------------------------------------------------------ a page not yet described
+
+/// The longest a first read waits, counted from the first read of that window, for a browser to
+/// describe its page.
+const PAGE_WAIT: Duration = Duration::from_millis(1200);
+
+/// Browser windows by when they were first read: `None` once the page was seen or the wait is spent.
+/// A window is its handle and its process, so a handle the system gives out again is a new window.
+static PAGES: LazyLock<Mutex<Pages>> = LazyLock::new(Default::default);
+type Pages = HashMap<(u64, u32), Option<Instant>>;
+/// Above this many the windows that are gone are forgotten.
+const PAGES_KEPT: usize = 64;
+
+/// Has the browser not yet described its page: no document, or a document with nothing in it?
+fn page_missing(u: &Uia, window: WindowRef) -> bool {
+    let hwnd = hwnd_of(window);
+    // SAFETY: the window may have closed; a failure counts as nothing to wait for.
+    let Ok(root) = (unsafe { u.auto.ElementFromHandle(hwnd) }) else {
+        return false;
+    };
+    // SAFETY: builds a condition for the Document control type.
+    let Ok(cond) = (unsafe {
+        u.auto
+            .CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(ct::DOCUMENT))
+    }) else {
+        return false;
+    };
+    // SAFETY: a descendant search of a live element, then one child query on what it found.
+    unsafe {
+        match root.FindFirst(TreeScope_Descendants, &cond) {
+            Ok(doc) => doc.FindFirst(TreeScope_Children, &u.true_cond).is_err(),
+            Err(_) => true,
+        }
+    }
+}
+
+/// Give a browser that has just opened the moment it needs to describe its page.
+///
+/// Chromium builds a page's tree only after something has asked for it, and the answer arrives a
+/// little later. 2026-12-18: the first find_text after a browser start missed a button that was on
+/// screen ("The page's own text could not be read"), and the same call a moment later found it; a
+/// read_text in that gap falls back to select-all and copy. So the first read of a browser window
+/// waits here, up to `allowance` now and [`PAGE_WAIT`] in all, until the page has a document with
+/// something in it. Once per window: after that the tree follows the page by itself.
+pub(crate) fn await_page(u: &Uia, window: WindowRef, allowance: Duration) {
+    // A browser's menu or bubble has no page: nothing to wait for, and nothing to remember, since
+    // each one that opens is a new window.
+    if !wnd::is_chromium(hwnd_of(window)) || !wnd::shows_a_page(hwnd_of(window)) {
+        return;
+    }
+    let raw = (window.raw(), wnd::pid_of(hwnd_of(window)));
+    let first = {
+        let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
+        if pages.len() > PAGES_KEPT && !pages.contains_key(&raw) {
+            pages.retain(|(w, _), _| wnd::is_window(hwnd_of(WindowRef::from_raw(*w))));
+        }
+        match pages.entry(raw).or_insert_with(|| Some(Instant::now())) {
+            Some(t) => *t,
+            None => return,
+        }
+    };
+    let done = || {
+        PAGES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(raw, None);
+    };
+    let stop = Instant::now() + allowance;
+    loop {
+        if !page_missing(u, window) || Instant::now() >= first + PAGE_WAIT {
+            return done();
+        }
+        if Instant::now() >= stop {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
 // ------------------------------------------------------------------------------------ public
 
 /// The text of the focused element, if it has any: its TextPattern, else its value.
@@ -184,6 +265,7 @@ pub(crate) fn document_text(window: WindowRef, max_chars: usize) -> BackendResul
         move || -> BackendResult<Option<String>> {
             let u = uia()?;
             let window = WindowRef::from_raw(raw);
+            await_page(u, window, PAGE_WAIT);
             for tp in text_docs(u, window, 1) {
                 if let Some(range) = document_range(&tp) {
                     let text = range_text(&range, cap(max_chars));
@@ -321,6 +403,7 @@ pub(crate) fn find_in_documents(
         budget + Duration::from_millis(500),
         move || -> BackendResult<Vec<DocumentHit>> {
             let u = uia()?;
+            await_page(u, WindowRef::from_raw(raw), budget / 2);
             let needle = BSTR::from(query.as_str());
             for tp in text_docs(u, WindowRef::from_raw(raw), 4) {
                 let hits = search_document(&tp, &needle, max_hits, deadline);

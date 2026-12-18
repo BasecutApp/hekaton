@@ -35,6 +35,7 @@ mod files;
 mod fill;
 mod find;
 mod folder;
+mod follow;
 mod guard;
 mod hidden;
 mod hover;
@@ -557,6 +558,11 @@ pub(crate) struct CallOpts {
     pub types_next: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// A step of this call has acted, so the page may still be on its way to an answer (see `reflex`).
     pub acted: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The window that was in front when this call's steps began (see `Ctx::read_root`).
+    pub front_at_start: std::sync::Arc<std::sync::OnceLock<Option<crate::backend::WindowRef>>>,
+    /// The last look for text in a window found no web page in it. A browser with one of its own
+    /// boxes up (a page's question box) lists the box and no page.
+    pub no_page_seen: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Round 1h (S1): a repeated click_text in a batch looks in the accessibility tree only while
     /// it waits for its target (a list re-rendering under "Load more"); OCR only at the end.
     pub uia_only: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -664,8 +670,8 @@ impl Ctx<'_> {
         })
     }
 
-    /// Remember the picture just sent; `explicit` for a `screenshot` action.
-    pub(crate) fn note_picture(&self, scale: &Scale, explicit: bool) {
+    /// Remember the picture just sent.
+    pub(crate) fn note_picture(&self, scale: &Scale) {
         let frame = PicFrame {
             region: scale.display,
             coords: scale.coords,
@@ -683,11 +689,16 @@ impl Ctx<'_> {
         {
             v.at = frame.at;
         }
+        self.c.mem().last_frame = Some(frame);
+    }
+
+    /// The picture just noted is one the model asked for (a `screenshot`): later acting calls
+    /// answer in its frame. It is the same picture, so it keeps its stamp. 2026-12-18: it was noted a
+    /// second time here, a moment later, and the picture kept for `chase` and `follow` carried the
+    /// first moment: on a real clock both answered "there is none now" after every screenshot.
+    pub(crate) fn picture_was_asked_for(&self) {
         let mut mem = self.c.mem();
-        mem.last_frame = Some(frame);
-        if explicit {
-            mem.shot_pref = Some(frame);
-        }
+        mem.shot_pref = mem.last_frame;
     }
 }
 

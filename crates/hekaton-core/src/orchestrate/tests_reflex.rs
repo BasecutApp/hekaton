@@ -1338,3 +1338,37 @@ fn a_lone_loop_is_a_call_of_its_own() {
     let r = kit.run(call).unwrap();
     assert!(r.text.contains("fired 2 times"), "{}", r.text);
 }
+
+// 2026-12-17: until="password" matched the name of the box the password is typed into. The loop
+// ran no pass and the reply read like a finished loop.
+#[test]
+fn a_loop_whose_until_was_already_true_says_no_step_ran_and_where_it_saw_it() {
+    let (kit, w) = board();
+    page(
+        &kit.fake,
+        w,
+        &[text("box", "Type the password here", 20, 60)],
+    );
+    let r = kit
+        .run(batch(click_point(
+            json!({"until": "password", "repeat": 5}),
+        )))
+        .unwrap();
+    assert!(clicks(&kit).is_empty(), "{}", r.text);
+    for want in [
+        "fired 0 times",
+        "it was already true before the first pass (seen in 'Type the password here'), so no step ran",
+        "name words that are not on screen yet",
+    ] {
+        assert!(r.text.contains(want), "{want}: {}", r.text);
+    }
+}
+
+#[test]
+fn a_loop_that_ran_before_its_until_came_true_says_nothing_about_the_first_pass() {
+    let (kit, w) = board();
+    cues(&kit, w, 2, 3, cue);
+    let r = kit.run(batch(click_cue())).unwrap();
+    assert!(r.text.contains("until met (text 'All done')"), "{}", r.text);
+    assert!(!r.text.contains("already true"), "{}", r.text);
+}

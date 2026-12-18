@@ -974,7 +974,8 @@ impl Ctx<'_> {
         }
         Err(StepError::target(
             "refused: Enter or double-click here would open the selected file in another app. To \
-             rename use F2; to read a file use its task's editor",
+             rename use F2; to read a file use its task's editor; to go into a folder use the \
+             folder step with its path",
         ))
     }
 

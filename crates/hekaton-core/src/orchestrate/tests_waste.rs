@@ -265,3 +265,41 @@ fn a_click_chosen_on_the_old_page_does_not_land_on_the_new_one() {
     let kit = browser("(3) Courses - Browser");
     assert!(kit.run(two(200, json!({}))).unwrap().failure.is_none());
 }
+
+// 2026-12-18: a hunt for a single pixel. 36 clicks, each on another point one pixel on, were cut
+// after three as "pressed 3 times", and the model went round the guard with four loops.
+#[test]
+fn a_list_that_tries_one_point_after_another_is_a_search_and_runs_to_its_end() {
+    let (kit, _) = game(&["Find the pixel"]);
+    let points: Vec<Value> = (0..36)
+        .map(|i| json!({"action": "left_click", "coordinate": [84 + i % 6, 66 + i / 6]}))
+        .collect();
+    let r = kit.run(json!({"actions": points})).unwrap();
+    assert_eq!(r.failure, None, "{}", r.text);
+    assert_eq!(sent(&kit), 36);
+}
+
+#[test]
+fn the_same_point_among_other_points_is_still_a_repeat() {
+    let (kit, _) = game(&["Score 4"]);
+    let mut steps = vec![json!({"action": "left_click", "coordinate": [60, 66]})];
+    steps.extend(vec![
+        json!({"action": "left_click", "coordinate": [90, 70]});
+        20
+    ]);
+    let r = kit.run(json!({"actions": steps})).unwrap();
+    assert_eq!(sent(&kit), 4, "{}", r.text);
+    assert!(r.failure.is_some());
+}
+
+// Two points a pixel apart, pressed in turn: no search, the old hammering with a wobble.
+#[test]
+fn two_points_a_pixel_apart_pressed_in_turn_are_still_a_repeat() {
+    let (kit, _) = game(&["Score 4"]);
+    let steps: Vec<Value> = (0..40)
+        .map(|i| json!({"action": "left_click", "coordinate": [90 + i % 2, 70]}))
+        .collect();
+    let r = kit.run(json!({"actions": steps})).unwrap();
+    assert!(r.failure.is_some(), "{}", r.text);
+    assert!(sent(&kit) <= 4, "{} went out", sent(&kit));
+}

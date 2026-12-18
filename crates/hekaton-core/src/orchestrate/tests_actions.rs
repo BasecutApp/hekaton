@@ -655,10 +655,10 @@ fn mouse_buttons_and_moves_report_in_python_words() {
 #[test]
 fn a_coordinate_outside_the_screenshot_is_refused_before_any_input() {
     let kit = Kit::new();
-    let err = err_of(kit.step(json!({"action": "left_click", "coordinate": [W, 5]})));
+    let err = err_of(kit.step(json!({"action": "left_click", "coordinate": [W + 1, 5]})));
     assert_eq!(
         err.message(),
-        format!("point ({W}, 5) is outside the last picture ({W}x{H})")
+        format!("point ({}, 5) is outside the last picture ({W}x{H})", W + 1)
     );
     let err = err_of(kit.step(json!({"action": "left_click", "coordinate": "10,10"})));
     assert_eq!(err.message(), "coordinate must be [x, y]");
@@ -1196,11 +1196,17 @@ fn wait_for_text_finds_it_or_times_out() {
         err_of(kit.step(json!({"action": "wait_for_text"}))).message(),
         "wait_for_text needs text: the words to wait for"
     );
-    // the timeout is clamped to 0.1..120
+    // the timeout is clamped to 0.1..120, and a wait never runs past the end of its call (60 s
+    // here, less the moment kept for the reply)
     let (note, _) = kit
         .step(json!({"action": "wait_for_text", "text": "Never", "timeout": 9999}))
         .unwrap();
-    assert!(note.contains("did not appear within 120s;"), "{note}");
+    assert!(
+        note.contains(
+            "did not appear within 58s (asked 120s, but this call had only that long left"
+        ),
+        "{note}"
+    );
 }
 
 // 2026-10-30 unattended run: wait_for_text matched the page's own instruction text instead of the
@@ -1473,6 +1479,62 @@ fn click_text_nth_still_counts_every_match() {
     );
 }
 
+// 2026-12-18: two 'Unload' buttons, one per row, were listed by place alone. What stands beside each
+// in its row tells them apart, and `near` takes exactly that.
+#[test]
+fn matches_with_the_same_label_say_what_stands_beside_each() {
+    let kit = Kit::new();
+    app_with(
+        &kit,
+        &[
+            ("Left bank", Role::Text, Rect::new(10, 0, 90, 8)),
+            ("Wolf", Role::Text, Rect::new(10, 12, 50, 28)),
+            ("Load", Role::Button, Rect::new(60, 10, 100, 30)),
+            ("Unload", Role::Button, Rect::new(110, 10, 150, 30)),
+            ("Goat", Role::Text, Rect::new(10, 52, 50, 68)),
+            ("Load", Role::Button, Rect::new(60, 50, 100, 70)),
+            ("Unload", Role::Button, Rect::new(110, 50, 150, 70)),
+        ],
+    );
+    let err = err_of(kit.step(json!({"action": "click_text", "text": "Unload"})));
+    // the tool's own sentence as it always was; what the page wrote after it, between marks
+    let (said, rows) = super::testkit::quoted(err.message());
+    assert_eq!(
+        said,
+        "2 matches for 'Unload', ambiguous: 1: 'Unload'@[130, 20], 2: 'Unload'@[130, 60]. Pass nth to pick one"
+    );
+    assert_eq!(rows, "1 is near 'Wolf', 2 is near 'Goat'");
+    assert!(err.message().ends_with(">>"), "{}", err.message());
+    // and what it names is what `near` takes
+    kit.step(json!({"action": "click_text", "text": "Unload", "near": "Goat"}))
+        .unwrap();
+    assert_eq!(
+        clicks(&kit),
+        vec![(Point::new(130, 60), MouseButton::Left, 1)]
+    );
+}
+
+// Labels that already differ say enough, and a row whose only neighbour stands in the other row
+// too says nothing: a name that cannot tell the two apart is no help.
+#[test]
+fn the_row_is_named_only_where_it_tells_the_matches_apart() {
+    let kit = Kit::new();
+    app_with(
+        &kit,
+        &[
+            ("Item", Role::Text, Rect::new(10, 12, 50, 28)),
+            ("View", Role::Button, Rect::new(110, 10, 150, 30)),
+            ("Item", Role::Text, Rect::new(10, 52, 50, 68)),
+            ("View", Role::Button, Rect::new(110, 50, 150, 70)),
+        ],
+    );
+    let err = err_of(kit.step(json!({"action": "click_text", "text": "View"})));
+    assert_eq!(
+        err.message(),
+        "2 matches for 'View', ambiguous: 1: 'View'@[130, 20], 2: 'View'@[130, 60]. Pass nth to pick one"
+    );
+}
+
 // Two controls and some text: still ambiguous, but only the controls are listed (numbered as nth
 // counts them).
 #[test]
@@ -1624,6 +1686,56 @@ fn click_text_prefers_an_exact_tree_label_over_a_sentence() {
         .unwrap();
     assert_eq!(note, "clicked 'Check All' (uia) at [40, 70]");
     assert_eq!(kit.fake.ocr_calls(), 0);
+}
+
+// 2026-12-18: a model named a button after its picture ('Emoji 🚙'); the page had other cars. Each
+// guess cost 2 s and the reply named nothing it could have used.
+#[test]
+fn a_click_text_miss_names_the_closest_things_on_the_page() {
+    let kit = Kit::new();
+    app_with(
+        &kit,
+        &[
+            (
+                "Pick the emojis in order",
+                Role::Text,
+                Rect::new(10, 10, 200, 30),
+            ),
+            ("Emoji 🚕", Role::Button, Rect::new(10, 60, 70, 80)),
+            ("Emoji 🚗", Role::Button, Rect::new(80, 60, 140, 80)),
+            ("Submit order", Role::Button, Rect::new(10, 100, 90, 120)),
+        ],
+    );
+    let miss = |text: &str| {
+        err_of(kit.step(json!({"action": "click_text", "text": text})))
+            .message()
+            .to_string()
+    };
+    let emoji = miss("Emoji 🚙");
+    assert!(
+        emoji.starts_with("no text on screen matches 'Emoji 🚙'"),
+        "{emoji}"
+    );
+    // names a page chose stand between the marks of text from the screen
+    let (said, names) = super::testkit::quoted(&emoji);
+    assert!(said.ends_with("to see what is actually there."), "{emoji}");
+    assert_eq!(
+        names, "Closest names on the page: 'Emoji 🚕', 'Emoji 🚗'",
+        "{emoji}"
+    );
+    // one slip of the keys
+    let slip = super::testkit::quoted(&miss("Sumbit order")).1;
+    assert!(
+        slip.ends_with(": 'Submit order', 'Pick the emojis in order'"),
+        "{slip}"
+    );
+    // a word everything shares is no help, and nothing alike is no list
+    assert!(!miss("to").contains("Closest"), "{}", miss("to"));
+    assert!(
+        !miss("Checkout").contains("Closest"),
+        "{}",
+        miss("Checkout")
+    );
 }
 
 // Ported from test_click_text_no_match_refused.
@@ -2589,4 +2701,328 @@ fn scroll_says_when_the_amount_was_capped() {
         .step(json!({"action": "scroll", "scroll_direction": "up", "scroll_amount": 30}))
         .unwrap();
     assert_eq!(note, "scrolled up 30");
+}
+
+// 2026-12-17: a wait_for_text of 75 s (and one of 95 s) ran inside the 60 s every call gets by
+// default, ended at 60 s as "request deadline exceeded", and its line still said "within 95s".
+#[test]
+fn a_call_gets_the_time_its_waits_ask_for() {
+    let kit = Kit::new();
+    app_with(&kit, &[("Done", Role::Text, Rect::new(10, 10, 50, 30))]);
+    let before = kit.clock.now();
+    let out = kit.computer.execute(
+        &json!({"shot": false, "actions": [
+            {"action": "wait_for_text", "text": "Never", "timeout": 95}]}),
+        &kit.who,
+    );
+    assert!(out.ok, "{:?}", out.error);
+    let text = out.result.unwrap_or_default();
+    assert!(text.contains("did not appear within 95s"), "{text}");
+    assert!(!text.contains("deadline"), "{text}");
+    assert!(kit.clock.now() - before >= Duration::from_secs(95));
+}
+
+#[test]
+fn a_wait_longer_than_the_call_has_left_stops_in_time_and_says_so() {
+    let kit = Kit::new();
+    app_with(&kit, &[("Done", Role::Text, Rect::new(10, 10, 50, 30))]);
+    let before = kit.clock.now();
+    let out = kit.computer.execute(
+        &json!({"shot": false, "budget_ms": 20000, "actions": [
+            {"action": "wait_for_text", "text": "Never", "timeout": 95}]}),
+        &kit.who,
+    );
+    assert!(out.ok, "{:?}", out.error);
+    let text = out.result.unwrap_or_default();
+    assert!(
+        text.contains(
+            "did not appear within 18s (asked 95s, but this call had only that long left"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("deadline"), "{text}");
+    let took = kit.clock.now() - before;
+    assert!(
+        took >= Duration::from_secs(18) && took < Duration::from_secs(20),
+        "{took:?}"
+    );
+}
+
+#[test]
+fn two_waits_in_one_call_both_get_their_time() {
+    let kit = Kit::new();
+    app_with(&kit, &[("Done", Role::Text, Rect::new(10, 10, 50, 30))]);
+    let out = kit.computer.execute(
+        &json!({"shot": false, "actions": [
+            {"action": "wait", "duration": 40},
+            {"action": "wait_for_text", "text": "Never", "timeout": 40}]}),
+        &kit.who,
+    );
+    assert!(out.ok, "{:?}", out.error);
+    let text = out.result.unwrap_or_default();
+    assert!(text.contains("did not appear within 40s;"), "{text}");
+}
+
+/// Three buttons in a row, in the order given.
+fn row_of(f: &crate::backend::fake::FakeBackend, w: WindowRef, names: [&str; 3]) {
+    let mut root = Element::new("root", Role::Window, "App");
+    for (i, name) in names.iter().enumerate() {
+        let left = 10 + 100 * i as i32;
+        root = root.with_child(
+            Element::new(&format!("b-{name}"), Role::Button, name).at(Rect::new(
+                left,
+                10,
+                left + 80,
+                30,
+            )),
+        );
+    }
+    f.set_tree(w, root);
+}
+
+// 2026-12-18: buttons that changed places 300 ms after every press. The second click_text of the
+// call read the page before they moved and pressed after: the reply named the right button, the
+// page got the one that had taken its place.
+#[test]
+fn a_match_that_moved_after_the_page_was_read_is_pressed_where_it_is_now() {
+    let kit = Kit::new();
+    let w = app_with(&kit, &[]);
+    row_of(&kit.fake, w, ["Alpha", "Beta", "Gamma"]);
+    kit.fake
+        .set_point_hook(move |f| row_of(f, w, ["Gamma", "Alpha", "Beta"]));
+    let (note, _) = kit
+        .step(json!({"action": "click_text", "text": "Beta"}))
+        .unwrap();
+    assert_eq!(note, "clicked 'Beta' (uia) at [250, 20]");
+    assert_eq!(
+        clicks(&kit),
+        vec![(Point::new(250, 20), MouseButton::Left, 1)]
+    );
+}
+
+// The thing is gone by the time of the press: what stands in its place is not pressed for it.
+#[test]
+fn a_match_that_left_the_page_before_the_press_is_not_pressed_where_it_was() {
+    let kit = Kit::new();
+    let w = app_with(&kit, &[]);
+    row_of(&kit.fake, w, ["Alpha", "Beta", "Gamma"]);
+    kit.fake
+        .set_point_hook(move |f| row_of(f, w, ["Alpha", "Delete all", "Gamma"]));
+    let err = err_of(kit.step(json!({"action": "click_text", "text": "Beta"})));
+    assert!(
+        err.message().starts_with(
+            "'Beta' was at [150, 20] when the page was read and is not on screen any more"
+        ),
+        "{}",
+        err.message()
+    );
+    assert!(clicks(&kit).is_empty());
+}
+
+/// One button, `by` pixels further right at each of the next `more` looks at a point.
+fn sliding(f: &crate::backend::fake::FakeBackend, w: WindowRef, left: i32, by: i32, more: u32) {
+    f.set_tree(
+        w,
+        Element::new("root", Role::Window, "App").with_child(
+            Element::new("b", Role::Button, "Beta").at(Rect::new(left, 10, left + 80, 30)),
+        ),
+    );
+    if more > 0 {
+        f.set_point_hook(move |f| sliding(f, w, left + by, by, more - 1));
+    }
+}
+
+// 2026-12-18: a button that slid 10 pixels was still under the point where it had been found, so
+// the last look passed it, and the click went to where its middle had been. On a button that keeps
+// sliding that is a miss.
+#[test]
+fn a_match_that_slid_under_its_point_is_pressed_in_its_middle() {
+    let kit = Kit::new();
+    let w = app_with(&kit, &[]);
+    sliding(&kit.fake, w, 110, 10, 1);
+    let (note, _) = kit
+        .step(json!({"action": "click_text", "text": "Beta"}))
+        .unwrap();
+    assert_eq!(note, "clicked 'Beta' (uia) at [160, 20]");
+    assert_eq!(
+        clicks(&kit),
+        vec![(Point::new(160, 20), MouseButton::Left, 1)]
+    );
+}
+
+#[test]
+fn a_match_on_the_move_is_pressed_where_it_comes_to_rest() {
+    let kit = Kit::new();
+    let w = app_with(&kit, &[]);
+    sliding(&kit.fake, w, 110, 10, 3);
+    let (note, _) = kit
+        .step(json!({"action": "click_text", "text": "Beta"}))
+        .unwrap();
+    assert_eq!(note, "clicked 'Beta' (uia) at [180, 20]");
+    assert_eq!(
+        clicks(&kit),
+        vec![(Point::new(180, 20), MouseButton::Left, 1)]
+    );
+}
+
+// On the real screen a click_text on a button that moved all the time missed in every run, and the
+// reply said it had been clicked.
+#[test]
+fn a_match_that_never_rests_is_not_pressed_and_the_step_names_chase() {
+    let kit = Kit::new();
+    let w = app_with(&kit, &[]);
+    sliding(&kit.fake, w, 110, 10, 10_000);
+    let err = err_of(kit.step(json!({"action": "click_text", "text": "Beta"})));
+    let m = err.message();
+    assert!(
+        m.starts_with("'Beta' keeps moving: it was at [150, 20], then at "),
+        "{m}"
+    );
+    assert!(
+        m.ends_with(
+            "Nothing was pressed, a click would have missed it. chase presses a thing that \
+             moves: {\"action\": \"chase\", \"text\": \"Beta\"}"
+        ),
+        "{m}"
+    );
+    assert!(clicks(&kit).is_empty());
+}
+
+// What is at the point cannot always be told apart from the match (a field found by its label, a
+// drawn control with no name). Then it is pressed where it was found, as before.
+#[test]
+fn a_match_whose_point_answers_with_another_name_is_pressed_where_it_was_found() {
+    let kit = Kit::new();
+    let w = app_with(&kit, &[("Beta", Role::Button, Rect::new(110, 10, 190, 30))]);
+    // the point answers with a thing of another name that is no part of the button
+    kit.fake.set_point_hook(move |f| {
+        let root = Element::new("root", Role::Window, "App")
+            .with_child(Element::new("glass", Role::Pane, "Panel").at(Rect::new(100, 0, 200, 40)))
+            .with_child(Element::new("c0", Role::Button, "Beta").at(Rect::new(110, 10, 190, 30)));
+        f.set_tree(w, root);
+    });
+    kit.step(json!({"action": "click_text", "text": "Beta"}))
+        .unwrap();
+    assert_eq!(
+        clicks(&kit),
+        vec![(Point::new(150, 20), MouseButton::Left, 1)]
+    );
+}
+
+// 2026-12-18: a browser's own small menu, a window of its own, lay over a button of the page. The
+// click for the button pressed "Search" in the menu and a search opened in a new window.
+#[test]
+fn a_match_under_another_window_that_shows_something_else_is_not_pressed() {
+    let kit = Kit::new();
+    let w = app_with(&kit, &[("Beta", Role::Button, Rect::new(110, 10, 190, 30))]);
+    let bubble = kit.window("", "app.exe", 7, Rect::new(100, 0, 200, 40));
+    kit.fake.set_foreground(Some(w));
+    kit.fake.set_window_at_point(Some(bubble));
+    kit.fake.set_point_hook(move |f| {
+        let root = Element::new("root", Role::Window, "App")
+            .with_child(Element::new("m", Role::Button, "Search").at(Rect::new(100, 0, 200, 40)))
+            .with_child(Element::new("c0", Role::Button, "Beta").at(Rect::new(110, 10, 190, 30)));
+        f.set_tree(w, root);
+    });
+    let err = err_of(kit.step(json!({"action": "click_text", "text": "Beta"})));
+    let m = err.message();
+    assert!(
+        m.starts_with(
+            "'Beta' at [150, 20] is covered: another window lies on top of it there. Nothing was \
+             pressed"
+        ) && m.contains("then click again. It shows:\n<<screen ")
+            && m.contains("\nSearch\n<<end "),
+        "{m}"
+    );
+    assert!(clicks(&kit).is_empty());
+}
+
+// 2026-12-18: every row of a table had an Edit and a Delete button in one cell, and the cell's own
+// name was "Edit Delete". `near` took the cell (its middle was a pixel closer to the row's line) and
+// pressed its middle: Delete.
+#[test]
+fn near_picks_the_button_and_not_the_cell_that_holds_it() {
+    let kit = Kit::new();
+    app_with(
+        &kit,
+        &[
+            ("Amber Falcon", Role::Text, Rect::new(10, 12, 90, 28)),
+            ("Edit Delete", Role::Text, Rect::new(100, 9, 220, 29)),
+            ("Edit", Role::Button, Rect::new(104, 11, 150, 31)),
+            ("Delete", Role::Button, Rect::new(158, 11, 216, 31)),
+            ("Brisk Harbor", Role::Text, Rect::new(10, 52, 90, 68)),
+            ("Edit Delete", Role::Text, Rect::new(100, 49, 220, 69)),
+            ("Edit", Role::Button, Rect::new(104, 51, 150, 71)),
+            ("Delete", Role::Button, Rect::new(158, 51, 216, 71)),
+        ],
+    );
+    let (note, _) = kit
+        .step(json!({"action": "click_text", "text": "Edit", "near": "Brisk Harbor"}))
+        .unwrap();
+    assert_eq!(
+        note,
+        "clicked \"Edit near 'Brisk Harbor'\" (uia) at [127, 61]"
+    );
+    assert_eq!(
+        clicks(&kit),
+        vec![(Point::new(127, 61), MouseButton::Left, 1)]
+    );
+}
+
+/// A browser window with a box of the browser's own up, or with a page that holds the same two
+/// buttons. Returns how long the press on "OK" took on the clock, and how long before it the tool
+/// had last sent input.
+fn press_ok_right_after_a_key(app: &str, page: bool) -> (Duration, Duration) {
+    let kit = Kit::new();
+    let w = kit.front("Shop", app, 11);
+    let says = Element::new("t0", Role::Text, "shop.example says").at(Rect::new(100, 20, 220, 36));
+    let ok = Element::new("b0", Role::Button, "OK").at(Rect::new(100, 60, 150, 84));
+    let cancel = Element::new("b1", Role::Button, "Cancel").at(Rect::new(160, 60, 220, 84));
+    let root = Element::new("root", Role::Window, "Shop");
+    kit.fake.set_tree(
+        w,
+        if page {
+            root.with_child(
+                Element::new("d0", Role::Document, "Shop")
+                    .at(Rect::new(10, 10, 300, 170))
+                    .with_child(says)
+                    .with_child(ok)
+                    .with_child(cancel),
+            )
+        } else {
+            root.with_child(says).with_child(ok).with_child(cancel)
+        },
+    );
+    // the input that brought the box up
+    kit.step(json!({"action": "key", "text": "f6"})).unwrap();
+    let since = kit.computer.human.since_ours(&*kit.clock).unwrap();
+    let before = kit.clock.now();
+    kit.step(json!({"action": "click_text", "text": "OK"}))
+        .unwrap();
+    assert_eq!(
+        clicks(&kit),
+        vec![(Point::new(125, 72), MouseButton::Left, 1)]
+    );
+    (kit.clock.now() - before, since)
+}
+
+// 2026-12-18: a page asked "Proceed?" in the browser's own box, and "OK" pressed 150 ms after the
+// press that had opened it did nothing, every run: a browser drops presses on its own boxes for
+// their first half second.
+#[test]
+fn a_press_on_a_browsers_own_box_waits_until_the_box_takes_presses() {
+    let (took, since) = press_ok_right_after_a_key("msedge.exe", false);
+    assert!(since < Duration::from_millis(650), "{since:?}");
+    assert!(took >= Duration::from_millis(650) - since, "{took:?}");
+}
+
+#[test]
+fn a_button_of_a_page_or_of_another_app_is_pressed_with_no_such_wait() {
+    for (app, page) in [("msedge.exe", true), ("app.exe", false)] {
+        let (took, since) = press_ok_right_after_a_key(app, page);
+        assert!(
+            took < Duration::from_millis(650) - since,
+            "{app}: {took:?} after {since:?}"
+        );
+    }
 }

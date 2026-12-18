@@ -161,13 +161,11 @@ impl CallOpts {
             // 2026-10-30: a lone `wait` that names a duration gets the time to wait it (a 60 s wait
             // under the 60 s default budget could never finish).
             None => {
-                let wait_s = (args.get("action").and_then(Value::as_str) == Some("wait"))
-                    .then(|| args.get("duration").and_then(Value::as_f64))
-                    .flatten()
-                    .unwrap_or(0.0);
-                // a loop gets its own time too, and room for the steps around it
-                let loops = super::reflex::loop_seconds(args);
-                let need = (wait_s.clamp(0.0, 115.0) + 5.0).max(loops + 10.0);
+                // every wait, loop and chase in the call gets its own time, and room for the steps
+                // around it; a wait alone needs less room
+                let asked = super::reflex::asked_seconds(args);
+                let alone = args.get("action").and_then(Value::as_str) == Some("wait");
+                let need = asked + if alone { 5.0 } else { 10.0 };
                 ((need * 1000.0) as u64).clamp(60_000, 120_000)
             }
             Some(v) => v
@@ -208,6 +206,8 @@ impl CallOpts {
             input_follows: Default::default(),
             types_next: Default::default(),
             acted: Default::default(),
+            front_at_start: Default::default(),
+            no_page_seen: Default::default(),
             uia_only: Default::default(),
             copied_text: Default::default(),
             text_before: Default::default(),
@@ -247,6 +247,8 @@ impl CallOpts {
             input_follows: Default::default(),
             types_next: Default::default(),
             acted: Default::default(),
+            front_at_start: Default::default(),
+            no_page_seen: Default::default(),
             uia_only: Default::default(),
             copied_text: Default::default(),
             text_before: Default::default(),
@@ -308,6 +310,8 @@ const SCREEN_TEXT_ACTIONS: &[&str] = &[
     "recipe",
     "loop",
     "if",
+    // its reply ends with the page's last answer to a press
+    "chase",
 ];
 
 /// Does the reply to `args` carry text taken from the screen? A call that runs one of
@@ -327,6 +331,7 @@ pub(crate) fn quotes_screen(args: &Value, text: &str) -> bool {
     });
     reads
         || text.contains("new text: ")
+        || text.contains(ANOTHER_IN_FRONT)
         || text.contains("dialog")
         || text.contains(PAGE_LISTING_HEAD)
 }
@@ -607,7 +612,7 @@ impl Ctx<'_> {
                 let wins = refs.list(true).ok()?;
                 refs.resolve_in(Some(spec), Some(&wins)).ok()?
             }
-            None => self.fg_root()?,
+            None => self.read_root()?,
         };
         if self.check_not_protected(window).is_err() || self.check_allowed(window).is_err() {
             return None;
@@ -636,6 +641,11 @@ impl Ctx<'_> {
     /// (6 of 12 benchmark tasks ended with a zoom or read_text only for that). At most
     /// [`NEW_TEXT_LINES`] lines and about [`NEW_TEXT_CHARS`] characters; the longest lines are cut in
     /// the middle first, and what was dropped is counted.
+    ///
+    /// When no line is new the report says so in one line (`new text: none`), with the number of
+    /// lines that went away. 2026-12-17: four clicks that changed nothing came back with no word
+    /// about the page, which read the same as a report that could not be made, and the model
+    /// went on as if the clicks had counted.
     fn changed_lines(&self, window: crate::backend::WindowRef, before: &[String]) -> Vec<String> {
         let t0 = std::time::Instant::now();
         let Some(after) = self.static_text_elems(window) else {
@@ -645,6 +655,15 @@ impl Ctx<'_> {
         for l in before {
             *old.entry(l.clone()).or_default() += 1;
         }
+        let gone = {
+            let mut left = old.clone();
+            for e in &after {
+                if let Some(n) = left.get_mut(&Self::static_line_of(e)) {
+                    *n = n.saturating_sub(1);
+                }
+            }
+            left.values().sum::<usize>()
+        };
         let fresh: Vec<crate::backend::Element> = after
             .into_iter()
             .filter(|e| match old.get_mut(&Self::static_line_of(e)) {
@@ -673,11 +692,38 @@ impl Ctx<'_> {
             std::time::Duration::ZERO,
         );
         crate::prof::step_done("(new text: after)".into(), t0.elapsed());
+        if new.is_empty() {
+            // The step may have brought up a window of another program (a print box, a browser):
+            // nothing new in the window it left is then no sign that nothing happened.
+            let came = self.fg_root().filter(|f| {
+                *f != window
+                    && !self.same_program(*f, window)
+                    && self.o.front_at_start.get().is_some_and(|s| *s != Some(*f))
+            });
+            if let Some(front) = came {
+                let title = self
+                    .info(front)
+                    .filter(|_| {
+                        self.text_allowed(front)
+                            && self.check_allowed(front).is_ok()
+                            && self.check_not_protected(front).is_ok()
+                    })
+                    .map(|i| format!(": {}", crate::textutil::py_repr(&i.title)))
+                    .unwrap_or_default();
+                return vec![format!("{ANOTHER_IN_FRONT}{title}")];
+            }
+            return vec![match gone {
+                0 => NO_NEW_TEXT.to_string(),
+                1 => format!("{NO_NEW_TEXT} (1 line went away)"),
+                n => format!("{NO_NEW_TEXT} ({n} lines went away)"),
+            }];
+        }
         new_text_notes(&new)
     }
 
     fn run_steps(&self, args: &Args) -> StepResult<ManyResult> {
         let start = self.clock().now();
+        let _ = self.o.front_at_start.set(self.fg_root());
         // the live view watches this call's part of the screen until the call is over, however it ends
         struct Running<'a>(&'a Ctx<'a>);
         impl Drop for Running<'_> {
@@ -740,6 +786,10 @@ impl Ctx<'_> {
             }
             if let Some(m) = step.as_object().filter(|m| super::chase::is_chase(m)) {
                 super::chase::check(m, own_args)
+                    .map_err(|e| StepError::value(format!("step {}: {e}", index + 1)))?;
+            }
+            if let Some(m) = step.as_object().filter(|m| super::follow::is_follow(m)) {
+                super::follow::check(m, own_args)
                     .map_err(|e| StepError::value(format!("step {}: {e}", index + 1)))?;
             }
         }
@@ -1261,7 +1311,7 @@ impl Ctx<'_> {
                         .take()
                         .map(|(w, before)| self.changed_lines(w, &before))
                         .unwrap_or_default();
-                    saw_new |= !changed.is_empty();
+                    saw_new |= has_new_text(&changed);
                     if want_shot && shots.len() < max_images {
                         let final_frame = match settled.full() {
                             Some(image) => image,
@@ -1308,7 +1358,7 @@ impl Ctx<'_> {
             && let Some((w, before)) = text_watch.take()
         {
             let changed = self.changed_lines(w, &before);
-            saw_new |= !changed.is_empty();
+            saw_new |= has_new_text(&changed);
             notes.extend(changed);
         }
         // round 1f (A): the call ended on a click whose page text has not changed yet: remember it,
@@ -1967,6 +2017,18 @@ impl Computer {
 const NEW_TEXT_BEFORE_CAP: std::time::Duration = std::time::Duration::from_millis(350);
 /// Most lines and characters a "new text" report holds.
 const NEW_TEXT_LINES: usize = 8;
+/// The report of a call after which no line of the page's text was new. It must not start the way a
+/// line of page text is reported (`new text: `): a page that printed "none of ..." would then read
+/// as this line, and its words would leave without the marks around text from the screen.
+pub(crate) const NO_NEW_TEXT: &str = "no new text";
+
+/// The report of a call after which a window of another program is in front. A title may follow.
+pub(crate) const ANOTHER_IN_FRONT: &str = "another window is in front now";
+
+/// Does a "new text" report hold a line that is new? The line that says none is, is not one.
+fn has_new_text(report: &[String]) -> bool {
+    report.iter().any(|l| !l.starts_with(NO_NEW_TEXT))
+}
 const NEW_TEXT_CHARS: usize = 400;
 
 /// After a call that only hovered one spot and opened something there.
@@ -2212,7 +2274,7 @@ fn hash_lines(lines: &[String]) -> u64 {
 impl Ctx<'_> {
     /// The front window and a hash of its text lines (the same lines the "new text" report reads).
     fn text_sig(&self) -> Option<(crate::backend::WindowRef, u64)> {
-        let w = self.fg_root()?;
+        let w = self.read_root()?;
         let lines: Vec<String> = self
             .static_text_elems(w)?
             .iter()
