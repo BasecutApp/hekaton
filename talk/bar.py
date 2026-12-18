@@ -139,6 +139,7 @@ class Bar:
     def move(self, x, y): self.scene.home = (x, y); self.low.setGeometry(*map(int, self.strip())); self.touch.fit(); self.file and self.note(self.now(), "home", [x, y])
     def run(self): self.q.exec()
     def put(self, kind, value):
+        if self.asleep and kind == "loud": return  # a level meter nobody sees: neither kept nor a reason to wake
         self.events.put((kind, value))
         if self.asleep: self.waker.ring.emit()
     def wake(self):
