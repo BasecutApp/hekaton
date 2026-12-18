@@ -162,4 +162,15 @@ import talk as T
 assert all(T.TERMS.match(x) for x in ("The second this says click,", "Okay, as soon as it opens", "When it is done,", "and if it fails")) and not any(T.TERMS.match(x) for x in ("Plan my weekend in Chicago.", "Open the second file", "Iffy", "Oh, actually, wait", "The weather"))
 import bridge
 assert bridge.unquote({"action": "loop", "when": '{"text":"Go"}', "until": "Done", "steps": '[{"action":"if","when":"{\\"text\\":\\"a\\"}","steps":[]}]'}) == {"action": "loop", "when": {"text": "Go"}, "until": "Done", "steps": [{"action": "if", "when": {"text": "a"}, "steps": []}]}
+# the model's sentence on what it is doing is the bar's line, and each step goes under it until the next sentence or the answer
+class Shown:
+    def __init__(s): s.got = []
+    def put(s, kind, v): s.got.append((kind, v))
+app = new(); app.bar = Shown(); cap = lambda: [v for k, v in app.bar.got if k == "caption"][-1]
+app.show("acts", [{"action": "left_click"}]); assert cap() == ("Clicking", ""), cap()
+app.show("doing", "Killing the Cultist first, it attacks next turn"); assert cap()[0] == "Killing the Cultist first, it attacks next turn"
+app.show("acts", [{"action": "click_text", "text": "Strike"}]); assert cap() == ("Killing the Cultist first, it attacks next turn", "Clicking Strike"), cap()
+app.show("acts", [{"action": "click_text", "text": "End turn", "doing": "Ending the turn, nothing else is playable"}]); assert cap() == ("Ending the turn, nothing else is playable", "Clicking End turn"), cap()
+app.show("says", "Done, the Cultist is down."); app.show("acts", [{"action": "key", "text": "e"}]); assert cap() == ("Pressing e", ""), "a finished answer clears the sentence"
+app.over = True
 print("all parts pass")

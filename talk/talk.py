@@ -37,6 +37,11 @@ def plain(steps):
     return VERB.get(a, a.replace("_", " ").capitalize()) + (f" {t}" if t else "")
 
 
+def doing_of(steps):
+    """The model's one sentence on what this step is for, when it gave one on a step ("doing")."""
+    return next((str(s["doing"]).strip() for s in steps if isinstance(s, dict) and s.get("doing")), "")
+
+
 def brief(text, most=26):
     """What fits on the bar: whole sentences from the start, as many as fit."""
     w = text.split(); s = " ".join(w[:most]); end = max(s.rfind(c) for c in ".!?"); return s if len(w) <= most else s[:end + 1] if end > 20 else s + "..."
@@ -189,7 +194,7 @@ class App:
                     except OSError: pass
                     finally: me and app.crew.turns.give(me); app.put("hand", {"name": q["turn"], "acting": False})
                 else: self.wfile.write((json.dumps(app.asked(q)) + "\n").encode())
-        self.acts = self.marked = self.jobs = 0; self.acted = self.over = False; threading.Thread(target=self.beat, daemon=True).start(); self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Asked); self.server.daemon_threads = True; threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.doing = ""; self.acts = self.marked = self.jobs = 0; self.acted = self.over = False; threading.Thread(target=self.beat, daemon=True).start(); self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Asked); self.server.daemon_threads = True; threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     live = property(lambda s: bool(s.brain and s.brain.live))
     working = property(lambda s: bool(s.brain and s.brain.busy) or s.crew.busy)
@@ -216,11 +221,13 @@ class App:
         b = self.bar
         if not b: return
         if kind == "loud": return b.put("loud", v)
-        if kind in ("partial", "heard"): self.words = v; b.put("caption", (v, self.sub(), True)); b.put("state", "listening")
-        elif kind == "acts": b.put("state", "working"); v[0].get("action") == "hands" or self.crew.busy or b.put("caption", (plain(v), ""))
+        if kind in ("partial", "heard"): self.words = v; self.doing = "" if kind == "heard" else self.doing; b.put("caption", (v, self.sub(), True)); b.put("state", "listening")
+        elif kind == "doing": self.doing = brief(v, 14); b.put("state", "working"); self.crew.busy or b.put("caption", (self.doing, ""))
+        elif kind == "acts":  # the model's sentence stays as the line while the steps under it change
+            self.doing = brief(doing_of(v), 14) or self.doing; b.put("state", "working"); v[0].get("action") == "hands" or self.crew.busy or b.put("caption", (self.doing, plain(v)) if self.doing else (plain(v), ""))
         elif kind == "writing": b.put("caption", (f"Writing it, {v} lines so far", ""))
         elif kind == "says" and self.crew.busy and len(v.split()) > 14: return  # chatter about the hands, which speak for themselves
-        elif kind == "says": b.put("caption", (brief(v), "")); self.words = ""
+        elif kind == "says": b.put("caption", (brief(v), "")); self.words = self.doing = ""
         elif kind in ("note", "gone"): b.put("caption", (v, ""))
         self.mood()
 
