@@ -59,6 +59,9 @@ struct Game {
     dialog: Option<(u32, WindowRef)>,
     /// Space does nothing to it.
     deaf: bool,
+    /// A small window over the game that takes the keys until Escape closes it (2026-12-18: the
+    /// bar a browser shows over selected text).
+    bar: Option<WindowRef>,
     /// Where the glass showed it last.
     drawn: (i32, i32),
     /// A button that cannot be undone comes up at this time, in its way.
@@ -207,8 +210,16 @@ fn start(game: Game) -> (Kit, Arc<Mutex<Game>>, WindowRef) {
         }
     });
     let clock = kit.clock.clone();
-    kit.fake.set_chord_hook(move |_, keys| {
+    kit.fake.set_chord_hook(move |f, keys| {
         let mut g = c.lock().unwrap();
+        if keys == [Key::Escape]
+            && let Some(bar) = g.bar.take()
+        {
+            f.close_window(bar);
+        }
+        if g.bar.is_some() {
+            return;
+        }
         if keys == [Key::Space] && g.twin && !g.focused {
             g.twin_presses += 1;
         }
@@ -356,6 +367,28 @@ fn a_button_that_takes_the_keyboard_is_pressed_with_it_and_the_reply_says_so() {
     let done = (g.lock().unwrap().hits, clicks(&kit).len());
     assert_eq!(done, (6, 0), "{}", note(&r));
     assert!(note(&r).contains("with the keyboard"), "{}", note(&r));
+}
+
+#[test]
+fn a_small_window_that_takes_the_keys_is_closed_before_the_keyboard_presses() {
+    let (kit, g, w) = start(Game {
+        button: true,
+        ..moving((500, 300))
+    });
+    let bar = kit.window("", "game.exe", 11, Rect::new(300, 5, 356, 141));
+    kit.fake.update_window(bar, |i| i.owner = Some(w));
+    kit.fake.set_foreground(Some(w));
+    g.lock().unwrap().bar = Some(bar);
+    let r = kit.run(chase(&g, json!({"repeat": 3}))).unwrap();
+    assert!(r.failure.is_none(), "{}", note(&r));
+    let done = (g.lock().unwrap().hits, clicks(&kit).len());
+    assert_eq!(done, (3, 0), "{}", note(&r));
+    assert!(
+        note(&r).contains("Escape closed a small window"),
+        "{}",
+        note(&r)
+    );
+    assert!(g.lock().unwrap().bar.is_none());
 }
 
 #[test]

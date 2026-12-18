@@ -1318,6 +1318,16 @@ impl Backend for FakeBackend {
         Ok(chain)
     }
 
+    fn owned_windows(&self, window: WindowRef) -> BackendResult<Vec<(WindowRef, Rect)>> {
+        Ok(self
+            .st()
+            .windows
+            .iter()
+            .filter(|w| w.owner == Some(window) && !w.minimized && !w.hidden)
+            .map(|w| (w.window, w.rect))
+            .collect())
+    }
+
     fn hosted_app(&self, window: WindowRef) -> BackendResult<Option<String>> {
         Ok(self.st().hosted.get(&window).cloned())
     }

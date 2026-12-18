@@ -224,6 +224,15 @@ pub trait Backend: Send + Sync {
     /// Replaces `computer.py:_owner_chain` (`GW_OWNER` walk plus `GA_ROOTOWNER`).
     fn owner_chain(&self, window: WindowRef) -> BackendResult<Vec<WindowRef>>;
 
+    /// The visible top-level windows `window` owns, topmost first, with where each is drawn: a
+    /// browser's own small windows over its page (the bar it shows over selected text, the open list
+    /// of a drop-down). They have no title, so [`Self::list_windows`] leaves them out. Empty where
+    /// the platform cannot tell.
+    fn owned_windows(&self, window: WindowRef) -> BackendResult<Vec<(WindowRef, Rect)>> {
+        let _ = window;
+        Ok(Vec::new())
+    }
+
     /// For a window that is only a frame around another app's content, the name of that app
     /// (Windows: the process inside an ApplicationFrameHost). `None` for an ordinary window.
     ///

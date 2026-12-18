@@ -1652,28 +1652,40 @@ impl Ctx<'_> {
         let (Some(w), Ok(Some(top))) = (self.read_root(), self.be().window_at_point(p)) else {
             return Ok(());
         };
-        // 2026-12-18: an open drop-down list is a small window of its own, on top of the page. Its
-        // options were refused as covered. What lies on top is the thing itself there.
-        if self.root_of(top) == self.root_of(w) || self.match_at_point(c).is_some_and(|a| a.found) {
+        if self.root_of(top) == self.root_of(w) {
             return Ok(());
         }
-        let shows = self
+        // Refused only when the window on top shows something else there, by name: a browser's
+        // bar of buttons over selected text answers "Search". 2026-12-18: an open drop-down list
+        // is a small window of its own over the page, and the point of its option answered with
+        // no name at all. A press that cannot be told apart goes ahead, as before this check.
+        let own = c.label.split(" near '").next().unwrap_or(&c.label);
+        let want = super::find::words_of(own);
+        let Some(name) = self
             .be()
             .element_at(p, 0, secs(0.25))
             .ok()
             .flatten()
             .map(|hit| hit.element.name.trim().to_string())
             .filter(|n| !n.is_empty())
-            // a page wrote it: between the screen marks, like any other text of a page
-            .map(|n| format!(". It shows:\n{}", crate::redact::screen_quote(&n)))
-            .unwrap_or_default();
-        let own = c.label.split(" near '").next().unwrap_or(&c.label);
+        else {
+            return Ok(());
+        };
+        let there = super::find::words_of(&name);
+        if self.match_at_point(c).is_some_and(|a| a.found)
+            || there.contains(&want)
+            || want.contains(&there)
+        {
+            return Ok(());
+        }
         Err(StepError::target(format!(
             "{} at {} is covered: another window lies on top of it there. Nothing was pressed, \
              the click would have gone to that window. Close what covers it first (the escape \
-             key closes most menus and bubbles), then click again{shows}",
+             key closes most menus and bubbles), then click again. It shows:\n{}",
             py_repr(own),
             self.pt(c.x, c.y),
+            // a page wrote it: between the screen marks, like any other text of a page
+            crate::redact::screen_quote(&name),
         )))
     }
 

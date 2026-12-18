@@ -159,7 +159,17 @@ impl Ctx<'_> {
                 .window_at_point(p)
                 .ok()
                 .flatten()
-                .is_some_and(|above| self.root_of(above) != root)
+                .is_some_and(|above| {
+                    // 2026-12-18: a browser's own small windows (the bar it shows over selected text,
+                    // the open list of a drop-down) are owned by the window they lie on. One that
+                    // lay on a probe point turned the next picture into the full screen, and every
+                    // coordinate a model had read off the window picture with it.
+                    self.root_of(above) != root
+                        && !self
+                            .be()
+                            .owner_chain(above)
+                            .is_ok_and(|chain| chain.contains(&root) || chain.contains(&window))
+                })
         })
     }
 

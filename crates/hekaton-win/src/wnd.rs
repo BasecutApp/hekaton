@@ -451,6 +451,27 @@ pub(crate) fn root_window(window: WindowRef) -> BackendResult<WindowRef> {
     })
 }
 
+/// Visible top-level windows that `window` owns, topmost first, with their rectangles
+/// (`Backend::owned_windows`). 2026-12-18: Edge's bar over selected text is one
+/// (`Chrome_WidgetWin_2`, no title, a tool window that never takes the focus).
+pub(crate) fn owned_windows(window: WindowRef) -> BackendResult<Vec<(WindowRef, Rect)>> {
+    let owner = hwnd_of(window);
+    if !is_window(owner) {
+        return Err(BackendError::WindowGone);
+    }
+    Ok(top_level()
+        .into_iter()
+        .filter(|&h| h != owner && is_visible(h) && !is_cloaked(h))
+        // SAFETY: plain query; a window with no owner returns an error.
+        .filter(|&h| unsafe { GetWindow(h, GW_OWNER) }.is_ok_and(|o| o == owner))
+        .filter_map(|h| {
+            rect_of(h)
+                .filter(|r| !r.is_empty())
+                .map(|r| (window_ref(h), r))
+        })
+        .collect())
+}
+
 /// Owners above a window, nearest first (Python `_owner_chain`).
 pub(crate) fn owner_chain(window: WindowRef) -> BackendResult<Vec<WindowRef>> {
     let hwnd = hwnd_of(window);

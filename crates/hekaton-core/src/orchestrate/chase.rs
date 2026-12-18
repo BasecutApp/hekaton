@@ -166,6 +166,8 @@ struct Tally {
     ahead: usize,
     /// What the look under the aimed point cost last time: the press goes out that much later.
     asked_s: f64,
+    /// Escape closed a small window the program had open, which took the keys.
+    closed_bar: bool,
 }
 
 /// Everything one chase keeps between two looks.
@@ -359,6 +361,12 @@ impl Ctx<'_> {
         }
         if !tally.said.is_empty() {
             out.push_str(&format!("; last answer: {}", tally.said));
+        }
+        if tally.closed_bar {
+            out.push_str(
+                "; before the keyboard, Escape closed a small window the program had open (such \
+                 as a browser's bar over selected text), which takes the keys",
+            );
         }
         out.push_str(&format!("; stopped: {why}"));
         if tally.sent == 0 {
@@ -720,6 +728,46 @@ impl Ctx<'_> {
             .find(|e| e.enabled && pressable(&e.role))
     }
 
+    /// 2026-12-18, on screen: Edge's bar over selected text, a small window without a title that
+    /// the browser window owns, stays open until something closes it, and while it is open Space
+    /// on a focused button presses nothing. 0 of 4 chases were answered with it open, 4 of 4 with
+    /// Escape first. (A click into a field closes it by itself: typing after it was 8 of 8.) Before
+    /// the keyboard presses a control, Escape closes such a window when one is open and the
+    /// control is not inside it. True when it did.
+    fn close_bar_taking_keys(&self, control: &Element) -> StepResult<bool> {
+        let Ok(win) = self.be().element_window(&control.id) else {
+            return Ok(false);
+        };
+        let root = self.root_of(win);
+        let at = control.rect.map(|r| r.center());
+        let open = || {
+            self.be()
+                .owned_windows(root)
+                .unwrap_or_default()
+                .into_iter()
+                .any(|(w, r)| {
+                    at.is_none_or(|p| !r.contains(p))
+                        // a dialog has a title, and Escape would cancel it
+                        && self
+                            .be()
+                            .window_info(w)
+                            .is_ok_and(|i| i.title.trim().is_empty())
+                })
+        };
+        if !open() {
+            return Ok(false);
+        }
+        self.be()
+            .key_chord(&[Key::Escape], 1, &|| self.keyboard_guard())
+            .map_err(StepError::from)?;
+        self.mark_ours();
+        let end = self.now() + 0.3;
+        while open() && self.now() < end {
+            self.sleep_checked(0.02)?;
+        }
+        Ok(true)
+    }
+
     /// Press a control with the keyboard for as long as the chase goes: it takes the focus, then
     /// Space (Enter for a link) presses it wherever it is. `None` when that is not how it works, and
     /// the mouse has to do it; else why the chase is over.
@@ -732,6 +780,7 @@ impl Ctx<'_> {
         if let Some(word) = must_not(&control.name) {
             return Err(refusal(&control.name, word));
         }
+        tally.closed_bar |= self.close_bar_taking_keys(control)?;
         // the thing itself, not another one of the same name. Where a program gives it another id
         // each time it is asked, the place decides.
         let on = |e: &Element| {

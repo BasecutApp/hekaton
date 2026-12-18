@@ -2964,6 +2964,33 @@ fn a_match_in_a_small_window_on_top_is_pressed() {
     assert_eq!(clicks(&kit)[0].0, Point::new(150, 20));
 }
 
+// 2026-12-18, on screen: the open list of a drop-down answered for its option's point with no name
+// at all, and the option was refused as covered.
+#[test]
+fn a_match_under_a_small_window_that_names_nothing_there_is_pressed() {
+    let kit = Kit::new();
+    let w = app_with(
+        &kit,
+        &[("Quarry", Role::ListItem, Rect::new(110, 10, 190, 30))],
+    );
+    let list = kit.window("", "app.exe", 7, Rect::new(100, 0, 260, 40));
+    kit.fake.set_foreground(Some(w));
+    kit.fake.set_window_at_point(Some(list));
+    kit.fake.set_point_hook(move |f| {
+        let root = Element::new("root", Role::Window, "App")
+            .with_child(Element::new("m", Role::Pane, "").at(Rect::new(100, 0, 260, 40)))
+            .with_child(
+                Element::new("c0", Role::ListItem, "Quarry").at(Rect::new(110, 10, 190, 30)),
+            );
+        f.set_tree(w, root);
+    });
+    let (note, _) = kit
+        .step(json!({"action": "click_text", "text": "Quarry"}))
+        .unwrap();
+    assert_eq!(note, "clicked 'Quarry' (uia) at [150, 20]");
+    assert_eq!(clicks(&kit).len(), 1);
+}
+
 // 2026-12-18: every row of a table had an Edit and a Delete button in one cell, and the cell's own
 // name was "Edit Delete". `near` took the cell (its middle was a pixel closer to the row's line) and
 // pressed its middle: Delete.

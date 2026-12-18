@@ -263,6 +263,24 @@ fn a_covered_window_is_not_raised_for_the_picture_and_the_full_screen_stays() {
     assert!(kit.fake.window_ops().is_empty());
 }
 
+// 2026-12-18: the bar a browser shows over selected text is a small window the browser window
+// owns. Where it lay on one of the points looked at, the next picture was the full screen.
+#[test]
+fn a_small_window_the_window_owns_does_not_turn_the_picture_to_the_full_screen() {
+    let (kit, page) = lone_edge();
+    let rect = kit.fake.window_info(page).unwrap().rect;
+    let c = rect.center();
+    let bar = kit.window(
+        "",
+        "msedge.exe",
+        7,
+        Rect::new(c.x - 20, c.y - 60, c.x + 20, c.y + 60),
+    );
+    kit.fake.update_window(bar, |i| i.owner = Some(page));
+    let out = shot(&kit, json!({}));
+    assert!(out.text.contains("window \""), "{}", out.text);
+}
+
 #[test]
 fn a_minimized_window_is_not_restored_for_the_picture() {
     let (kit, page) = lone_edge();
