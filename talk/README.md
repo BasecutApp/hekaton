@@ -31,7 +31,7 @@ With several windows at work, what you say goes to all of them. "Make it Denver"
 
 Shift+Esc stops it too. It also waits while you use the mouse or keyboard yourself.
 
-Hidden, Talk keeps running but only listens for "hey Hekaton", with a tiny speech reader on the processor, and gives back the memory of its bigger reader (on the graphics card too). Nothing you say while it is hidden reaches the model, except a lone "stop". It also hides itself after 5 quiet minutes. It wakes only on a greeting and its name at the start of a sentence: "Hekaton" in the middle of a sentence does not wake it. To turn the wake word off, set `"wake": false` in `%LOCALAPPDATA%\hekaton-talk\settings.json`.
+Hidden, Talk keeps running but only listens for "hey Hekaton", with a tiny speech reader on the processor, and gives back the memory of its bigger reader (on the graphics card too). Nothing you say while it is hidden reaches the model, except a lone "stop". It also hides itself after 5 quiet minutes. It wakes only on a greeting and its name at the start of a sentence: "Hekaton" in the middle of a sentence does not wake it. To turn the wake word off, set `"wake": false` in `%LOCALAPPDATA%\hekaton-talk\settings.json`. Opened by Hekaton's ear (`ear\Start-Ear.cmd`), Talk closes instead of hiding, so nothing of it stays in memory, and the ear listens for "hey Hekaton" to open it again.
 
 ## What it may touch
 

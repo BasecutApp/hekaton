@@ -342,6 +342,7 @@ class App:
     def sleep(self, why):
         """Back to listening for its name only: the bar hides and the big speech reader gives its memory back."""
         if self.asleep: return
+        if getattr(self.a, "from_ear", False): self.log("note", f"closing ({why}): the ear listens for hey Hekaton"); self.asleep = self.muted = True; return self.quit()
         self.asleep = self.muted = True; self.bar and self.bar.put("shown", False); self.log("note", f"asleep ({why}): say hey Hekaton")
         if getattr(self, "hear", None): self.hear.close()
         wake.trim()
@@ -375,6 +376,7 @@ class App:
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--apps", help="programs it may touch, for example msedge.exe,spotify.exe; empty means any"); p.add_argument("--brain", choices=[*brains.MODELS, "local"]); p.add_argument("--local-url", dest="local_url"); p.add_argument("--instructions", help="what it should always know or do")
+    p.add_argument("--from-ear", action="store_true", help="opened by Hekaton's ear: close, rather than hide, when sent away or quiet"); p.add_argument("--say", help="the first request, said before Talk opened")
     p.add_argument("--mic"); p.add_argument("--ear", choices=["auto", "gpu", "cpu"], help="where speech is read"); p.add_argument("--pause", type=float, default=1.6, help="seconds of silence that mean you are done (0.7 after words like 'save it')")
     p.add_argument("--mode", default="live", choices=["live", "wait"], help="wait: start only when you have finished"); p.add_argument("--no-bar", action="store_true"); p.add_argument("--film", action="store_true", help="let screen recordings show the bar and the marks")
     t = p.add_argument_group("for tests"); t.add_argument("--wav"); t.add_argument("--scene"); t.add_argument("--at", help="x,y,scale of the bar"); t.add_argument("--browser", help="program and options the hands open pages with, split by |"); t.add_argument("--record", help="write what the bar shows to this file, for replay.py"); t.add_argument("--hands"); t.add_argument("--work", default=str(HOME / "work")); t.add_argument("--hold", type=float, default=0); t.add_argument("--hold-for", dest="hold_for", type=float, default=3); t.add_argument("--fresh", action="store_true", help="ignore and do not change saved settings"); t.add_argument("--no-mic", action="store_true")
@@ -387,6 +389,7 @@ def main():
         app.bar = Bar(app, a.film, a.at and [float(v) for v in a.at.split(",")], a.record); name = hotkey(app.toggle); log("note", f"bar open, key: {name}")
     def work():
         app.begin()
+        if a.say: app.show("heard", a.say); app.said(a.say)
         if a.no_mic: return
         app.hear = Ear(app.cfg["ear"], app.show); app.show("note", f"Listening. {name} hides me." if name else "Listening"); listen(a, app, app.show, lambda x: wake.rest(app.hear(x))); time.sleep(a.hold); app.quit()
     th = threading.Thread(target=work, daemon=True); th.start()
