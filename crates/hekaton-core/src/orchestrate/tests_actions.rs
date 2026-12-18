@@ -2937,6 +2937,33 @@ fn a_match_under_another_window_that_shows_something_else_is_not_pressed() {
     assert!(clicks(&kit).is_empty());
 }
 
+// 2026-12-18: an open drop-down list is a small window of its own over the page. The click on one
+// of its options was refused as covered: what lay on top was the option itself.
+#[test]
+fn a_match_in_a_small_window_on_top_is_pressed() {
+    let kit = Kit::new();
+    let w = app_with(
+        &kit,
+        &[("Beta", Role::ListItem, Rect::new(110, 10, 190, 30))],
+    );
+    let list = kit.window("", "app.exe", 7, Rect::new(100, 0, 260, 40));
+    kit.fake.set_foreground(Some(w));
+    kit.fake.set_window_at_point(Some(list));
+    kit.fake.set_point_hook(move |f| {
+        // the list answers for the point with the option's words, and its middle is elsewhere
+        let root = Element::new("root", Role::Window, "App")
+            .with_child(Element::new("m", Role::List, "Beta").at(Rect::new(100, 0, 260, 40)))
+            .with_child(Element::new("c0", Role::ListItem, "Beta").at(Rect::new(110, 10, 190, 30)));
+        f.set_tree(w, root);
+    });
+    let (note, _) = kit
+        .step(json!({"action": "click_text", "text": "Beta"}))
+        .unwrap();
+    assert_eq!(note, "clicked 'Beta' (uia) at [150, 20]");
+    assert_eq!(clicks(&kit).len(), 1);
+    assert_eq!(clicks(&kit)[0].0, Point::new(150, 20));
+}
+
 // 2026-12-18: every row of a table had an Edit and a Delete button in one cell, and the cell's own
 // name was "Edit Delete". `near` took the cell (its middle was a pixel closer to the row's line) and
 // pressed its middle: Delete.

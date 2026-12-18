@@ -62,6 +62,13 @@ const REPEAT_CHANGE_WAIT_S: f64 = 4.0;
 
 /// How many times a `click_text` looks for a match that is somewhere else at every look, and for
 /// how long, before it says that the thing keeps moving.
+/// What answers for a match's point (see `Ctx::match_at_point`).
+struct AtPoint {
+    found: bool,
+    named: bool,
+    centred: bool,
+}
+
 const MOVED_LOOKS: u32 = 12;
 const MOVED_REST_S: f64 = 1.2;
 
@@ -1645,7 +1652,9 @@ impl Ctx<'_> {
         let (Some(w), Ok(Some(top))) = (self.read_root(), self.be().window_at_point(p)) else {
             return Ok(());
         };
-        if self.root_of(top) == self.root_of(w) {
+        // 2026-12-18: an open drop-down list is a small window of its own, on top of the page. Its
+        // options were refused as covered. What lies on top is the thing itself there.
+        if self.root_of(top) == self.root_of(w) || self.match_at_point(c).is_some_and(|a| a.found) {
             return Ok(());
         }
         let shows = self
@@ -1673,15 +1682,23 @@ impl Ctx<'_> {
     /// middle there: it is moving. False when it cannot be told: nothing answers for the point, or
     /// nothing there has a name.
     fn moved_from(&self, c: &super::find::Cand) -> bool {
+        self.match_at_point(c)
+            .is_some_and(|a| a.named && !(a.found && a.centred))
+    }
+
+    /// What answers for a match's point: whether it (or what holds it) carries the match's words,
+    /// whether anything there has a name, and whether the match has its middle there. None when it
+    /// cannot be told: the match has no words, or nothing answers for the point.
+    fn match_at_point(&self, c: &super::find::Cand) -> Option<AtPoint> {
         // a match picked by `near` carries that in its label
         let own = c.label.split(" near '").next().unwrap_or(&c.label);
         let want = super::find::words_of(own);
         if want.is_empty() {
-            return false;
+            return None;
         }
         let p = Point { x: c.x, y: c.y };
         let Ok(Some(hit)) = self.be().element_at(p, 3, secs(0.25)) else {
-            return false;
+            return None;
         };
         let mut named = false;
         // a match's point is the middle of it, so on a page at rest one of the things that answer
@@ -1704,7 +1721,11 @@ impl Ctx<'_> {
         for e in &hit.ancestors {
             found |= is_it(e);
         }
-        named && !(found && centred)
+        Some(AtPoint {
+            found,
+            named,
+            centred,
+        })
     }
 
     /// Press one match of `click_text`, with every check a click gets.
