@@ -411,6 +411,50 @@ fn the_real_program_of_a_launch_command_is_its_first_token() {
 
 // ---------------------------------------------------------------------------- explorer opens files
 
+// 2026-12-18, the owner: a double-click may open a folder in File Explorer, never a file.
+#[test]
+fn a_double_click_on_a_folder_in_explorer_goes_ahead_and_on_a_file_is_refused() {
+    use crate::backend::{Element, Point, Role};
+    let dir = std::env::temp_dir().join(format!("hk-dbl-folder-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("inner")).unwrap();
+    std::fs::create_dir_all(dir.join("report")).unwrap();
+    std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+    // "report" could be report.txt with its extension hidden
+    std::fs::write(dir.join("report.txt"), b"x").unwrap();
+    let kit = Kit::new();
+    let folder = add(&kit, "Folder test", "explorer.exe", 4, "CabinetWClass");
+    let row = |id: &str, name: &str, y: i32| {
+        Element::new(id, Role::ListItem, name)
+            .at(Rect::from_xywh(0, y, 50, 10))
+            .with_child(
+                Element::new(&format!("{id}n"), Role::Text, "Name")
+                    .at(Rect::from_xywh(0, y, 20, 10)),
+            )
+    };
+    kit.fake.set_tree(
+        folder,
+        Element::new("root", Role::Window, "Folder test")
+            .at(Rect::from_xywh(0, 0, 50, 50))
+            .with_child(row("a", "inner", 0))
+            .with_child(row("b", "notes.txt", 10))
+            .with_child(row("c", "report", 20))
+            .with_child(row("d", "gone", 30)),
+    );
+    let ctx = kit.ctx(json!({"only_apps": ["explorer.exe"]}));
+    let at = |y| Some(Point { x: 5, y });
+    // the Shell cannot say which folder the window shows: refused as before
+    refused(ctx.refuse_explorer_open_at(Some(folder), at(5)));
+    kit.fake.set_folder_window(dir.to_str().unwrap(), folder);
+    ctx.refuse_explorer_open_at(Some(folder), at(5)).unwrap();
+    refused(ctx.refuse_explorer_open_at(Some(folder), at(15)));
+    refused(ctx.refuse_explorer_open_at(Some(folder), at(25)));
+    refused(ctx.refuse_explorer_open_at(Some(folder), at(35)));
+    // Enter, with no point, stays refused
+    refused(ctx.refuse_explorer_open(Some(folder)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Ported from test_enter_on_explorer_file_list_refused_under_allowlist and
 // test_enter_in_explorer_menu_still_refused_with_menu_reason.
 #[test]
@@ -421,7 +465,7 @@ fn enter_on_explorer_file_list_is_refused_under_an_allowlist() {
     let err = refused(ctx.refuse_explorer_open(Some(folder)));
     assert_eq!(
         err.to_string(),
-        "refused: Enter or double-click here would open the selected file in another app. To rename use F2; to read a file use its task's editor; to go into a folder use the folder step with its path"
+        "refused: Enter or double-click here would open the selected file in another app. To rename use F2; to read a file use its task's editor; to go into a folder double-click the folder itself or use the folder step with its path"
     );
     // typing a new name: Return confirms it
     kit.fake.set_window_caret(folder, true);

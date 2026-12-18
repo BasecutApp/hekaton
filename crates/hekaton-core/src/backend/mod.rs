@@ -638,6 +638,13 @@ pub trait Backend: Send + Sync {
         Ok(None)
     }
 
+    /// The folder on disk a file-manager window shows, if the OS can say (Windows: the Shell's list
+    /// of open Explorer windows). `None` for a window that list does not hold, or one showing no
+    /// folder on disk (This PC, Home, a search).
+    fn window_folder(&self, _window: WindowRef) -> BackendResult<Option<String>> {
+        Ok(None)
+    }
+
     /// Set a file-manager window's view and sort through the OS's own interface (Windows: the Shell
     /// `IShellFolderViewDual`) and read them back. Waits up to `timeout` for a window that has only
     /// just opened to show up. `Ok(None)` when the window never appeared in that interface; an error

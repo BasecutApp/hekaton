@@ -2437,7 +2437,10 @@ impl Ctx<'_> {
                 self.host_at(Point { x, y })?;
                 if action == "double_click" {
                     let hit = self.be().window_at_point(Point { x, y }).ok().flatten();
-                    self.refuse_explorer_open(hit.map(|h| self.root_of(h)))?;
+                    self.refuse_explorer_open_at(
+                        hit.map(|h| self.root_of(h)),
+                        Some(Point { x, y }),
+                    )?;
                     let (nx, ny, snapped) = self.snap_to_word(x, y);
                     x = nx;
                     y = ny;

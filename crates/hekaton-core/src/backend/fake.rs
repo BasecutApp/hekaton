@@ -2009,6 +2009,17 @@ impl Backend for FakeBackend {
         Ok(())
     }
 
+    fn window_folder(&self, window: WindowRef) -> BackendResult<Option<String>> {
+        let s = self.st();
+        if s.shell == ShellMode::Unavailable {
+            return Err(BackendError::Os("the Shell is out of reach".into()));
+        }
+        Ok(s.folder_windows
+            .iter()
+            .find(|(_, w)| *w == window)
+            .map(|(f, _)| f.clone()))
+    }
+
     fn folder_window(&self, folder: &str) -> BackendResult<Option<WindowRef>> {
         let s = self.st();
         if s.shell == ShellMode::Unavailable {

@@ -22,7 +22,8 @@ use super::files::expand_vars;
 use super::refs::WindowLine;
 use crate::approval::{Kind, Need};
 use crate::backend::{
-    AppTarget, BackendError, BackendResult, Point, WindowInfo, WindowKind, WindowRef, WindowState,
+    AppTarget, BackendError, BackendResult, Point, Role, WindowInfo, WindowKind, WindowRef,
+    WindowState,
 };
 use crate::caller::agent_host_refusal;
 use crate::textutil::py_repr;
@@ -443,7 +444,7 @@ impl Ctx<'_> {
         self.host_at(point)?;
         if double {
             let hit = self.be().window_at_point(point).ok().flatten();
-            self.refuse_explorer_open(hit.map(|window| self.root_of(window)))?;
+            self.refuse_explorer_open_at(hit.map(|window| self.root_of(window)), Some(point))?;
         }
         self.check_irreversible(point, args)
     }
@@ -953,6 +954,16 @@ impl Ctx<'_> {
     /// landing on a background Explorer window was judged by some other window's caret. Python
     /// `_refuse_explorer_open`.
     pub(crate) fn refuse_explorer_open(&self, root: Option<WindowRef>) -> StepResult<()> {
+        self.refuse_explorer_open_at(root, None)
+    }
+
+    /// [`Self::refuse_explorer_open`] for a double-click at `at`, which goes ahead when the item
+    /// there is a folder (see [`Self::folder_at`]).
+    pub(crate) fn refuse_explorer_open_at(
+        &self,
+        root: Option<WindowRef>,
+        at: Option<Point>,
+    ) -> StepResult<()> {
         let Some(root) = root else {
             return Ok(());
         };
@@ -972,11 +983,54 @@ impl Ctx<'_> {
                  item's click point)",
             ));
         }
+        if let Some(p) = at
+            && self.folder_at(root, p)
+        {
+            return Ok(());
+        }
         Err(StepError::target(
             "refused: Enter or double-click here would open the selected file in another app. To \
-             rename use F2; to read a file use its task's editor; to go into a folder use the \
-             folder step with its path",
+             rename use F2; to read a file use its task's editor; to go into a folder double-click \
+             the folder itself or use the folder step with its path",
         ))
+    }
+
+    /// 2026-12-18, the owner: a double-click may open a folder in File Explorer, never a file. True
+    /// only when the list item under `p` is, on disk, a folder inside the folder the window shows,
+    /// and no file there could be that same item with its extension hidden ("report" for
+    /// report.txt). Anything that cannot be told (no list item, a window the Shell does not list,
+    /// This PC, a search, a library) stays refused.
+    fn folder_at(&self, root: WindowRef, p: Point) -> bool {
+        let Some(hit) = self.be().element_at(p, 4, super::secs(0.35)).ok().flatten() else {
+            return false;
+        };
+        let Some(item) = std::iter::once(&hit.element)
+            .chain(hit.ancestors.iter())
+            .find(|e| e.role == Role::ListItem)
+        else {
+            return false;
+        };
+        let name = item.name.trim();
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':']) {
+            return false;
+        }
+        let Some(dir) = self.be().window_folder(root).ok().flatten() else {
+            return false;
+        };
+        let dir = Path::new(&dir);
+        if !dir.join(name).is_dir() {
+            return false;
+        }
+        let hidden_ext = format!("{}.", name.to_lowercase());
+        std::fs::read_dir(dir).is_ok_and(|entries| {
+            !entries.flatten().any(|e| {
+                e.file_type().is_ok_and(|t| !t.is_dir())
+                    && e.file_name()
+                        .to_string_lossy()
+                        .to_lowercase()
+                        .starts_with(&hidden_ext)
+            })
+        })
     }
 
     /// The name of the element under a screen point, or "" on any failure or if it did not answer in

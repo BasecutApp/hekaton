@@ -130,6 +130,8 @@
 
 **`chase` closes a browser's bar over selected text before its keyboard presses.** Edge's bar stays open until something closes it, and while it is open Space on a focused button presses nothing: on screen 0 of 4 chases were answered with it open, 4 of 4 with Escape first. Before the keyboard presses a control, `chase` presses Escape when the program has such a small window open (one without a title, so never a dialog) and the control is not in it. The reply says so. Typing into a field clicked after a selection was not affected (8 of 8).
 
+**A double-click opens a folder in File Explorer.** With an app list set, Enter or a double-click on File Explorer's file list was refused, because it can open the selected file in another app. A double-click now goes ahead when the item under the pointer is, on disk, a folder inside the folder the window shows (Hekaton asks Windows which folder that is). A file, a name that could be a file with its extension hidden, and anything that cannot be told (This PC, a search, a library) are refused as before, and so is Enter.
+
 **`fill` and `copy_text` work in the window the call means.** With a call scoped to a page while another app was in front (a sum had just been done in a calculator), `fill` looked for the page's field in the calculator: `no fields found in this window`. `fill` and `copy_text` that name no window now use the window a read means, as `find_text` and `read` do.
 
 **A refused double click in a folder window names the way in.** Enter or a double click in a folder window stays refused, because it can open a file in another app. The refusal now also says how to go into a folder: the `folder` step with its path.

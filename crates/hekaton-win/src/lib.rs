@@ -571,6 +571,11 @@ impl Backend for WindowsBackend {
         shell::folder_window(folder)
     }
 
+    fn window_folder(&self, window: WindowRef) -> BackendResult<Option<String>> {
+        let _p = hekaton_core::prof::span("windows");
+        shell::window_folder(window)
+    }
+
     fn set_folder_view(
         &self,
         window: WindowRef,

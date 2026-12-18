@@ -175,6 +175,22 @@ pub(crate) fn folder_window(folder: &str) -> BackendResult<Option<WindowRef>> {
     Ok(None)
 }
 
+/// The folder on disk the Explorer window `window` shows, if the Shell lists it
+/// (`Backend::window_folder`).
+pub(crate) fn window_folder(window: WindowRef) -> BackendResult<Option<String>> {
+    for w in windows_list()? {
+        if w.hwnd as usize as u64 != window.raw() {
+            continue;
+        }
+        // SAFETY: a plain property read on a live interface.
+        let url = unsafe { w.app.LocationURL() }
+            .map(|b| b.to_string())
+            .unwrap_or_default();
+        return Ok(file_url_to_path(&url).filter(|p| !p.trim().is_empty()));
+    }
+    Ok(None)
+}
+
 /// The view interface of the window with this handle, or showing this folder, once the Shell lists it
 /// with a document. Errors from individual windows are skipped, as the Python search did.
 fn find_view(hwnd: u64, folder: &str) -> BackendResult<Option<IShellFolderViewDual3>> {
