@@ -59,6 +59,12 @@ pub(crate) fn asked_key(combo: &str) -> Option<&'static str> {
         "enter" | "return" | "\n" => Some("Enter"),
         "space" => Some("Space"),
         "ctrl+enter" | "ctrl+return" | "cmd+enter" | "cmd+return" => Some("Ctrl+Enter"),
+        // 2026-12-18: Delete on a selected file or message sends it to the bin; Shift+Delete (and
+        // the Mac's Cmd+Option+Backspace) deletes it for good
+        "delete" | "del" | "cmd+backspace" | "meta+backspace" => Some("Delete"),
+        "shift+delete" | "shift+del" | "cmd+alt+backspace" | "meta+alt+backspace" => {
+            Some("Shift+Delete")
+        }
         _ => None,
     }
 }
@@ -148,7 +154,16 @@ impl Ctx<'_> {
         let (name, rect) = at.as_ref().map_or((String::new(), None), |e| {
             (e.name.trim().to_string(), e.rect)
         });
+        // a selected file, message or row, not text being edited
+        let on_items = at
+            .as_ref()
+            .is_some_and(|e| matches!(e.role, Role::ListItem | Role::TreeItem | Role::DataItem));
+        let in_text = at
+            .as_ref()
+            .is_some_and(|e| matches!(e.role, Role::Edit | Role::Document));
         let sends = key == "Ctrl+Enter" // sends in nearly every mail and chat program
+            || (key == "Delete" && on_items)
+            || (key == "Shift+Delete" && at.is_some() && !in_text)
             || at.as_ref().is_some_and(|e| pressable(&e.role) && risky(&name))
             || (key == "Enter"
                 && at.as_ref().is_some_and(|e| e.role == Role::Edit)
@@ -160,6 +175,20 @@ impl Ctx<'_> {
             return self.ask(key, "Press", rect, window, done);
         }
         self.ask(&name, &format!("Press {key} in"), rect, window, done)
+    }
+
+    /// Before a named shortcut that sends, deletes or leaves something and that the key step would
+    /// not ask about itself (`shortcut`, see named_keys.rs).
+    pub(crate) fn ask_about_shortcut(
+        &self,
+        name: &str,
+        chord: &str,
+        window: Option<crate::backend::WindowRef>,
+    ) -> StepResult<()> {
+        if !self.o.ask_first {
+            return Ok(());
+        }
+        self.ask(name, &format!("Press {chord} to"), None, window, None)
     }
 
     /// Type `text`. With ask-first on, an Enter that comes after a Tab or another Enter is asked

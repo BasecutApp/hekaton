@@ -113,6 +113,10 @@ impl Ctx<'_> {
                 ACTIONS_SORTED.join(", ")
             )));
         }
+        // a named command becomes a key step of this program's own chord (named_keys.rs)
+        if action == "shortcut" {
+            return self.run_shortcut(step);
+        }
         let Some(with) = self.with_kept(step, &action)? else {
             return self.run_step(step, action);
         };

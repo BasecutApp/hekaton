@@ -411,7 +411,7 @@ impl Ctx<'_> {
     }
 
     /// Open a folder in Explorer. Focus an Explorer window already showing it when there is one.
-    fn open_folder_path(&self, path: &str, wait: f64) -> StepResult<String> {
+    pub(crate) fn open_folder_path(&self, path: &str, wait: f64) -> StepResult<String> {
         let name = {
             let b = basename(path.trim_end_matches(['/', '\\']));
             if b.is_empty() { path.to_string() } else { b }
@@ -586,6 +586,11 @@ impl Ctx<'_> {
                     w.reference, w.title
                 ));
             }
+        }
+
+        // 2026-12-18: a known folder, a Settings page or a file name, as a person says it
+        if let Some(opened) = self.open_by_name(&app_stripped, wait)? {
+            return Ok(opened);
         }
 
         // 2026-09-17: allow an argument after the app, e.g. "explorer.exe C:\path" or
