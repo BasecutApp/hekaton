@@ -1255,6 +1255,15 @@ pub struct DrivingSign {
     /// show them. Default false: excluded from every capture.
     #[serde(default)]
     pub capture_visible: bool,
+    /// Hand-back (2026-12-18): a person's first real mouse move, click or wheel while Hekaton
+    /// drives, or within 20 s of its last step, stops it like the stop key (`hand_back`, default on:
+    /// a low-level mouse hook while driving).
+    #[serde(default)]
+    pub hand_back: bool,
+    /// Hand-back hears key presses too (`hand_back = all`; adds a low-level keyboard hook while
+    /// driving, so it is off by default).
+    #[serde(default)]
+    pub hand_back_keys: bool,
 }
 
 /// What the daemon log and `hekaton doctor` say while `driving_sign_capture = visible`.
@@ -1264,7 +1273,7 @@ pub const SIGN_VISIBLE_WARNING: &str = "sign is visible to capture: the AI sees 
 impl DrivingSign {
     /// Is anything to be shown or listened for at all?
     pub fn any(&self) -> bool {
-        self.look != SignLook::Off || self.cursor || self.stop != StopKey::Off
+        self.look != SignLook::Off || self.cursor || self.stop != StopKey::Off || self.hand_back
     }
 }
 

@@ -928,6 +928,8 @@ fn the_sign_is_armed_from_owner_config_with_the_recommended_defaults() {
             cursor: true,
             stop: StopKey::ShiftEsc,
             capture_visible: false,
+            hand_back: true,
+            hand_back_keys: false,
         })
     );
     let picked = rig_with(
@@ -935,7 +937,8 @@ fn the_sign_is_armed_from_owner_config_with_the_recommended_defaults() {
             .with("HEKATON_ACKNOWLEDGED", "1")
             .with("HEKATON_DRIVING_SIGN", "Off")
             .with("HEKATON_DRIVING_CURSOR", "0")
-            .with("HEKATON_STOP_KEY", "pause"),
+            .with("HEKATON_STOP_KEY", "pause")
+            .with("HEKATON_HAND_BACK", "0"),
     );
     assert!(picked.daemon.arm_driving_sign());
     assert_eq!(
@@ -945,6 +948,8 @@ fn the_sign_is_armed_from_owner_config_with_the_recommended_defaults() {
             cursor: false,
             stop: StopKey::Pause,
             capture_visible: false,
+            hand_back: false,
+            hand_back_keys: false,
         })
     );
 }
@@ -963,15 +968,17 @@ fn an_unknown_value_keeps_the_default_and_everything_off_arms_nothing() {
     assert_eq!(sign.look, SignLook::Hands);
     assert_eq!(sign.stop, StopKey::ShiftEsc);
     assert!(
-        !sign.stop.needs_hook(),
+        !sign.stop.needs_hook() && !sign.hand_back_keys,
         "the default installs no keyboard hook"
     );
+    assert!(sign.hand_back, "hand-back is on by default, mouse only");
     let off = rig_with(
         MapEnv::new()
             .with("HEKATON_ACKNOWLEDGED", "1")
             .with("HEKATON_DRIVING_SIGN", "off")
             .with("HEKATON_DRIVING_CURSOR", "0")
-            .with("HEKATON_STOP_KEY", "off"),
+            .with("HEKATON_STOP_KEY", "off")
+            .with("HEKATON_HAND_BACK", "off"),
     );
     assert!(!off.daemon.arm_driving_sign());
     assert_eq!(off.fake.armed_sign(), None);
@@ -1142,7 +1149,8 @@ fn replies_are_byte_identical_with_the_sign_on_and_off() {
                     .with("HEKATON_ACKNOWLEDGED", "1")
                     .with("HEKATON_DRIVING_SIGN", "off")
                     .with("HEKATON_DRIVING_CURSOR", "0")
-                    .with("HEKATON_STOP_KEY", "off"),
+                    .with("HEKATON_STOP_KEY", "off")
+                    .with("HEKATON_HAND_BACK", "off"),
             )
         };
         r.window("Notepad", "notepad.exe");

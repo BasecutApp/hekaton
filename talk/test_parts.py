@@ -66,6 +66,20 @@ for word, want in ((["stop"], True), (["no"], True), (["yes"], False)):
 app = new(); r, t = asked(app, {"ask": "Press Delete?"}); out, _ = play([[(.5, .1)], [(.45, 0)]], ["Yes."], app); t.join(2); assert r == [{"yes": True}] and F not in "".join(out), (r, out)
 app = new(); app.cfg["countdown"] = False; assert app.asked({"hold": "Send"}) == {}
 app = new(); app.asked({"remember": "the truck is a Tacoma"}); assert "Tacoma" in app.cfg["memory"]; app.asked({"paused": True}); assert app.stopped
+# Jon took the mouse back (2026-12-18): Hekaton's pause reaches Talk, and the reply being written is cut too, not only the steps
+app = new(); app.asked({"paused": True}); assert app.stopped and app.brain.cut == 1 and "pause" in ran, (app.brain.cut, ran)
+# a new request after he used the mouse in between lets Hekaton act again; a stopped Talk still needs "go on"
+app = new(); app.brain.busy = False; app.tell("open the map"); assert ran == ["resume"], ran
+app = new(); app.stopped = True; app.brain.busy = False; app.tell("open the map"); assert "resume" not in ran, ran
+app = new(); app.answer(True); assert ran == ["resume"], ran; app = new(); app.answer(False); assert ran == [], ran
+# finding where a pixel of the picture is on the screen never moves the pointer (8 jumps in 75 s, 2026-12-18): one look at where Hekaton sees it is enough
+assert "SetCursorPos" not in Path(legacy.__file__).read_text(encoding="utf-8")
+main, side = (0, 0, 2560, 1440), (2560, 60, 4480, 1140)
+assert legacy.from_screen(main, 1440, 1280, 720) == [720, 405] and legacy.from_screen(main, 1440, 3063, 753) == [1439, 424], "clamped at the edge, as Hekaton does"
+assert legacy.fit([side, main], [1440, 1024], (1280, 720), (720, 405)) == [(main, 1440)], "the pointer inside the picture tells the frame and its size"
+assert legacy.fit([side, main], [1440, 1024], (3063, 753), (1439, 424))[0] == (main, 1440), "outside it, the clamp still rules the other monitor out"
+assert legacy.fit([side, main], [1440, 1024], (3063, 753), (377, 520))[0] == (side, 1440)
+assert legacy.to_screen(side, 1440, [720, 405]) == [3520, 600] and legacy.to_screen(main, 1024, [512, 288]) == [1280, 720]
 assert [bool(legacy.risky(x)) for x in ({"action": "click_text", "text": "Send"}, {"actions": [{"action": "type", "text": "send it"}, {"action": "click_text", "text": "Delete forever"}]}, {"target": "Buy now"}, {"action": "type", "text": "Send"}, {"action": "click_text", "text": "Sender list"}, {"action": "click_text", "text": "Payments"})] == [True, True, True, False, False, False]
 # signing up for a class and leaving one cannot simply be undone either: every button of such a page waits, its plain links and lists do not
 for word in ("Enroll", "enrol", "Finish Enrolling", "Finish", "Register", "Drop Classes", "Drop Selected Classes", "Swap", "Swap Classes", "Withdraw", "Confirm", "Yes, drop it", "OK, confirm", "Unenroll", "Complete purchase", "Purchase", "Send now", "Place your order"): assert legacy.risky({"action": "click_text", "text": word}), word
