@@ -1,0 +1,76 @@
+# Hekaton Talk
+
+Say what you want done, and Hekaton does it on your screen while you are still talking. Windows 10 and 11. This is a first version.
+
+You can change your mind halfway. Speak up while it works and the newest words win: "No, wait. Make it Denver."
+
+## Start
+
+1. Install Hekaton 0.6.0 or later and run `hekaton acknowledge` once. See the [main page](../README.md#install).
+2. Install Python 3.11, 3.12, 3.13 or 3.14 from python.org. One of the speech packages has no build for 3.15 yet. Having 3.15 next to one of these is fine.
+3. Pick the AI. Claude works through [Claude Code](https://code.claude.com), signed in with your own plan. Talk looks for `claude.exe`, so use the Windows installer of Claude Code: a copy installed with npm may not be found. A model on your own PC works through any server that speaks the OpenAI chat format, such as llama.cpp, LM Studio or Ollama.
+4. Get this folder: on the [main page](https://github.com/BasecutApp/hekaton) choose Code > Download ZIP and unzip it. It is not part of the release download.
+5. Open `talk\Start-Talking.cmd`. The first start sets up its Python packages and downloads the speech reader: about 1.6 GB for a graphics card, about 150 MB for the processor.
+
+A small bar rises at the bottom of the screen, with a Hekaton button on the taskbar. That button, or Ctrl+Shift+Space, shows and hides it. Talk, or type in the bar. To end it, right-click the taskbar button and close it, or use Quit in its menu.
+
+| Say | What happens |
+| --- | --- |
+| anything | it starts, often before you finish the sentence |
+| something new while it works | it changes course |
+| "stop" | the mouse and keyboard stop at once, without asking the model |
+| "go on" | it may act again |
+| "yes" or "no" | answers a question on the bar |
+| "where is ...? Show me." | it marks the exact button or word on your screen |
+| "plan my weekend in Chicago: a flight, a hotel, the weather" | it opens a window for each part and works on all of them at the same time |
+| "the second this says click, click it, five times" | it waits for your whole sentence, then reacts by itself in about a tenth of a second |
+
+With several windows at work, what you say goes to all of them. "Make it Denver" changes every one.
+
+Shift+Esc stops it too. It also waits while you use the mouse or keyboard yourself.
+
+## What it may touch
+
+It may use any app on the screen, the same way you do. To keep it to some programs, pick "Web browsers only" (Edge, Chrome, Brave and Firefox) in the bar's menu, choose your own list there, or open it like this:
+
+```bat
+Start-Talking.cmd --apps mspaint.exe,msedge.exe
+```
+
+All of Hekaton's own checks stay on. When Hekaton needs your approval, the bar shows the question, and silence means no. On top of that, the bar waits 3 seconds before it presses a button named Send, Buy, Delete, Enroll, Drop, Confirm or the like, so that you can say "no". Silence means yes to that one. When it clicks a spot in the picture, it reads the name of what is there first. Some programs tell nothing about their buttons, and then there is no wait.
+
+## Which Claude
+
+The menu picks between a quick model and a strong one. The quick one, Sonnet, is the default and right for browsing and clicking. Pick Opus for making things: asked for a city in Blender, Sonnet made grey boxes, and Opus wrote about 300 lines and had a lit skyline growing about a minute and a half after the request.
+
+```bat
+Start-Talking.cmd --brain opus --apps blender.exe
+```
+
+Several windows at once uses one Claude session per window, so it uses up your plan faster.
+
+## Use a model on your own PC
+
+Start the model server, then:
+
+```bat
+Start-Talking.cmd --brain local --local-url http://127.0.0.1:8080/v1
+```
+
+The model needs tool calls, and pictures help. Tested with Qwen4 35B on an RTX 3090: "Find the most overdue bill, and open it" was done about 5 seconds after the last word, in an accounting app. Longer jobs are less sure. The same model twice failed to reach the 256 tile in 2048, and once said it had.
+
+## Where your words go
+
+Your voice is turned into words on your PC, and the sound is never saved. The words, and pictures of your screen, go to the AI you picked. With a model on your own PC, nothing leaves it.
+
+On your PC, the words and the steps it took are kept in `%LOCALAPPDATA%\hekaton-talk\talk.log` until the next start. Your settings, and anything you asked it to remember, are in `settings.json` in the same folder.
+
+## Limits
+
+- Windows only for now.
+- Long jobs still take minutes. Three supplier invoices took 95 seconds.
+- A timed rule, such as clicking the moment something turns green, stops by itself after 110 seconds at most.
+- Tested so far with recordings of one person's voice, in English only. If your microphone gives you trouble, please open an issue.
+- It does not know whose voice it hears. In a loud room, or with a video playing, it can act on words that are not yours, and that includes a "yes" to a question on the bar. Mute it with the microphone button.
+
+Tests, with no model and no microphone: `python test_parts.py`.

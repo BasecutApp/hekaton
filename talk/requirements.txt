@@ -1,0 +1,4 @@
+faster-whisper>=1.2
+numpy>=2
+sounddevice>=0.5
+PySide6-Essentials>=6.8

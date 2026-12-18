@@ -174,6 +174,8 @@
 
 **The far edge of a picture is its last row and column.** A picture 745 high has rows 0 to 744; a model that means the very bottom writes 745, and the step was refused. 745 now means row 744. One past that is still refused.
 
+**Hekaton Talk, a first version, for Windows.** Say what you want done, and Hekaton does it while you are still talking. Speak up while it works and it changes course. "Stop" stops the mouse and keyboard at once, without asking the model. It works with Claude through Claude Code, or with a model on your own PC. See [talk/README.md](talk/README.md).
+
 ## 0.6.0 (2026-12-16)
 
 **Rules that run without the model.** A model spends most of a task waiting for its own next reply. `loop` and `if` let it write a rule once, and Hekaton then runs it with no reply in between.
