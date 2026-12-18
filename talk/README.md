@@ -18,7 +18,9 @@ A small bar rises at the bottom of the screen, with a Hekaton button on the task
 | --- | --- |
 | anything | it starts, often before you finish the sentence |
 | something new while it works | it changes course |
-| "stop" | the mouse and keyboard stop at once, without asking the model |
+| "go away", "ignore me" | the bar hides, and Talk only listens for its name |
+| "hey Hekaton" (while hidden) | the bar comes back; say the rest in the same breath if you like: "hey Hekaton, show me where the settings are" |
+| "stop" | the mouse and keyboard stop at once, without asking the model, even while it is hidden |
 | "go on" | it may act again |
 | "yes" or "no" | answers a question on the bar |
 | "where is ...? Show me." | it marks the exact button or word on your screen |
@@ -28,6 +30,8 @@ A small bar rises at the bottom of the screen, with a Hekaton button on the task
 With several windows at work, what you say goes to all of them. "Make it Denver" changes every one.
 
 Shift+Esc stops it too. It also waits while you use the mouse or keyboard yourself.
+
+Hidden, Talk keeps running but only listens for "hey Hekaton", with a tiny speech reader on the processor, and gives back the memory of its bigger reader (on the graphics card too). Nothing you say while it is hidden reaches the model, except a lone "stop". It also hides itself after 5 quiet minutes. It wakes only on a greeting and its name at the start of a sentence: "Hekaton" in the middle of a sentence does not wake it. To turn the wake word off, set `"wake": false` in `%LOCALAPPDATA%\hekaton-talk\settings.json`.
 
 ## What it may touch
 

@@ -162,4 +162,16 @@ import talk as T
 assert all(T.TERMS.match(x) for x in ("The second this says click,", "Okay, as soon as it opens", "When it is done,", "and if it fails")) and not any(T.TERMS.match(x) for x in ("Plan my weekend in Chicago.", "Open the second file", "Iffy", "Oh, actually, wait", "The weather"))
 import bridge
 assert bridge.unquote({"action": "loop", "when": '{"text":"Go"}', "until": "Done", "steps": '[{"action":"if","when":"{\\"text\\":\\"a\\"}","steps":[]}]'}) == {"action": "loop", "when": {"text": "Go"}, "until": "Done", "steps": [{"action": "if", "when": {"text": "a"}, "steps": []}]}
+# hidden, Talk listens only for its name; "go away" hides it again (2026-12-18)
+import wake
+app = new(); app.sleep("test"); app.spot = lambda x: "We should talk about Hekaton tomorrow."
+assert play([[(.8, .1)], [(1.7, 0)]], ["We should talk about Hekaton tomorrow."], app)[0] == [] and app.asleep, "asleep, nothing said reaches the model"
+app = new(); app.sleep("test"); app.spot = lambda x: "Hey Hekaton, open the orders."
+out, _ = play([[(.8, .1)], [(1.7, 0)]], ["Open the orders."], app); assert not app.asleep and out[-1] == F + "Open the orders.", out
+app = new(); out, _ = play([[(.8, .1)], [(1.7, 0)]], ["Go away."], app); assert app.asleep and not any("Go away" in x for x in out), out
+app = new(); app.sleep("test"); app.spot = lambda x: "Stop."; ran.clear(); play([[(.8, .1)], [(1.7, 0)]], ["Stop."], app); assert app.stopped and app.asleep and ran == ["pause"], ran
+assert wake.rest("Hey Hekaton, show me the settings.") == "show me the settings." and wake.rest("Hey hackathon!") == "" and wake.rest("Open it") == "Open it"
+assert wake.wake("Hey, Hikitan! Show me")[0] and not wake.wake("A hackathon is next week")[0] and not wake.wake("Hekaton, open mail")[0] and not wake.wake("Hey, can you hand me that cup?")[0]
+assert wake.dismissed("All right, go away") and wake.dismissed("Ignor me until I say hey Hekaton again.") and not wake.dismissed("go to the settings")
+assert wake.may_dismiss("Go") and not wake.may_dismiss("Stop") and wake.is_stop("Hey Hekaton, stop!") and not wake.is_stop("stop the music")
 print("all parts pass")

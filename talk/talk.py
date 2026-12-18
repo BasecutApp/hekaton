@@ -1,6 +1,7 @@
 """Talk to your computer, and Hekaton does it while you are still speaking. Windows.
 
   Start-Talking.cmd        opens the bar. Ctrl+Shift+Space shows and hides it.
+  "hey Hekaton"            shows it again by voice; "go away" or "ignore me" hides it. Hidden, it only listens for its name
 
 Talk, or type in the bar. Speak up at any time while it works: the newest words win.
   "stop"                   Hekaton's hands stop at once, without asking the model
@@ -13,13 +14,14 @@ the model you choose in the bar's menu: Claude through Claude Code, or a model r
 """
 import argparse, json, os, queue, re, secrets, socketserver, subprocess, sys, threading, time, types, wave
 from pathlib import Path
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy's maths threads hold 740 MB Talk never needs
 import numpy as np
-import brains
+import brains, wake
 from crew import Crew
 
 RATE, HOME, HEKATON, QUIET = 16000, Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk", brains.HEKATON, brains.QUIET
 BROWSERS = "brave.exe,chrome.exe,msedge.exe,firefox.exe"
-CFG = {"brain": "sonnet", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto"}
+CFG = {"brain": "sonnet", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "wake": True}
 TERMS = re.compile(r"\W*(?:(?:and|so|now|then|okay|ok)\W+)*(?:the (?:second|moment|minute|instant)|as soon as|when|whenever|once|if|every time|each time)\b", re.I)  # an order with a condition: only the whole of it is safe to act on
 CLOSING = re.compile(r"\b(save|send|submit|post|book|order|delete|close) (it|that|this|them)\b.{0,24}$|\b(that's it|that is it|that's all|go ahead|thank you|thanks)$", re.I)
 GO = re.compile(r"^\W*(?:hekaton\W+)?(?:resume|go on|continue|keep going|carry on)\b[\s,.!]*(?:and|but)?\s*", re.I)
@@ -45,10 +47,17 @@ def brief(text, most=26):
 class Ear:
     """Turns sound into words. Uses the graphics card when it has room and moves to the processor when it does not."""
     def __init__(self, where, show):
-        self.show, self.m = show, None
+        self.show, self.m, self.where = show, None, where; self.open()
+
+    def open(self):
+        where = self.where
         if where == "cpu" or (where == "auto" and self.room() < 2500): self.processor("the graphics card is busy" if where == "auto" else "as asked")
         else: self.load("large-v3-turbo", "cuda", "int8_float16")
         self(np.zeros(RATE, np.float32))
+
+    def close(self):
+        """Gives the reader's memory back, on the graphics card too, while Talk only listens for its name."""
+        import gc; self.m = None; gc.collect()
 
     @staticmethod
     def room():
@@ -69,6 +78,7 @@ class Ear:
     def processor(self, why): self.show("note", f"reading speech on the processor ({why}), about half a second slower"); self.load("base", "cpu", "int8")
 
     def __call__(self, x):
+        if self.m is None: self.open()
         for _ in range(2):
             try: return " ".join(p.text.strip() for p in self.m.transcribe(x[-28 * RATE:], language="en", beam_size=1, without_timestamps=True, condition_on_previous_text=False, vad_filter=False)[0] if p.no_speech_prob < 0.6).strip()
             except RuntimeError as e:  # the card can fill up in the middle of a sentence, for example when a local model loads
@@ -125,13 +135,13 @@ def listen(a, app, show, hear):
         try: scene(a.scene, q, app) if a.scene else (playback if a.wav else microphone)(a.wav or a.mic, q)
         except Exception as e: failed.append(e); show("note", f"No microphone: {str(e)[:70]}. Typing still works."); q.put(None)
     threading.Thread(target=source, daemon=True).start()
-    keep, talking, quiet, sent, prev, floor, last, breath, head, turned = [], False, 0.0, 0, [], 0.004, 0.0, None, "", None
+    keep, talking, quiet, sent, prev, floor, last, breath, head, turned = [], False, 0.0, 0, [], 0.004, 0.0, None, "", None; looked = False
     while True:
         got = [q.get()]
         while not q.empty(): got.append(q.get())
         for c in got:
             if c is None: return
-            if app.muted: keep, talking = [], False; continue
+            if app.muted and not app.asleep: keep, talking = [], False; continue
             loud = float(np.sqrt(np.mean(c ** 2))) if len(c) else 0.0; show("loud", loud)
             if not talking: floor = 0.95 * floor + 0.05 * min(loud, 0.02)
             voiced = loud > max(0.008, floor * 3)
@@ -139,15 +149,24 @@ def listen(a, app, show, hear):
             if voiced: breath = None  # also when sound arrives in a lump after a busy moment, or its words would be lost
             if not talking:
                 keep = keep[-4:]
-                if voiced: talking, sent, prev, last, breath, head, turned = True, 0, [], time.time(), None, "", None; app.glance()
+                if voiced: talking, sent, prev, last, breath, head, turned = True, 0, [], time.time(), None, "", None; looked = False; app.heard_at = time.time(); app.asleep or app.glance()
         if not talking or not keep: continue
+        if app.asleep:  # only its name wakes it; nothing else said goes anywhere, except a lone "stop"
+            audio = np.concatenate(keep); ended = quiet >= a.pause or len(audio) > 25 * RATE
+            if not looked and (quiet >= 0.5 or len(audio) >= 3 * RATE or ended):
+                looked = True; got = app.spot(audio)
+                if wake.wake(got)[0]: app.wake_up()
+                elif wake.is_stop(got) and quiet >= 0.5: app.brake(["stop"])
+            if app.asleep:
+                if ended: keep, talking = [], False
+                continue
         live = a.mode == "live" and app.live and not app.stopped and not app.question; audio = np.concatenate(keep)
         if quiet >= 0.4 and breath is None:  # a short silence: the words so far are settled, but the person may go on
             breath = hear(audio); words = breath.split()
             if not head and app.brake(norm(breath)): keep, talking = [], False; continue  # stop, yes and no never wait for the model
             if breath: show("partial", head + breath)
             if turned != sent and app.turn(norm(" ".join(words[sent:]))): turned = sent
-            if live and len(words) > sent and len(norm(breath)) > 2 and quiet < a.pause and not TERMS.match(" ".join(words[sent:])):
+            if live and len(words) > sent and len(norm(breath)) > 2 and quiet < a.pause and not TERMS.match(" ".join(words[sent:])) and not wake.may_dismiss(breath):
                 piece = " ".join(words[sent:]); sent = len(words); prev = []; show("hears", piece); app.tell("[talking] " + piece)
             if len(audio) > 15 * RATE and quiet < a.pause and words:  # start a new stretch at a breath, the reader only takes 28 s at once
                 head += breath + " "; keep, sent, prev, breath = [], 0, [], ""; continue
@@ -165,7 +184,7 @@ def listen(a, app, show, hear):
                 if i < len(prev) and norm(prev[i]) == norm(x): ready = i + 1
                 else: break
             prev = parts; words = " ".join(parts[:ready]).split()
-            if len(words) > sent and not TERMS.match(" ".join(words[sent:])):
+            if len(words) > sent and not TERMS.match(" ".join(words[sent:])) and not wake.may_dismiss(now):
                 piece = " ".join(words[sent:]); sent = len(words); show("hears", piece); app.tell("[talking] " + piece)
 
 
@@ -173,7 +192,7 @@ class App:
     """What the bar's buttons, the voice and the model all talk to."""
     def __init__(self, a, log):
         self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.reply, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, queue.Queue(), secrets.token_hex(16)
-        self.file = HOME / "settings.json"; self.t0 = time.time(); self.gate = threading.Lock()
+        self.file = HOME / "settings.json"; self.t0 = time.time(); self.gate = threading.Lock(); self.asleep, self.spotter, self.heard_at = False, None, time.time()
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
             if getattr(a, k) is not None: self.cfg[k] = getattr(a, k)
@@ -289,11 +308,13 @@ class App:
             time.sleep(.2); on = self.acted and self.working and not self.stopped
             if self.jobs is not None and (on and time.time() - self.jobs > 20 or self.jobs and not self.working): self.job(on)
             if not self.working: self.acted = False
+            if self.cfg.get("wake", True) and not self.asleep and not self.muted and not self.working and not self.question and time.time() - self.heard_at > 300: self.sleep("5 quiet minutes")
 
     def go(self): self.stopped = False; self.hekaton("resume"); self.log("note", "Hekaton may act again"); self.mood()
 
     def said(self, text):
         """A finished request from the voice."""
+        if self.cfg.get("wake", True) and wake.dismissed(text): return self.sleep("asked")
         if self.stopped:
             m = GO.match(text)
             if not m: return self.show("note", 'Stopped. Say "go on" first, or type.')
@@ -301,7 +322,7 @@ class App:
         self.tell("[finished] The whole request was: " + text)
 
     def typed(self, text):
-        self.log("typed", text)
+        self.log("typed", text); self.heard_at = time.time()
         if self.brake(norm(text)): return
         if self.stopped: self.go(); text = f"I stopped you earlier. {text}"
         self.show("heard", text); self.glance(); self.tell("[finished] The whole request was: " + text)
@@ -315,7 +336,20 @@ class App:
     def glance(self): self.brain and not self.crew.busy and self.brain.glance()
     def toggle_mic(self): self.muted = not self.muted; self.show("note", "Microphone off. Typing still works." if self.muted else "Listening")
     def toggle(self):
-        on = not self.bar.shown; self.bar.put("shown", on); self.muted = not on or bool(self.a.wav and False); self.show("note", "Listening")
+        on = not self.bar.shown
+        if self.cfg.get("wake", True): return self.wake_up() if on else self.sleep("hidden")
+        self.bar.put("shown", on); self.muted = not on or bool(self.a.wav and False); self.show("note", "Listening")
+    def sleep(self, why):
+        """Back to listening for its name only: the bar hides and the big speech reader gives its memory back."""
+        if self.asleep: return
+        self.asleep = self.muted = True; self.bar and self.bar.put("shown", False); self.log("note", f"asleep ({why}): say hey Hekaton")
+        if getattr(self, "hear", None): self.hear.close()
+        wake.trim()
+    def wake_up(self):
+        self.asleep = self.muted = False; self.heard_at = time.time(); self.bar and self.bar.put("shown", True); self.log("note", "awake"); self.show("note", "Listening"); self.glance()
+    def spot(self, audio):
+        if self.spotter is None: self.spotter = wake.Spotter()
+        got = self.spotter(audio); self.asleep and wake.trim(); return got
     def save(self):
         if not self.a.fresh: HOME.mkdir(parents=True, exist_ok=True); self.file.write_text(json.dumps(self.cfg, indent=1), encoding="utf-8")
     def change(self, key, value): self.cfg[key] = value; self.save(); self.restart() if key != "countdown" else None
@@ -354,7 +388,7 @@ def main():
     def work():
         app.begin()
         if a.no_mic: return
-        app.hear = Ear(app.cfg["ear"], app.show); app.show("note", f"Listening. {name} hides me." if name else "Listening"); listen(a, app, app.show, app.hear); time.sleep(a.hold); app.quit()
+        app.hear = Ear(app.cfg["ear"], app.show); app.show("note", f"Listening. {name} hides me." if name else "Listening"); listen(a, app, app.show, lambda x: wake.rest(app.hear(x))); time.sleep(a.hold); app.quit()
     th = threading.Thread(target=work, daemon=True); th.start()
     try:
         if app.bar: app.bar.run()
