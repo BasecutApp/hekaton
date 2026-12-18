@@ -19,7 +19,7 @@ from crew import Crew
 
 RATE, HOME, HEKATON, QUIET = 16000, Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk", brains.HEKATON, brains.QUIET
 BROWSERS = "brave.exe,chrome.exe,msedge.exe,firefox.exe"
-CFG = {"brain": "sonnet", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto"}
+CFG = {"brain": "sonnet", "pace": "normal", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto"}
 TERMS = re.compile(r"\W*(?:(?:and|so|now|then|okay|ok)\W+)*(?:the (?:second|moment|minute|instant)|as soon as|when|whenever|once|if|every time|each time)\b", re.I)  # an order with a condition: only the whole of it is safe to act on
 CLOSING = re.compile(r"\b(save|send|submit|post|book|order|delete|close) (it|that|this|them)\b.{0,24}$|\b(that's it|that is it|that's all|go ahead|thank you|thanks)$", re.I)
 GO = re.compile(r"^\W*(?:hekaton\W+)?(?:resume|go on|continue|keep going|carry on)\b[\s,.!]*(?:and|but)?\s*", re.I)
