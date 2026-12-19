@@ -36,3 +36,14 @@ Not here: voice (no microphone), Talk's show-me and pace, and jobs through Claud
 The sandbox config maps three folders: the build (read only, as `C:\hk\bin`), this folder (read only, as `C:\hk\harness`) and the run's results folder (writable, as `C:\hk\results`). Networking, microphone, camera, clipboard and printer are off.
 
 Needs: Windows 10 or 11 Pro or Enterprise with Windows Sandbox turned on in Windows Features, and one restart after that. The sandbox window must stay open, not minimized, while the tests run: a minimized sandbox stops drawing its screen.
+
+## Browsers on the real desktop
+
+The tests above open no browser. A test that needs one (an AI app's job, hk-think's kit) starts its own Edge with a throwaway profile and closes it after:
+
+```powershell
+$p = Join-Path $env:TEMP "hk-edge-$([guid]::NewGuid().ToString('N').Substring(0,6))"
+$edge = Start-Process msedge -ArgumentList "--user-data-dir=$p", '--no-first-run', '--no-default-browser-check', '--new-window', 'about:blank' -PassThru
+```
+
+Never the owner's own profile, never a signed-in one. Afterwards close that window and send the profile folder to the Recycle Bin.
