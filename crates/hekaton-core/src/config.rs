@@ -28,7 +28,7 @@ pub const ACK_COMMAND: &str = "hekaton acknowledge";
 pub const LOOPBACK_ADDRESSES: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
 
 /// Every key this module knows, in the order of the Python `DEFAULTS` table.
-pub const KEYS: [&str; 41] = [
+pub const KEYS: [&str; 45] = [
     "port",
     "bind",
     "allow_remote_bind",
@@ -70,6 +70,10 @@ pub const KEYS: [&str; 41] = [
     "stop_key",
     "driving_sign_capture",
     "hand_back",
+    "confirm_each",
+    "prefer",
+    "voice",
+    "setup",
 ];
 
 /// The built-in default of `key`, or `None` for a key hekaton does not know.
@@ -169,6 +173,15 @@ pub fn default_value(key: &str) -> Option<Value> {
         // 20 s after its last step) stops it, like the stop key: a low-level mouse hook while
         // driving. "all" adds key presses (and a keyboard hook); "off" turns it off
         "hand_back" => Value::from("mouse"),
+        // 2026-12-18 first-run setup (crate::setup): "1" puts every call that acts to the person
+        // first, where the AI app can show a card
+        "confirm_each" => Value::from(false),
+        // "cost": smaller pictures (shot_long 768 unless set) for fewer tokens; "speed" the default
+        "prefer" => Value::from("speed"),
+        // the person wants to talk to it ("hey Hekaton"); read by the ear and Talk
+        "voice" => Value::from(false),
+        // how first-run setup ended ({how, at, version, skipped?}); absent: not asked yet
+        "setup" => Value::Null,
         _ => return None,
     })
 }
@@ -350,6 +363,47 @@ impl Config {
         std::fs::write(path, text)
     }
 
+    /// Write `values` into `config.json`, keeping every other key. With `keep_existing`, a key the
+    /// file already has is left as it is; the names of those keys are returned. A file that exists but
+    /// is not a JSON object is left alone and reported, never overwritten.
+    pub fn save_keys(
+        &self,
+        values: &Map<String, Value>,
+        keep_existing: bool,
+    ) -> std::io::Result<Vec<String>> {
+        let path = self.paths.config();
+        let mut doc = match std::fs::read_to_string(&path) {
+            Ok(text) if text.trim().is_empty() => Map::new(),
+            Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Ok(Value::Object(m)) => m,
+                _ => {
+                    return Err(std::io::Error::other(format!(
+                        "{} is not a JSON object, so it was not changed",
+                        path.display()
+                    )));
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Map::new(),
+            Err(e) => return Err(e),
+        };
+        let mut kept = Vec::new();
+        for (k, v) in values {
+            if keep_existing && doc.contains_key(k) {
+                kept.push(k.clone());
+            } else {
+                doc.insert(k.clone(), v.clone());
+            }
+        }
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut text =
+            serde_json::to_string_pretty(&Value::Object(doc)).map_err(std::io::Error::other)?;
+        text.push('\n');
+        std::fs::write(path, text)?;
+        Ok(kept)
+    }
+
     /// `config.json` as a flat object. Missing, unreadable, not JSON, or not an object: empty.
     /// Python `_read_config_file`.
     pub fn read_file(&self) -> Map<String, Value> {
@@ -379,8 +433,12 @@ impl Config {
             }
             return Value::from(raw);
         }
-        if let Some(v) = self.read_file().get(key) {
+        let file = self.read_file();
+        if let Some(v) = file.get(key) {
             return v.clone();
+        }
+        if key == "shot_long" && file.get("prefer").and_then(Value::as_str) == Some("cost") {
+            return Value::from(crate::setup::COST_SHOT_LONG);
         }
         if key != "safety_profile"
             && let Some(v) = self.profile().default_for(key)

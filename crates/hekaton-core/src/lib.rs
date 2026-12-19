@@ -35,6 +35,7 @@ pub mod request;
 pub mod safety;
 pub mod scale;
 pub mod settle;
+pub mod setup;
 pub mod simple;
 pub mod state;
 pub mod textutil;

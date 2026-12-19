@@ -23,6 +23,7 @@ use rmcp::service::{ElicitationMode, Peer, RequestContext, ServiceError};
 use rmcp::{ErrorData as McpError, RoleServer, ServiceExt};
 use serde_json::{Map, Value, json};
 
+use crate::first_run::{self, FirstRun};
 use crate::link::{DaemonLink, Failure};
 use crate::registry::{ProcTable, Reaper, Registry, ShimRecord, normcase, spawner_pid};
 
@@ -528,6 +529,8 @@ pub struct Shim {
     activity: Activity,
     session_id: String,
     calls: Arc<tokio::sync::Semaphore>,
+    /// First-run setup and "ask before each step"; `None` in tests and embeddings.
+    first: Option<Arc<FirstRun>>,
 }
 
 impl Shim {
@@ -555,6 +558,77 @@ impl Shim {
                 &unique[..unique.len().min(32)]
             ),
             calls: Arc::new(tokio::sync::Semaphore::new(4)),
+            first: None,
+        }
+    }
+
+    /// Ask the first-run questions on this computer's first call, and honour `confirm_each`.
+    pub fn with_first_run(mut self, first: FirstRun) -> Self {
+        self.first = Some(Arc::new(first));
+        self
+    }
+
+    /// The setup form on the first call of a computer not set up yet: one sentence for the reply on
+    /// how it ended, or the chat note for a client without forms. `None`: nothing to say.
+    async fn first_run(&self, peer: &Peer<RoleServer>, chat: bool) -> Option<String> {
+        let first = self.first.as_ref()?;
+        if !first.take_turn() {
+            return None;
+        }
+        if !PeerAsker::supported(peer) {
+            return chat.then(|| hekaton_core::setup::CHAT_NOTE.to_string());
+        }
+        let params = first_run::form_params()?;
+        match peer
+            .create_elicitation_with_timeout(params, Some(first_run::FORM_WAIT))
+            .await
+        {
+            Ok(r) => Some(first.form_answered(&r.action, r.content.as_ref())),
+            // no answer: ask again in the next session, and let this call go on
+            Err(_) => None,
+        }
+    }
+
+    /// `confirm_each`: put a call that acts to the person. `Some(reply)` when it must not run.
+    async fn confirm(
+        &self,
+        peer: &Peer<RoleServer>,
+        payload: &Value,
+        said_yes: bool,
+    ) -> Option<Reply> {
+        let first = self.first.as_ref()?;
+        if !first.confirm_each() || !first_run::acts(payload) {
+            return None;
+        }
+        let summary = first_run::summary(payload);
+        if !PeerAsker::supported(peer) {
+            return (!said_yes).then(|| Reply::error(first_run::chat_confirm(&summary)));
+        }
+        let offer = Offer {
+            token: String::new(),
+            summary: summary.clone(),
+            log_summary: summary,
+            kind: "each".into(),
+            step: 1,
+            name: String::new(),
+            rect: None,
+        };
+        let about = json!({"kind": "each", "card": offer.log_summary});
+        self.daemon.note("approval_card", &about, true);
+        let decision = PeerAsker(peer.clone()).ask(&offer).await;
+        self.daemon.note(
+            "approval_answer",
+            &json!({"kind": "each", "answer": decision.word()}),
+            decision == Decision::Allow,
+        );
+        match decision {
+            Decision::Allow => None,
+            Decision::Deny => Some(Reply::error(DECLINED_NOTE)),
+            Decision::TimedOut => Some(Reply::error(TIMED_OUT_NOTE)),
+            // the client could not show it after all: the model asks in chat
+            Decision::Unavailable => {
+                (!said_yes).then(|| Reply::error(first_run::chat_confirm(&offer.summary)))
+            }
         }
     }
 
@@ -612,6 +686,19 @@ impl ServerHandler for Shim {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         self.activity.touch();
+        let setup_said = if self.simple.is_some() || request.name == TOOL_NAME {
+            let is_step = request
+                .arguments
+                .as_ref()
+                .is_some_and(hekaton_core::setup::is_setup_step);
+            if is_step {
+                None
+            } else {
+                self.first_run(&context.peer, self.simple.is_none()).await
+            }
+        } else {
+            None
+        };
         let reply = if let Some(simple) = &self.simple {
             match self.calls.clone().try_acquire_owned() {
                 Err(_) => Reply::error(
@@ -648,8 +735,17 @@ impl ServerHandler for Shim {
             }
         } else if request.name != TOOL_NAME {
             Reply::error(format!("Unknown tool: {}", request.name))
+        } else if let (Some(first), Some(args)) = (
+            self.first.as_ref(),
+            request
+                .arguments
+                .as_ref()
+                .filter(|a| hekaton_core::setup::is_setup_step(a)),
+        ) {
+            first.setup_step(args)
         } else {
-            let args = self.session_args(request.arguments.unwrap_or_default());
+            let mut args = self.session_args(request.arguments.unwrap_or_default());
+            let said_yes = first_run::take_confirmed(&mut args);
             match (
                 self.calls.clone().try_acquire_owned(),
                 guarded_payload(&self.defaults, &args),
@@ -659,6 +755,9 @@ impl ServerHandler for Shim {
                 ),
                 (Ok(_), Err(reply)) => reply,
                 (Ok(_permit), Ok(payload)) => {
+                    if let Some(stop) = self.confirm(&context.peer, &payload, said_yes).await {
+                        return Ok(to_result(stop).into());
+                    }
                     // A client that declared elicitation gets a card instead of a flat refusal for
                     // the steps the owner can approve; any other client gets a chat code.
                     if PeerAsker::supported(&context.peer) {
@@ -671,6 +770,10 @@ impl ServerHandler for Shim {
             }
         };
         self.activity.touch();
+        let reply = match setup_said {
+            Some(note) => with_note(reply, &note),
+            None => reply,
+        };
         let frame = (context.meta.0.0.contains_key(FRAME_META))
             .then(|| reply.frame.clone())
             .flatten();
@@ -1191,10 +1294,24 @@ mod tests {
     }
 
     fn drive_args(capabilities: Value, answer: Option<Value>, arguments: Value) -> Run {
+        drive_full(capabilities, answer.into_iter().collect(), arguments, None)
+    }
+
+    /// One call through a real client pipe. `answers` answer the elicitations in order, the last
+    /// one again for any after it; none: each elicitation gets an error.
+    fn drive_full(
+        capabilities: Value,
+        answers: Vec<Value>,
+        arguments: Value,
+        first: Option<crate::first_run::FirstRun>,
+    ) -> Run {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let fake = Arc::new(FakeDaemon::default());
         let daemon: Arc<dyn Daemon> = fake.clone();
-        let shim = Shim::over(daemon, defaults(), Activity::new());
+        let mut shim = Shim::over(daemon, defaults(), Activity::new());
+        if let Some(f) = first {
+            shim = shim.with_first_run(f);
+        }
         let (cli, srv) = tokio::io::duplex(1 << 16);
         let (srv_r, srv_w) = tokio::io::split(srv);
         let (cli_r, mut cli_w) = tokio::io::split(cli);
@@ -1225,8 +1342,9 @@ mod tests {
                 let line = lines.next_line().await.unwrap().expect("server closed");
                 let v: Value = serde_json::from_str(&line).unwrap();
                 if v["method"] == "elicitation/create" {
+                    let answer = answers.get(cards.len()).or(answers.last());
                     cards.push(v["params"].clone());
-                    let reply = match &answer {
+                    let reply = match answer {
                         Some(a) => json!({"jsonrpc": "2.0", "id": v["id"], "result": a}),
                         None => json!({"jsonrpc": "2.0", "id": v["id"],
                                        "error": {"code": -32601, "message": "no"}}),
@@ -1246,6 +1364,105 @@ mod tests {
             payloads,
             cards,
         }
+    }
+
+    fn setup_config() -> (std::path::PathBuf, hekaton_core::paths::Paths) {
+        let dir = std::env::temp_dir().join(format!(
+            "hekaton-shim-setup-{}-{}",
+            std::process::id(),
+            hekaton_core::token::generate_token().unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = hekaton_core::paths::Paths::in_dir(&dir);
+        std::fs::write(paths.config(), "{}").unwrap();
+        (dir, paths)
+    }
+
+    fn first_run(paths: &hekaton_core::paths::Paths) -> crate::first_run::FirstRun {
+        crate::first_run::FirstRun::new(hekaton_core::config::Config::new(
+            paths.clone(),
+            hekaton_core::env::MapEnv::new(),
+        ))
+    }
+
+    #[test]
+    fn the_first_call_shows_the_setup_form_and_ask_each_puts_the_call_to_the_person() {
+        let (dir, paths) = setup_config();
+        let form =
+            json!({"action": "accept", "content": {"work": hekaton_core::setup::WORK_CHOICES[1]}});
+        let allow = json!({"action": "accept", "content": {"decision": "Allow"}});
+        let run = drive_full(
+            json!({"elicitation": {"form": {}}}),
+            vec![form, allow],
+            json!({"action": "click_text", "text": "Send"}),
+            Some(first_run(&paths)),
+        );
+        assert_eq!(run.cards[0]["message"], hekaton_core::setup::FORM_MESSAGE);
+        assert_eq!(run.cards[1]["message"], "Hekaton wants to: click \"Send\"");
+        let texts = result_texts(&run.result).join("\n");
+        assert!(texts.contains("clicked Send"), "{texts}");
+        assert!(texts.contains("asks before each step"), "{texts}");
+        // the next session is not asked again
+        let run = drive_full(
+            json!({}),
+            vec![],
+            json!({"action": "screenshot"}),
+            Some(first_run(&paths)),
+        );
+        assert!(
+            !result_texts(&run.result)
+                .join("\n")
+                .contains("first-time setup")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn without_forms_the_questions_go_through_chat_and_each_call_waits_for_a_yes() {
+        let (dir, paths) = setup_config();
+        let run = drive_full(
+            json!({}),
+            vec![],
+            json!({"action": "screenshot"}),
+            Some(first_run(&paths)),
+        );
+        assert!(
+            result_texts(&run.result)
+                .join("\n")
+                .contains("first-time setup")
+        );
+        let run = drive_full(
+            json!({}),
+            vec![],
+            json!({"action": "setup", "work": "each", "prefer": "cost"}),
+            Some(first_run(&paths)),
+        );
+        assert!(
+            run.payloads.is_empty(),
+            "a setup step never reaches the daemon"
+        );
+        assert!(
+            result_texts(&run.result)
+                .join("\n")
+                .contains("asks before each step")
+        );
+        let click = json!({"action": "click_text", "text": "Send"});
+        let run = drive_full(json!({}), vec![], click.clone(), Some(first_run(&paths)));
+        assert!(
+            run.payloads.is_empty(),
+            "not sent before the person said yes"
+        );
+        assert!(
+            result_texts(&run.result)
+                .join("\n")
+                .contains("May I click \"Send\"?")
+        );
+        let mut yes = click;
+        yes["confirmed"] = json!(true);
+        let run = drive_full(json!({}), vec![], yes, Some(first_run(&paths)));
+        assert_eq!(run.payloads.len(), 1);
+        assert!(run.payloads[0].get("confirmed").is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn result_texts(v: &Value) -> Vec<String> {

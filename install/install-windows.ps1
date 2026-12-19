@@ -63,18 +63,16 @@ try {
         Write-Host "==> Added $dest to your PATH (new terminals pick it up)"
     }
 
-    if (Get-Command claude -ErrorAction SilentlyContinue) {
-        Write-Host '==> Registering Hekaton with Claude Code'
-        & claude mcp remove hekaton -s user 2>&1 | Out-Null
-        & claude mcp add -s user hekaton -- $exe mcp
-    }
+    Write-Host '==> Adding Hekaton to the AI apps on this PC (Claude Code, Claude Desktop, Codex, Hermes, Cursor)'
+    & $exe connect
 
     Write-Host ''
     Write-Host "Hekaton is installed: $exe"
     Write-Host ''
     Write-Host 'Still to do, once:'
-    Write-Host "  1. Read and accept the safety notice:   & `"$exe`" acknowledge"
-    Write-Host "  2. Any other MCP client: add this server   { `"command`": `"$($exe -replace '\\', '\\')`", `"args`": [`"mcp`"] }"
+    Write-Host "  1. Read and accept the safety notice, then answer 3 quick setup questions:   & `"$exe`" acknowledge"
+    Write-Host "  2. An AI app installed later:   & `"$exe`" connect"
+    Write-Host "     Any other MCP app: add this server   { `"command`": `"$($exe -replace '\\', '\\')`", `"args`": [`"mcp`"] }"
 }
 finally {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue

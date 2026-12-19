@@ -35,7 +35,7 @@ irm https://github.com/basecutapp/hekaton/releases/latest/download/install-windo
 
 This puts `hekaton.exe` in `%LOCALAPPDATA%\Programs\Hekaton` and adds that folder to your PATH.
 
-Both installers check each download against the release's `SHA256SUMS.txt`. That file comes from the same release as the download, so it only catches a broken download. For a check against a hash published apart from the release, copy the hash for your version from the table below into `HEKATON_SHA256` first; the installer then refuses a download that does not match it. Without it, the installer prints the hash so you can compare it yourself. If Claude Code is installed, they register Hekaton with it. To update later, run the same line again. To install a specific version, set `HEKATON_VERSION=v0.5.1` first.
+Both installers check each download against the release's `SHA256SUMS.txt`. That file comes from the same release as the download, so it only catches a broken download. For a check against a hash published apart from the release, copy the hash for your version from the table below into `HEKATON_SHA256` first; the installer then refuses a download that does not match it. Without it, the installer prints the hash so you can compare it yourself. They add Hekaton to the AI apps they find (Claude Code, Claude Desktop, Codex, Hermes, Cursor). To update later, run the same line again. To install a specific version, set `HEKATON_VERSION=v0.5.1` first.
 
 The program is not code-signed yet. The Windows installer no longer removes the "downloaded from the internet" mark, so Windows may warn the first time you start `hekaton.exe` yourself.
 
@@ -58,15 +58,18 @@ Prefer to install by hand? Each [release](https://github.com/basecutapp/hekaton/
 
 ## Connect an AI agent
 
-Hekaton is an MCP server that speaks over stdio. The command is `hekaton mcp`.
+Hekaton is an MCP server that speaks over stdio. The command is `hekaton mcp`. The installers already add it to every AI app they find; for an app installed later, one line does it:
 
-**Claude Code** (the installers already do this):
+| App | One line |
+| --- | --- |
+| Any of the apps below, all at once | `hekaton connect` |
+| Claude Code | `hekaton connect claude-code` (or `claude mcp add -s user hekaton -- <path to hekaton> mcp`) |
+| Claude Desktop | `hekaton connect claude-desktop`, then quit and reopen Claude |
+| Codex and the ChatGPT desktop app | `hekaton connect codex` (or `codex mcp add hekaton -- <path to hekaton> mcp`) |
+| Hermes Agent | `hekaton connect hermes` (or `hermes mcp add hekaton --command <path to hekaton> --args mcp`) |
+| Cursor | `hekaton connect cursor` |
 
-```bash
-claude mcp add -s user hekaton -- /path/to/hekaton mcp
-```
-
-**Claude Desktop, Cursor, Hermes and other MCP clients.** Add a server entry like this:
+**Any other MCP app.** Add a server entry like this:
 
 ```json
 {
@@ -80,6 +83,8 @@ claude mcp add -s user hekaton -- /path/to/hekaton mcp
 ```
 
 On Windows, the command is `C:\\Users\\you\\AppData\\Local\\Programs\\Hekaton\\hekaton.exe`.
+
+**First-time setup.** The first time an AI app asks Hekaton to do something, Hekaton asks four questions once: how it should work (ask only before risky steps, ask before each step, or on its own), speed or lower cost, voice ("hey Hekaton"), and which apps it may use. An app that can show a form (Claude Code, Hermes) shows them as one short form with the recommended answers already picked; in other apps the AI asks them in chat. Skipping changes nothing and never holds up the task. `hekaton setup` in a terminal asks them again and can change any answer; `HEKATON_SETUP=0` turns the questions off for scripts.
 
 **An agent with a shell and no MCP** can use the command line instead: `hekaton hk computer action=screenshot`. Run `hekaton hk help` for the syntax.
 

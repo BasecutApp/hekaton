@@ -21,7 +21,7 @@ use crate::shim::{Activity, Shim, reaper_for, serve_stdio, start_reaper};
 use crate::start::Starter;
 
 /// The short usage line.
-pub const USAGE: &str = "usage: hekaton <acknowledge|status|start|stop|pause|resume|job start|job end|lock|unlock|approve CODE|deny CODE|doctor|daemon|mcp|hk|--version|--build-info>";
+pub const USAGE: &str = "usage: hekaton <acknowledge|setup|connect [app]|status|start|stop|pause|resume|job start|job end|lock|unlock|approve CODE|deny CODE|doctor|daemon|mcp|hk|--version|--build-info>";
 
 fn exe_path() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hekaton"))
@@ -151,6 +151,8 @@ pub fn main(args: Vec<String>) -> i32 {
         #[cfg(windows)]
         hekaton_win::POINTER_GUARD => cmd_pointer_guard(&rest),
         "acknowledge" => cmd_acknowledge(),
+        "setup" => cmd_setup(),
+        "connect" => cmd_connect(&rest),
         "lock" => cmd_lock(&rest),
         "unlock" => cmd_unlock(),
         "approve" => cmd_answer(&rest, true),
@@ -256,7 +258,12 @@ fn cmd_mcp(mut rest: Vec<String>) -> i32 {
         .ok()
         .and_then(|backend| reaper_for(backend, &cfg, activity.clone()))
         .map(start_reaper);
-    let result = serve_stdio(Shim::new(link, defaults, activity).with_profile(profile));
+    let first = crate::first_run::FirstRun::new(Config::from_system());
+    let result = serve_stdio(
+        Shim::new(link, defaults, activity)
+            .with_profile(profile)
+            .with_first_run(first),
+    );
     if let Some(cleanup) = cleanup {
         cleanup.run();
     }
@@ -538,6 +545,74 @@ fn cmd_acknowledge() -> i32 {
             1
         }
     }
+}
+
+/// `setup`: the four first-run questions at the owner's terminal; may change earlier answers.
+fn cmd_setup() -> i32 {
+    if !io::stdin().is_terminal() {
+        eprintln!(
+            "hekaton setup asks the person at this computer, in their own terminal. Its input is not a terminal here, so nothing changed."
+        );
+        return 1;
+    }
+    let cfg = Config::from_system();
+    let mut read_answer = || {
+        print!("> ");
+        let _ = io::stdout().flush();
+        let mut line = String::new();
+        match io::stdin().lock().read_line(&mut line) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => Some(line),
+        }
+    };
+    match hekaton_core::setup::run_terminal(&cfg, &mut read_answer, &mut io::stdout(), true) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("hekaton: could not save the answers: {e}");
+            1
+        }
+    }
+}
+
+/// `connect [app]`: add Hekaton to an AI app in one step; no app: every one found here.
+fn cmd_connect(rest: &[String]) -> i32 {
+    use crate::connect::{APPS, Outcome, connect};
+    let exe = exe_path().display().to_string();
+    let apps: Vec<&str> = match rest.first().map(String::as_str) {
+        None | Some("all") => APPS.to_vec(),
+        Some(a) if APPS.contains(&a) => vec![a],
+        Some(a) => {
+            eprintln!(
+                "hekaton connect: unknown app {a:?}. Use one of: {}",
+                APPS.join(", ")
+            );
+            return 2;
+        }
+    };
+    let (mut done, mut failed) = (0, 0);
+    for app in &apps {
+        match connect(app, &exe) {
+            Outcome::Done(said) => {
+                done += 1;
+                println!("{said}");
+            }
+            Outcome::Missing if apps.len() == 1 => {
+                failed += 1;
+                println!("{app}: not found on this computer.");
+            }
+            Outcome::Missing => {}
+            Outcome::Failed(e) => {
+                failed += 1;
+                println!("{app}: not connected: {e}");
+            }
+        }
+    }
+    if done == 0 && failed == 0 {
+        println!(
+            "No AI app found. Any MCP app can use Hekaton with this server: {{\"command\": {exe:?}, \"args\": [\"mcp\"]}}"
+        );
+    }
+    i32::from(failed > 0)
 }
 
 // ------------------------------------------------------------------------------ gaming lock

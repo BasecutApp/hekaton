@@ -522,6 +522,20 @@ impl Reply {
             frame: None,
         }
     }
+
+    /// A one-block reply that is not an error.
+    pub fn text(message: impl Into<String>) -> Self {
+        Self {
+            blocks: vec![Block::Text(message.into())],
+            is_error: false,
+            frame: None,
+        }
+    }
+
+    /// Does any text block contain `needle`?
+    pub fn text_contains(&self, needle: &str) -> bool {
+        self.blocks.iter().any(|b| b.text_contains(needle))
+    }
 }
 
 fn python_str(v: &Value) -> String {
@@ -532,6 +546,10 @@ fn python_str(v: &Value) -> String {
 }
 
 /// Python truthiness of a JSON value.
+pub fn truthy_value(v: &Value) -> bool {
+    truthy(v)
+}
+
 fn truthy(v: &Value) -> bool {
     crate::config::truthy(v)
 }

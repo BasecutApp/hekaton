@@ -5,8 +5,8 @@
 #
 # It downloads hekaton-macos.zip, checks it against SHA256SUMS.txt (and against HEKATON_SHA256
 # when you set it to the hash published in the README), installs hekaton.app into
-# ~/Applications with its LaunchAgent, and registers the MCP server with Claude Code when the `claude`
-# command is there. HEKATON_VERSION=v0.5.1 picks a release (default: the latest).
+# ~/Applications with its LaunchAgent, and adds the MCP server to the AI apps it finds
+# (`hekaton connect`). HEKATON_VERSION=v0.5.1 picks a release (default: the latest).
 # HEKATON_DRY_RUN=1 stops after the download is checked and unpacked (tests).
 set -euo pipefail
 
@@ -53,11 +53,8 @@ fi
 bash "$WORK/hekaton-macos/install.sh" --app "$WORK/hekaton-macos/hekaton.app" --keep-signature --yes
 
 BIN="$HOME/Applications/hekaton.app/Contents/MacOS/hekaton"
-if command -v claude >/dev/null 2>&1; then
-  echo "==> Registering Hekaton with Claude Code"
-  claude mcp remove hekaton -s user >/dev/null 2>&1 || true
-  claude mcp add -s user hekaton -- "$BIN" mcp
-fi
+echo "==> Adding Hekaton to the AI apps on this Mac (Claude Code, Claude Desktop, Codex, Hermes, Cursor)"
+"$BIN" connect || true
 
 cat <<EOF
 
@@ -66,6 +63,7 @@ Hekaton is installed: $BIN
 Still to do, once:
   1. In System Settings > Privacy & Security, switch Hekaton ON under Accessibility and under
      Screen & System Audio Recording.
-  2. Read and accept the safety notice:   "$BIN" acknowledge
-  3. Any other MCP client: add this server   { "command": "$BIN", "args": ["mcp"] }
+  2. Read and accept the safety notice, then answer 3 quick setup questions:   "$BIN" acknowledge
+  3. An AI app installed later:   "$BIN" connect
+     Any other MCP app: add this server   { "command": "$BIN", "args": ["mcp"] }
 EOF

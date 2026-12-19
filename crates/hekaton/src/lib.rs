@@ -6,6 +6,8 @@
 
 pub mod cli;
 pub mod client;
+pub mod connect;
+pub mod first_run;
 pub mod hk;
 pub mod link;
 pub mod platform;

@@ -233,6 +233,10 @@ pub fn run_acknowledge(
         cfg.paths().ack().display()
     )?;
     ask_for_allowed_apps(cfg, read_answer, out)?;
+    // 2026-12-18: the rest of first-run setup, right here, so the AI app does not ask it later
+    if crate::setup::needed(cfg) {
+        crate::setup::run_terminal(cfg, read_answer, out, false)?;
+    }
     Ok(0)
 }
 

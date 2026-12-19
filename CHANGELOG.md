@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**One step to start, four questions once.** `hekaton connect` adds Hekaton to Claude Code, Claude Desktop, Codex (and the ChatGPT desktop app), Hermes and Cursor, each the way that app documents it; `hekaton connect codex` does one. The installers run it for every app they find.
+
+- The first time an AI app asks Hekaton to do something, Hekaton asks once: how it should work (ask only before risky steps, ask before each step, or on its own), speed or lower cost, voice, and which apps it may use. An app that can show a form gets one short form with the recommended answers picked; any other app's AI asks in chat and answers with a `setup` step that the MCP server keeps. Cancel or no answer changes nothing and the task goes on. `hekaton acknowledge` asks the same right after the notice, and `hekaton setup` can change any answer later.
+- Answers from a form or a chat only fill settings the owner has not set, and a model can never switch the microphone on. "Ask before each step" puts every call that acts to the person as an Allow/Deny card, or as a one-line question in chat where the app has no cards. "Lower cost" sends 768-pixel pictures instead of 1024.
+
 **Talk to it from any AI app, and interrupt it.** Hekaton can now hear the person, whichever app's model drives it: the Claude app, Claude Code, Codex, a local model. A program that reads speech (an "ear") sends what it hears to the daemon, and every app's calls get the same words the same way.
 
 - When the person starts talking, the running call stops before its next input, waits for the end of the sentence, and its reply carries what they said. A call that would act after they spoke does not run until the model has heard them. The newest words win.
