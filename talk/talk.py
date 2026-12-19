@@ -45,6 +45,20 @@ def addressed(text):
     return any(wake.is_name(w[:k]) for k in (1, 2, 3))
 
 
+def stopped_note(st, still=False):
+    """What the bar says while Hekaton is paused: by what, how long ago, and how to let it act."""
+    by = st.get("by") if st.get("by") not in (None, "", "unknown") else None
+    at = st.get("at"); ago = st.get("ago") or (since(time.time() - at) if at else None)
+    why = (f" by {by}" if by else "") + (f", {ago} ago" if ago else "")
+    key = "+".join(k.capitalize() for k in str(st.get("key") or "").split("+") if k)
+    return f'Hekaton is still stopped{why}. Press {key} or say "go on" again.' if still and key else f'Hekaton is {"still " if still else ""}stopped{why}. Say "go on" to let it act.'
+
+
+def since(secs):
+    secs = int(max(0, secs))
+    return f"{secs} s" if secs < 60 else f"{secs // 60} min" if secs < 3600 else f"{secs // 3600} h" + (f" {secs % 3600 // 60} min" if secs % 3600 // 60 else "")
+
+
 def unnamed(text):
     """`text` without its name in front ("hey Hekaton, go on" -> "go on")."""
     woke, after = wake.wake(text)
@@ -363,7 +377,7 @@ class App:
     def __init__(self, a, log):
         self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.asks, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, [], secrets.token_hex(16); self.asks_lock = threading.Lock()
         self.file = HOME / "settings.json"; self.planned = self.job_app = ""; self.showing = False; self.t0 = time.time(); self.gate = threading.Lock(); self.asleep, self.spotter, self.heard_at = False, None, time.time()
-        self.active_at, self.mic_users, self.mic_base, self.mic_read, self.mic_others, self.named_shown = time.time(), None, None, 0.0, set(), False
+        self.active_at, self.mic_users, self.mic_base, self.mic_read, self.mic_others, self.named_shown, self.pause_seen = time.time(), None, None, 0.0, set(), False, 0.0
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
             if getattr(a, k) is not None: self.cfg[k] = getattr(a, k)
@@ -438,7 +452,7 @@ class App:
         if q.get("paused") and q.get("again") and (self.voice_paused or time.time() - self.decided_at < 3):  # the voice's own pause (no hold)
             self.decided.wait(14); return {"again": True, "since": self.paused_at} if self.decision == "again" and not self.stopped else {}  # a freeze ends by 12 s
         if q.get("paused") and time.time() < self.turning and not self.held(): return {}  # Talk's own short pause for a correction, already lifted; a hand-back in that time still stops (hk-review 13)
-        if q.get("paused") and not self.stopped: self.stop(); return {}  # the person took the mouse back or pressed the stop key: the reply being written goes too, not only the steps
+        if q.get("paused") and not self.stopped: self.stop("Talk, finding it stopped", outside=True); return {}  # the person took the mouse back or pressed the stop key: the reply being written goes too, not only the steps
         if "hands" in q: return {"told": self.crew.send(q["hands"])}
         if "hold" in q or "press" in q:  # rect: the button itself, so the person sees which one
             return {"no": not self.wait({"text": "About to " + (q.get("press") or f'press "{q["hold"]}"'), "spot": q.get("rect"), "until": time.time() + self.a.hold_for, "yes": "Do it now"}, True)} if self.cfg["countdown"] else {}
@@ -481,7 +495,7 @@ class App:
         if not (self.working and not self.stopped and not self.question and (kind == "turn" or force)): return False
         self.log("TURN", " ".join(words)); self.turning = time.time() + 3; self.cut_once = True
         def hands():  # its own short pause; the pointer and the frame stay up
-            self.hekaton("pause")
+            self.pause("Talk, for a correction")
             with self.gate:  # a Stop that came in the meantime stays a stop: nothing here switches Hekaton back on
                 if self.stopped: return
                 self.hekaton("resume")
@@ -519,7 +533,7 @@ class App:
         while True:
             try: what = self.holds.get(timeout=0.02 if self.voice_paused else 1)
             except queue.Empty:  # while the voice's pause is on, Hekaton cannot see its stop key: Talk watches for it
-                if self.voice_paused and not self.stopped and plat.stop_key_down(): self.log("note", "the stop key during the voice's pause: a stop"); self.stop()
+                if self.voice_paused and not self.stopped and plat.stop_key_down(): self.log("note", "the stop key during the voice's pause: a stop"); self.stop("Talk, on Esc or Pause")
                 if self.voice_paused and time.time() - self.paused_at > 13: self.voice_resume()  # the listening stopped mid-way (asleep)
                 continue
             if what == "renew" and not self.holds.empty(): continue  # a newer word is waiting
@@ -533,7 +547,7 @@ class App:
         and which one it stopped before. The glow and the pointer go down until the pause is lifted."""
         if not self.frozen or self.stopped or self.voice_paused or not self.working: return  # nothing running: nothing to hold
         self.decision, self.voice_paused, self.paused_at = None, True, time.time(); self.decided.clear()
-        if self.door_post("pause") is None: self.hekaton("pause")
+        self.pause("Talk, while you spoke")
         time.sleep(0.05); self.mouse = plat.cursor()  # where its pointer stopped
 
     def voice_resume(self):
@@ -542,7 +556,7 @@ class App:
         if not self.voice_paused: return
         moved = self.mouse and (lambda p: abs(p[0] - self.mouse[0]) + abs(p[1] - self.mouse[1]) > 8)(plat.cursor())
         if self.cut_once or self.stopped: self.decision = "cut"
-        elif moved: self.decision = "cut"; self.log("note", "the mouse moved while the voice held the hands: a stop"); self.stop()
+        elif moved: self.decision = "cut"; self.log("note", "the mouse moved while the voice held the hands: a stop"); self.stop("Talk, when you took the mouse")
         else:
             self.decision = "again"
             if self.door_post("resume") is None: self.hekaton("resume")
@@ -575,11 +589,56 @@ class App:
                 return None
             except (OSError, ValueError): return None
 
-    def stop(self):
-        with self.gate: self.stopped = True; self.hekaton("pause")
+    def stop(self, by="Talk, on your stop", outside=False):
+        """Hekaton stops: its hands, the reply being written, a question on the bar. outside: Hekaton was stopped already, by
+        something else (its stop key, a hand-back, another program); the bar then says by what."""
+        with self.gate: was, self.stopped = self.stopped, True; self.pause(by)
+        if outside and was: return  # two looks found it stopped at once: one stop
         self.answer(False) if self.question else None
         if self.brain: self.brain.interrupt()
-        self.crew.interrupt(False); self.log("STOP", "hands stopped"); self.bar and self.bar.put("clear", 0); self.show("note", 'Stopped. Say "go on", or type.')
+        st = self.pause_state() if outside else None
+        self.crew.interrupt(False); self.log("STOP", "hands stopped" + (f": stopped outside Talk, by {(st or {}).get('by') or 'something Hekaton does not name'}" if outside else "")); self.bar and self.bar.put("clear", 0)
+        self.show("note", stopped_note(st) if outside and st and st["paused"] else 'Stopped. Say "go on", or type.')
+
+    def pause(self, by):
+        """Pause Hekaton and say who: `hekaton status` shows it until the resume (an older Hekaton ignores the name)."""
+        if self.door_post("pause", {"by": by}) is None: self.hekaton("pause")
+
+    def door_get(self, route):
+        """GET from Hekaton's daemon (its health: paused, by whom, since when). None when it does not answer."""
+        if self.a.hands or self.a.wav and not self.door: return None
+        for _ in (0, 1):
+            self.door = self.door or plat.hekaton_door()
+            if not self.door: return None
+            port, token = self.door
+            try: return json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/{route}", headers={"X-Hekaton-Token": token}), timeout=1).read() or b"{}")
+            except urllib.error.HTTPError as e:
+                if e.code == 401 and not self.a.wav: self.door = None; continue
+                return None
+            except (OSError, ValueError): return None
+
+    def pause_state(self, slow=False):
+        """Is Hekaton paused, by whom and since when: {"paused", "by", "at", "key"}, or None when it cannot be known. Straight from
+        its daemon (about a millisecond); slow: else from `hekaton status` (about 18 ms). An older Hekaton does not say who."""
+        h = self.door_get("health")
+        if h is not None: return {"paused": bool(h.get("paused")), "by": h.get("paused_by"), "at": h.get("paused_at"), "key": h.get("hotkey")}
+        if not slow or self.a.hands or self.a.wav: return None
+        r = self.hekaton("status"); out = (r.stdout or b"").decode("utf-8", "replace") if r else ""
+        if "running" not in out: return None
+        by = re.search(r"paused by: (.+?)(?:, (\d+ (?:s|min|h)[\w ]*?) ago)? \(lift it", out); key = re.search(r"stop and resume key: ([^)\s]+)\)", out)
+        return {"paused": "paused: true" in out.lower(), "by": by and by.group(1), "at": None, "ago": by and by.group(2), "key": key and key.group(1)}
+
+    def watch_pause(self):
+        """Keep Talk true to Hekaton, every 2 s: stopped from outside Talk (its stop key, taking the mouse back, another program)
+        is a stop here too, with what stopped it on the bar; let go from outside (its stop and resume key, `hekaton resume`) lets
+        Talk go on too. The owner, 2026-12-19: a Talk said "Hekaton may act again" and he walked away, with Hekaton stopped."""
+        st = self.pause_state()
+        if not st: return
+        with self.gate:
+            if st["paused"] == self.stopped or self.voice_paused or time.time() < self.turning or self.over: return  # Talk's own short pauses
+            if not st["paused"]: self.stopped = False
+        if st["paused"]: return self.stop("Talk, finding it stopped", outside=True)
+        self.log("note", "Hekaton was let go outside Talk: it may act again"); self.show("note", "Hekaton may act again."); self.mood()
 
     def hekaton(self, *words): return None if self.a.hands else subprocess.run([str(HEKATON), *words], capture_output=True, creationflags=QUIET)
     def held(self, again=0.5):
@@ -599,6 +658,7 @@ class App:
             if self.jobs is not None and (on and time.time() - self.jobs > 20 or self.jobs and not self.working): self.job(on)
             if not self.working: self.acted = False
             if self.working or self.question or self.testing: self.heard_at = self.active_at = time.time()
+            if time.time() - self.pause_seen >= 2: self.pause_seen = time.time(); self.watch_pause()
             need = self.needs_name()
             if need and not self.named_shown and not self.asleep: self.log("note", "its name first now: " + ("another program records" if self.mic_others else f"{self.cfg.get('follow_up', 30):g} s since its last turn")); self.show("note", 'Say "Hekaton" first')
             self.named_shown = need
@@ -656,21 +716,41 @@ class App:
             self.waking = True
         threading.Thread(target=self.begin, args=(True,), daemon=True).start()
 
-    def go(self): self.stopped = False; self.hekaton("resume"); self.log("note", "Hekaton may act again"); self.mood()
+    def go(self):
+        """"go on": Hekaton may act again. False, with the reason on the bar, when it is still stopped after all (something else
+        paused it again, or its daemon did not answer)."""
+        with self.gate:
+            self.stopped = False
+            if self.door_post("resume") is None: self.hekaton("resume")
+        st = self.pause_state(slow=True)
+        if st and st["paused"]:
+            with self.gate: self.stopped = True
+            self.log("note", f"still stopped after go on: {st.get('by') or 'by something Hekaton does not name'}"); self.show("note", stopped_note(st, True)); return False
+        self.log("note", "Hekaton may act again"); self.mood(); return True
+
+    def opened_stopped(self):
+        """Talk opens while Hekaton is paused (an older Talk's stop, its stop key): it says so at once, and it is stopped here too."""
+        st = self.pause_state(slow=True)
+        if not (st and st["paused"]): return False
+        with self.gate: self.stopped = True
+        self.log("STOP", f"Hekaton was stopped already when Talk opened: {st.get('by') or 'by something Hekaton does not name'}"); self.show("note", stopped_note(st)); return True
 
     def said(self, text):
         """A finished request from the voice."""
         if self.cfg.get("wake", True) and wake.dismissed(text): return self.sleep("asked")
         if self.stopped:
             text = unnamed(text); m = GO.match(text)
-            if not m: return self.show("note", 'Stopped. Say "go on" first, or type.')
-            self.go(); rest = text[m.end():].strip(); text = f"I stopped you. Now go on{', and: ' + rest if rest else ' where you were.'}"
+            if not m: st = self.pause_state(); return self.show("note", stopped_note(st) if st and st["paused"] else 'Stopped. Say "go on" first, or type.')
+            if not self.go(): return
+            rest = text[m.end():].strip(); text = f"I stopped you. Now go on{', and: ' + rest if rest else ' where you were.'}"
         self.tell("[finished] The whole request was: " + text)
 
     def typed(self, text):
         self.log("typed", text); self.heard_at = time.time()
         if self.brake(norm(text)): return
-        if self.stopped: self.go(); text = f"I stopped you earlier. {text}"
+        if self.stopped:
+            if not self.go(): return
+            text = f"I stopped you earlier. {text}"
         self.show("heard", text); self.glance(); self.tell("[finished] The whole request was: " + text)
 
     def learn(self, lines):
@@ -776,7 +856,7 @@ class App:
     def end(self):
         """The bar is gone already: everything Talk started ends, at the same time, in a few seconds at most. Its model, its hands and their bridges with them."""
         t0 = time.time(); busy = self.working; self.over = True; self.answer(False) if self.question else None
-        if busy: self.hekaton("pause"); self.hekaton("resume")  # a rule Hekaton still runs must not go on clicking with nobody to watch it
+        if busy: self.pause("Talk, closing"); self.hekaton("resume")  # a rule Hekaton still runs must not go on clicking with nobody to watch it
         with self.gate: b, self.brain = self.brain, None
         left = self.crew.away()
         if b: c = threading.Thread(target=b.close, daemon=True); c.start(); left.append(c)
@@ -845,9 +925,10 @@ def main():
     def work():
         if a.no_mic or a.wav or a.scene: app.begin()  # tests and recordings talk at once; a person starts the model by talking or typing
         else: app.show("note", "Getting ready...")
+        app.opened_stopped()
         if a.say: app.show("heard", a.say); app.said(a.say)
         if a.no_mic: return
-        app.hear = Reader(app.cfg["ear"], app.show); app.show("note", f"Listening. {name} hides me." if name else "Listening"); listen(a, app, app.show, lambda x: wake.rest(app.hear(x))); time.sleep(a.hold); app.quit()
+        app.hear = Reader(app.cfg["ear"], app.show); app.show("note", f"Listening. {name} hides me." if name else "Listening"); app.stopped and app.opened_stopped(); listen(a, app, app.show, lambda x: wake.rest(app.hear(x))); time.sleep(a.hold); app.quit()
     th = threading.Thread(target=work, daemon=True); th.start()
     try:
         if app.bar: app.bar.run()

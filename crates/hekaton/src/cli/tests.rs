@@ -476,3 +476,35 @@ fn doctor_names_a_locked_screen_and_a_virtual_machine() {
     );
     assert!(out.contains("docs/PARALLEL.md"), "{out}");
 }
+
+#[test]
+fn status_says_who_paused_it_and_how_long_ago() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let health = json!({
+        "version": "0.6.0", "paused": true, "paused_by": "Talk, on your stop",
+        "paused_at": now - 35 * 60, "hotkey": "ctrl+alt+shift+f12",
+        "idle_remaining_seconds": 10.0, "idle_timeout_seconds": 60
+    });
+    let (text, _) = status_text(Some(&health), Some(1), None);
+    assert!(
+        text.contains("  paused: True (stop and resume key: ctrl+alt+shift+f12)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  paused by: Talk, on your stop, 35 min ago (lift it: hekaton resume, or the stop and resume key)"),
+        "{text}"
+    );
+    let running =
+        json!({"version": "0.6.0", "paused": false, "paused_by": null, "paused_at": null});
+    assert!(
+        !status_text(Some(&running), Some(1), None)
+            .0
+            .contains("paused by")
+    );
+    assert_eq!(ago(12), "12 s");
+    assert_eq!(ago(3600), "1 h");
+    assert_eq!(ago(2 * 3600 + 5 * 60), "2 h 5 min");
+}

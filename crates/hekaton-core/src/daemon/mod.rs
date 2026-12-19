@@ -278,7 +278,7 @@ impl Daemon {
         let computer = self.computer.clone();
         let on_press: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             let paused = computer.pause_flag().toggle();
-            if paused && let Err(error) = computer.pause_and_release() {
+            if paused && let Err(error) = computer.pause_and_release_by("the stop and resume key") {
                 eprintln!("hekaton: paused, but owned input release failed: {error}");
             }
             eprintln!("hekaton: kill hotkey toggled, paused={paused}");
@@ -306,12 +306,20 @@ impl Daemon {
             return false;
         }
         let computer = self.computer.clone();
+        let key = sign.stop.hint().trim_end_matches(" = stop");
         let on_stop: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let who = match crate::state::take_stop_cause() {
+                Some("a hand-back") => {
+                    "taking back the mouse or keyboard while it acted".to_string()
+                }
+                Some(_) => format!("the stop key {key}"),
+                None => format!("the stop key {key} or taking back the mouse"),
+            };
             if computer.pause_flag().is_paused() {
                 return;
             }
             // pause_and_release sets the flag first, then lets go of a held button.
-            if let Err(error) = computer.pause_and_release() {
+            if let Err(error) = computer.pause_and_release_by(&who) {
                 eprintln!("hekaton: stopped, but owned input release failed: {error}");
             }
             eprintln!("hekaton: stopped by the stop key, paused=true");
@@ -420,7 +428,21 @@ impl Daemon {
             "pause" | "resume" => {
                 let pause = path == "pause";
                 if pause {
-                    if let Err(error) = self.computer.pause_and_release() {
+                    // who paused it, for `hekaton status`: {"by": "Talk, on your stop"}
+                    let by: String = args
+                        .get("by")
+                        .and_then(Value::as_str)
+                        .unwrap_or("hekaton pause from a program")
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(80)
+                        .collect();
+                    let by = if by.trim().is_empty() {
+                        "hekaton pause from a program".to_string()
+                    } else {
+                        by
+                    };
+                    if let Err(error) = self.computer.pause_and_release_by(&by) {
                         return Response::json(
                             500,
                             &json!({"ok": false, "error": format!("paused, but owned input release failed: {error}; inspect desktop before resuming")}),
@@ -524,6 +546,9 @@ impl Daemon {
         json!({
             "elevated": elevated,
             "paused": self.computer.pause_flag().is_paused(),
+            // who paused it and when (Unix seconds), until the resume; null while it is not paused
+            "paused_by": self.computer.pause_flag().why().map(|w| w.0),
+            "paused_at": self.computer.pause_flag().why().map(|w| w.1),
             "held": self.computer.is_held(),
             "read_only": truthy(&cfg.get("read_only")),
             "safety_profile": cfg.profile().name(),

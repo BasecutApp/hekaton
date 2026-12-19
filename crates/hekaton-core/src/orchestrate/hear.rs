@@ -71,7 +71,7 @@ impl Computer {
                 Ok("said".into())
             }
             Heard::Stop => {
-                self.pause_and_release()
+                self.pause_and_release_by("a spoken \"stop\"")
                     .map_err(|e| format!("paused, but owned input release failed: {e}"))?;
                 self.voice_stop
                     .store(self.pause.generation(), std::sync::atomic::Ordering::SeqCst);

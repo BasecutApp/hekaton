@@ -184,6 +184,18 @@ pub(crate) fn arm(
 
 /// When the person last used the mouse or keyboard, as a tick count, if that was after `own` (plus a
 /// little, since Windows stamps our own input a moment after we send it).
+/// The stop, saying first which listener fired, so the pause can name it in `hekaton status`.
+fn named(
+    on_stop: &Arc<dyn Fn() + Send + Sync>,
+    cause: &'static str,
+) -> Arc<dyn Fn() + Send + Sync> {
+    let on_stop = on_stop.clone();
+    Arc::new(move || {
+        hekaton_core::state::stop_cause(cause);
+        on_stop();
+    })
+}
+
 fn person_after(own: u32) -> Option<u32> {
     let mut info = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
@@ -248,7 +260,12 @@ fn start_holding(
             let listener = if settings.stop == hekaton_core::backend::StopKey::Off {
                 None
             } else {
-                match stop::Listener::start(settings.stop, own, clock, on_stop.clone()) {
+                match stop::Listener::start(
+                    settings.stop,
+                    own,
+                    clock,
+                    named(&on_stop, "the stop key"),
+                ) {
                     Ok(l) => Some(l),
                     Err(e) => {
                         let _ = tx.send(Err(e));
@@ -257,7 +274,10 @@ fn start_holding(
                 }
             };
             let hand_back = if settings.hand_back {
-                match takeover::Listener::start(settings.hand_back_keys, on_stop.clone()) {
+                match takeover::Listener::start(
+                    settings.hand_back_keys,
+                    named(&on_stop, "a hand-back"),
+                ) {
                     Ok(l) => Some(l),
                     Err(e) => {
                         let _ = tx.send(Err(e));

@@ -1412,3 +1412,59 @@ fn a_job_keeps_the_sign_up_until_it_ends_and_a_stop_ends_it_too() {
         "nothing comes up while it is stopped"
     );
 }
+
+#[test]
+fn status_says_who_paused_it_until_the_resume() {
+    let r = rig();
+    let health = |r: &Rig| body(&r.get("/health", Some(TOKEN)));
+    assert_eq!(health(&r)["paused_by"], Value::Null);
+    assert_eq!(health(&r)["paused_at"], Value::Null);
+    r.post("/pause", json!({"by": "Talk, on your stop"}));
+    let h = health(&r);
+    assert_eq!(h["paused"], true);
+    assert_eq!(h["paused_by"], "Talk, on your stop");
+    assert!(h["paused_at"].as_u64().unwrap() > 1_700_000_000, "{h}");
+    // a program that pauses again on finding it paused does not take the stop over
+    r.post("/pause", json!({"by": "another program"}));
+    assert_eq!(health(&r)["paused_by"], "Talk, on your stop");
+    r.post("/resume", json!({}));
+    assert_eq!(health(&r)["paused"], false);
+    assert_eq!(health(&r)["paused_by"], Value::Null);
+    // a pause that names no one, a long name, a name with a line break
+    r.post("/pause", json!({}));
+    assert_eq!(health(&r)["paused_by"], "hekaton pause from a program");
+    r.post("/resume", json!({}));
+    r.post("/pause", json!({"by": format!("x\n{}", "y".repeat(200))}));
+    let by = health(&r)["paused_by"].as_str().unwrap().to_string();
+    assert_eq!(by.chars().count(), 80);
+    assert!(!by.contains('\n'));
+    r.post("/resume", json!({}));
+    // a spoken stop
+    r.post("/voice", json!({"event": "ready"}));
+    r.post("/voice", json!({"event": "done", "text": "Stop."}));
+    assert_eq!(health(&r)["paused_by"], "a spoken \"stop\"");
+}
+
+#[test]
+fn the_stop_key_and_a_hand_back_say_which_they_were() {
+    let flag = crate::state::PauseFlag::new();
+    assert_eq!(flag.why(), None);
+    flag.set(true);
+    assert_eq!(flag.why().unwrap().0, "unknown");
+    flag.note("the stop key Shift+Esc"); // nobody named it yet: the first name given counts
+    assert_eq!(flag.why().unwrap().0, "the stop key Shift+Esc");
+    flag.note("Talk, finding it stopped");
+    assert_eq!(
+        flag.why().unwrap().0,
+        "the stop key Shift+Esc",
+        "the first one keeps it"
+    );
+    assert!(!flag.toggle());
+    assert_eq!(flag.why(), None);
+    assert!(flag.toggle());
+    flag.note("the stop and resume key");
+    assert_eq!(flag.why().unwrap().0, "the stop and resume key");
+    crate::state::stop_cause("a hand-back");
+    assert_eq!(crate::state::take_stop_cause(), Some("a hand-back"));
+    assert_eq!(crate::state::take_stop_cause(), None);
+}

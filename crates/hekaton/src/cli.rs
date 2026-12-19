@@ -138,7 +138,11 @@ pub fn main(args: Vec<String>) -> i32 {
         "status" => cmd_status(),
         "start" => cmd_start(rest),
         "stop" => cmd_stop(),
-        "pause" => cmd_control("/pause", "{}"),
+        // `hekaton pause [WHO]`: WHO is shown by `hekaton status` until the resume
+        "pause" => cmd_control(
+            "/pause",
+            &serde_json::json!({"by": if rest.is_empty() { "hekaton pause from a program".to_string() } else { rest.join(" ") }}).to_string(),
+        ),
         "resume" => cmd_control("/resume", "{}"),
         "job" => match rest.first().map(String::as_str) {
             Some("start") => cmd_control("/job", "{}"),
@@ -414,6 +418,22 @@ pub fn status_text(
         py_bool(health.get("paused")),
         show("idle_timeout_seconds"),
     );
+    if hekaton_core::config::truthy(health.get("paused").unwrap_or(&Value::Null))
+        && let Some(by) = health.get("paused_by").and_then(Value::as_str)
+    {
+        let at = health.get("paused_at").and_then(Value::as_u64).unwrap_or(0);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let since = if at == 0 {
+            String::new()
+        } else {
+            format!(", {} ago", ago(now.saturating_sub(at)))
+        };
+        text.push_str(&format!(
+            "  paused by: {by}{since} (lift it: hekaton resume, or the stop and resume key)\n"
+        ));
+    }
     if let Some(imp) = health.get("impl").and_then(Value::as_str) {
         let backend = health.get("backend").and_then(Value::as_str).unwrap_or("?");
         text.push_str(&format!("  implementation: {imp} ({backend} backend)\n"));
@@ -422,6 +442,16 @@ pub fn status_text(
         text.push_str(&format!("  WARNING: {warning}\n"));
     }
     (text, 0)
+}
+
+/// "12 s", "35 min", "2 h 5 min".
+pub fn ago(secs: u64) -> String {
+    match secs {
+        0..=59 => format!("{secs} s"),
+        60..=3599 => format!("{} min", secs / 60),
+        _ if secs % 3600 / 60 == 0 => format!("{} h", secs / 3600),
+        _ => format!("{} h {} min", secs / 3600, secs % 3600 / 60),
+    }
 }
 
 fn py_bool(v: Option<&Value>) -> &'static str {

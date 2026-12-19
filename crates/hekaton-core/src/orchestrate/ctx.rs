@@ -55,7 +55,13 @@ impl Computer {
     /// The primitive lock never spans a held-key wait, drag, or whole tool request.
     /// A failed release keeps ownership so the next stop can retry cleanup.
     pub fn pause_and_release(&self) -> BackendResult<()> {
+        self.pause_and_release_by("unknown")
+    }
+
+    /// The same, and say who stopped it (`hekaton status` shows it until the resume).
+    pub fn pause_and_release_by(&self, who: &str) -> BackendResult<()> {
         self.pause.set(true);
+        self.pause.note(who);
         self.hold.end(); // a stop is a stop: no hold from before it delays the next call after resume
         self.backend.driving_job(None);
         let mut owned = self

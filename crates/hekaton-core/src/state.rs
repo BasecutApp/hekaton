@@ -20,9 +20,32 @@ pub const RATE_WINDOW: Duration = Duration::from_secs(1);
 pub const IDLE_POLL: Duration = Duration::from_secs(15);
 
 /// The pause flag the kill hotkey and the tray toggle. While set, everything except the read-only
-/// routes is refused ("paused by user hotkey").
+/// routes is refused ("paused by user hotkey"). It also keeps who paused it and when, until the
+/// resume, so a program that finds it paused can tell the person (the owner, 2026-12-19: a Talk
+/// opened while an older Talk's stop still held, said "may act again" and he walked away, with
+/// Hekaton still stopped and nothing to say by whom).
 #[derive(Debug, Default)]
-pub struct PauseFlag(AtomicU64);
+pub struct PauseFlag(AtomicU64, Mutex<Option<(String, u64)>>);
+
+/// The stop the driving sign's listeners made last: they say which of them fired just before they
+/// call the stop, so the pause can name it ("the stop key", "a hand-back").
+static STOP_CAUSE: Mutex<Option<&'static str>> = Mutex::new(None);
+
+/// Called by a driving-sign listener right before it calls the stop.
+pub fn stop_cause(cause: &'static str) {
+    *STOP_CAUSE.lock().unwrap_or_else(|e| e.into_inner()) = Some(cause);
+}
+
+/// The cause a listener named, once.
+pub fn take_stop_cause() -> Option<&'static str> {
+    STOP_CAUSE.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
 
 impl PauseFlag {
     /// Not paused.
@@ -40,6 +63,32 @@ impl PauseFlag {
         self.0.load(Ordering::SeqCst) >> 1
     }
 
+    /// Who paused it and when (Unix seconds), while it is paused. A pause that said no one reads
+    /// as "unknown".
+    pub fn why(&self) -> Option<(String, u64)> {
+        if !self.is_paused() {
+            return None;
+        }
+        let why = self.1.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        Some(why.unwrap_or_else(|| ("unknown".to_string(), 0)))
+    }
+
+    /// Say who paused it. The first one to pause keeps the name until the resume: a program that
+    /// pauses again on finding it paused does not take the stop over.
+    pub fn note(&self, who: &str) {
+        if !self.is_paused() {
+            return;
+        }
+        let mut why = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        if why.is_none() {
+            *why = Some((who.to_string(), unix_now()));
+        }
+    }
+
+    fn forget(&self) {
+        *self.1.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     /// Set the flag.
     pub fn set(&self, paused: bool) {
         let mut state = self.0.load(Ordering::SeqCst);
@@ -53,7 +102,12 @@ impl PauseFlag {
                 .0
                 .compare_exchange(state, next, Ordering::SeqCst, Ordering::SeqCst)
             {
-                Ok(_) => return,
+                Ok(_) => {
+                    if !paused {
+                        self.forget();
+                    }
+                    return;
+                }
                 Err(current) => state = current,
             }
         }
@@ -73,7 +127,12 @@ impl PauseFlag {
                 .0
                 .compare_exchange(state, next, Ordering::SeqCst, Ordering::SeqCst)
             {
-                Ok(_) => return paused,
+                Ok(_) => {
+                    if !paused {
+                        self.forget();
+                    }
+                    return paused;
+                }
                 Err(current) => state = current,
             }
         }

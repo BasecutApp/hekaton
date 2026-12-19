@@ -23,7 +23,7 @@ A small bar rises at the bottom of the screen, with a Hekaton button on the task
 | "go away", "ignore me" | the bar hides, and Talk only listens for its name |
 | "hey Hekaton" (while hidden) | the bar comes back; say the rest in the same breath if you like: "hey Hekaton, show me where the settings are" |
 | "stop" | the mouse and keyboard stop at once, without asking the model, even while it is hidden |
-| "go on" | it may act again |
+| "go on" | it may act again. If Hekaton is still paused after all (paused again at once), the bar says so, by what, and the key that lets it go |
 | "yes" or "no" | answers a question on the bar |
 | "where is ...? Show me." | it marks the exact button or word on your screen |
 | "plan my weekend in Chicago: a flight, a hotel, the weather" | it opens a window for each part and works on all of them at the same time |
@@ -33,7 +33,7 @@ With several windows at work, what you say goes to all of them. "Make it Denver"
 
 Its hands wait for a voice that is clearly louder than the room and than what your speakers play just then (Windows reads its own speaker meter for that), so a game, a TV or music does not hold them. On a Mac there is no speaker meter, and only a voice 4 times louder than the room holds them. With an older Hekaton, one without its short hold, Talk pauses it instead: the glow and the pointer go down for that moment, and after a remark or a cough the rest of the list runs again from the step that stopped. A step that may have half happened (a click, a key, typing) is never sent twice; the model is told to look first. While that pause is on, Talk watches the stop key itself (Esc or Pause).
 
-Shift+Esc stops it too, and so does touching the mouse or keyboard while it works: it gives them back at once. Say "go on" to let it continue.
+Shift+Esc stops it too, and so does touching the mouse or keyboard while it works: it gives them back at once. Say "go on" to let it continue. Talk keeps to what Hekaton really does: opened while Hekaton is paused, or paused or let go from outside Talk (its keys, another program), the bar says so within 2 s, with what paused it and how long ago.
 
 Hidden, Talk closes, and Hekaton's ear (`ear\ear.py`, beside it) listens for "hey Hekaton" and opens it again, with the rest of what you said as your first request. On Windows, Talk opened by hand is opened through the ear for that reason: one of the two listens at a time. Asleep, the ear costs about 0.2% of one processor core and 26 MB; Talk hidden but running held 1.9 GB. Nothing you say while it is asleep reaches the model, except a lone "stop". Over a TV or a game the ear looks for its name every 2 s, when a voice is clearly louder than the sound. Each look goes in `%LOCALAPPDATA%\hekaton-ear\ear.log` (its words only when they could be a wake, so the log is no record of the room).
 
