@@ -30,7 +30,7 @@ A small bar rises at the bottom of the screen, with a Hekaton button on the task
 
 With several windows at work, what you say goes to all of them. "Make it Denver" changes every one.
 
-Its hands wait for a voice that is clearly louder than the room and than what your speakers play just then (Windows reads its own speaker meter for that), so a game, a TV or music does not hold them. On a Mac there is no speaker meter, and only a voice 4 times louder than the room holds them. With an older Hekaton, one without its short hold, the hands do not wait; corrections still work as before.
+Its hands wait for a voice that is clearly louder than the room and than what your speakers play just then (Windows reads its own speaker meter for that), so a game, a TV or music does not hold them. On a Mac there is no speaker meter, and only a voice 4 times louder than the room holds them. With an older Hekaton, one without its short hold, Talk pauses it instead: the glow and the pointer go down for that moment, and after a remark or a cough the rest of the list runs again from the step that stopped. A step that may have half happened (a click, a key, typing) is never sent twice; the model is told to look first. While that pause is on, Talk watches the stop key itself (Esc or Pause).
 
 Shift+Esc stops it too, and so does touching the mouse or keyboard while it works: it gives them back at once. Say "go on" to let it continue.
 

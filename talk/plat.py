@@ -63,6 +63,7 @@ if IS_WIN:
     def scale(): return U.GetDpiForSystem() / 96
     def cursor(): p = w.POINT(); U.GetCursorPos(ctypes.byref(p)); return p.x, p.y
     def mouse_down(): return bool(U.GetAsyncKeyState(1) & 0x8000)
+    def stop_key_down(): return any(U.GetAsyncKeyState(k) & 0x8000 for k in (0x1B, 0x13))  # Esc or Pause: every stop key Hekaton offers
     def foreground(): return U.GetForegroundWindow() or 0
     def own(widget): return int(widget.winId())
     def focused(widget): return U.GetForegroundWindow() == int(widget.winId())
@@ -189,6 +190,7 @@ else:
         except Exception: pass
     def scale(): return 1.0  # Qt reports points, and Hekaton's numbers are points too
     def cursor(): import Quartz; p = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None)); return round(p.x), round(p.y)
+    def stop_key_down(): return False  # the Mac's Hekaton has its hold: nothing to watch
     def mouse_down(): import Quartz; return bool(Quartz.CGEventSourceButtonState(Quartz.kCGEventSourceStateCombinedSessionState, Quartz.kCGMouseButtonLeft))
     def _all():
         import Quartz; return Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID) or []  # front to back

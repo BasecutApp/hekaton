@@ -328,7 +328,8 @@ class App:
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
             if getattr(a, k) is not None: self.cfg[k] = getattr(a, k)
         wake.use(self.cfg.get("names")); self.exit_code, self.testing = 0, False
-        self.frozen = self.voice_at = self.renewed = 0.0; self.over_job = self.cut_once = False; self.can_hold, self.door, self.holds = True, None, queue.Queue(); threading.Thread(target=self.holder, daemon=True).start()
+        self.frozen = self.voice_at = self.renewed = 0.0; self.over_job = self.cut_once = False; self.voice_paused, self.mouse, self.decision, self.decided_at, self.paused_at, self.decided = False, None, None, 0.0, 0.0, threading.Event()
+        self.can_hold, self.door, self.holds = True, None, queue.Queue(); threading.Thread(target=self.holder, daemon=True).start()
         app = self
         class Asked(socketserver.StreamRequestHandler):
             def handle(self):
@@ -394,6 +395,8 @@ class App:
             self.marked += 1; self.log("mark", str(q["mark"])); back = queue.Queue(); self.put("mark", (q["mark"], back))
             try: return {"empty": back.get(timeout=3)} if self.bar else {}
             except queue.Empty: return {}
+        if q.get("paused") and q.get("again") and (self.voice_paused or time.time() - self.decided_at < 3):  # the voice's own pause (no hold)
+            self.decided.wait(14); return {"again": True, "since": self.paused_at} if self.decision == "again" and not self.stopped else {}  # a freeze ends by 12 s
         if q.get("paused") and time.time() < self.turning and not self.held(): return {}  # Talk's own short pause for a correction, already lifted; a hand-back in that time still stops (hk-review 13)
         if q.get("paused") and not self.stopped: self.stop(); return {}  # the person took the mouse back or pressed the stop key: the reply being written goes too, not only the steps
         if "hands" in q: return {"told": self.crew.send(q["hands"])}
@@ -462,36 +465,74 @@ class App:
         if voiced: self.voice_at = now
         if not self.frozen:
             if voiced and not (self.stopped or self.testing or self.asleep or self.muted):
-                self.frozen = self.renewed = now; self.over_job, self.cut_once = self.working, False; self.holds.put(HOLD_MS)
+                self.frozen = self.renewed = now; self.over_job, self.cut_once = self.working, False; self.holds.put("start")
             return
         if self.stopped or now - self.voice_at >= self.settle() or now - self.frozen > 12:
-            self.holds.put(None)
+            self.holds.put("end")
             if self.over_job or self.cut_once: self.log("held", f"{now - self.frozen:.1f} s over a job, {'cut' if self.cut_once else 'it goes on'}")
             self.frozen = 0.0
-        elif now - self.renewed >= 0.5: self.renewed = now; self.holds.put(HOLD_MS)
+        elif now - self.renewed >= 0.5: self.renewed = now; self.holds.put("renew")
 
     def holder(self):
-        """Sends the holds one after another, the newest only, so the listening loop never waits for Hekaton."""
+        """Sends the holds one after another, so the listening loop never waits for Hekaton. An older Hekaton has no hold (on the
+        owner's PC, 2026-12-19, the newer one stayed blocked): its pause stands in for it (voice_pause, voice_resume)."""
         while True:
-            ms = self.holds.get()
-            while not self.holds.empty(): ms = self.holds.get()
-            self.send_hold(ms)
+            try: what = self.holds.get(timeout=0.02 if self.voice_paused else 1)
+            except queue.Empty:  # while the voice's pause is on, Hekaton cannot see its stop key: Talk watches for it
+                if self.voice_paused and not self.stopped and plat.stop_key_down(): self.log("note", "the stop key during the voice's pause: a stop"); self.stop()
+                if self.voice_paused and time.time() - self.paused_at > 13: self.voice_resume()  # the listening stopped mid-way (asleep)
+                continue
+            if what == "renew" and not self.holds.empty(): continue  # a newer word is waiting
+            if self.can_hold:
+                if self.send_hold(None if what == "end" else HOLD_MS) is not None or self.can_hold: continue
+            if what == "start": self.voice_pause()
+            elif what == "end": self.voice_resume()
+
+    def voice_pause(self):
+        """No hold: pause Hekaton as the stop key does. The running list fails before its next input; its answer says which steps ran
+        and which one it stopped before. The glow and the pointer go down until the pause is lifted."""
+        if not self.frozen or self.stopped or self.voice_paused or not self.working: return  # nothing running: nothing to hold
+        self.decision, self.voice_paused, self.paused_at = None, True, time.time(); self.decided.clear()
+        if self.door_post("pause") is None: self.hekaton("pause")
+        time.sleep(0.05); self.mouse = plat.cursor()  # where its pointer stopped
+
+    def voice_resume(self):
+        """The person settled. A correction already cut the work and lifted the pause (turn); a stop keeps it. A mouse moved during
+        the pause: the person took it back, which is a stop. Otherwise lift the pause, and the bridge sends the rest of the list again."""
+        if not self.voice_paused: return
+        moved = self.mouse and (lambda p: abs(p[0] - self.mouse[0]) + abs(p[1] - self.mouse[1]) > 8)(plat.cursor())
+        if self.cut_once or self.stopped: self.decision = "cut"
+        elif moved: self.decision = "cut"; self.log("note", "the mouse moved while the voice held the hands: a stop"); self.stop()
+        else:
+            self.decision = "again"
+            if self.door_post("resume") is None: self.hekaton("resume")
+            if self.working: self.job(True)
+        self.voice_paused, self.decided_at = False, time.time(); self.decided.set()
 
     def send_hold(self, ms):
-        """Hekaton's hold (its daemon's hold route, straight over its local port: about a millisecond, where starting hekaton.exe
-        takes tens): ms of waiting before the next input, or None to let go. An older Hekaton without it: the hands just do not wait."""
-        if self.a.hands or self.a.wav or not self.can_hold: return None
+        """Hekaton's hold: ms of waiting before the next input, or None to let go. None back when it could not be said; an older
+        Hekaton without the hold route answers 400 or 404, and then can_hold goes off for good."""
+        if not self.can_hold: return None
+        try: return self.door_post("hold", {"end": True} if ms is None else {"ms": ms}, strict=True)
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 404): return None  # a passing trouble, not a missing route
+            self.can_hold = False; self.log("note", f"this Hekaton has no hold ({e.code}): its pause holds the hands instead"); return None
+
+    def door_post(self, route, body=None, strict=False):
+        """One call to Hekaton's daemon straight over its local port (about a millisecond; starting hekaton.exe takes about 18 ms).
+        Its result, or None. In tests (a recording, fake hands) only a door the test set itself is used."""
+        if self.a.hands or self.a.wav and not self.door: return None
         for _ in (0, 1):
             self.door = self.door or plat.hekaton_door()
             if not self.door: return None
             port, token = self.door
             try:
-                body = json.dumps({"end": True} if ms is None else {"ms": ms}).encode()
-                r = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/hold", data=body, headers={"X-Hekaton-Token": token, "Content-Type": "application/json"}), timeout=1)
-                return json.loads(r.read() or b"{}").get("result")
+                r = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/{route}", data=json.dumps(body or {}).encode(), headers={"X-Hekaton-Token": token, "Content-Type": "application/json"}), timeout=1)
+                return json.loads(r.read() or b"{}").get("result") or "ok"
             except urllib.error.HTTPError as e:
-                if e.code == 401: self.door = None; continue  # the daemon started again, with a new key
-                self.can_hold = False; self.log("note", f"this Hekaton has no hold ({e.code}): its hands do not wait for the voice"); return None
+                if e.code == 401 and not self.a.wav: self.door = None; continue  # the daemon started again, with a new key
+                if strict: raise
+                return None
             except (OSError, ValueError): return None
 
     def stop(self):
@@ -505,7 +546,7 @@ class App:
         """Is Hekaton still paused, after Talk's own short pause has had time to end? Then the person stopped it."""
         for wait in (0, again):
             time.sleep(wait); r = self.hekaton("status")
-            if not (r and b"paused: true" in (r.stdout or b"")): return False
+            if not (r and b"paused: true" in (r.stdout or b"").lower()): return False  # Hekaton writes "paused: True"
         return True
     def job(self, on):
         """Tell Hekaton that a job runs, so its frame and its pointer stay up between two steps. Hekaton 0.6.0 does not know the word."""
@@ -585,7 +626,7 @@ class App:
         return "[show mode] " + text if self.showing else text
 
     def tell(self, text):
-        if not self.stopped and self.brain and not self.brain.busy: self.hekaton("resume")  # a new request: Hekaton may act again after the person used the mouse in between
+        if not self.stopped and self.brain and not self.brain.busy and not self.voice_paused: self.hekaton("resume")  # a new request: Hekaton may act again after the person used the mouse in between
         text = self.with_notes(self.show_mode(text))
         self.used = time.time()
         if self.bar: self.bar.put("clear", 5)  # a mark made while this was still being said stays

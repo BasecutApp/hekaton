@@ -77,6 +77,9 @@ def on_screen(frame, xy, hwnd=0):
 
 ACTS = {"left_click", "double_click", "right_click", "triple_click", "middle_click", "click_text", "press", "type", "key", "scroll", "left_click_drag", "goto", "fill", "open_app"}
 SEEN = "Nothing new: the picture in the answer just before this one is the screen as it is now. A click, a key and typing always bring it."
+# Steps that send no input: run again from the start, they do nothing twice. A click, a key or typing may have half happened.
+AGAIN_SAFE = {"screenshot", "zoom", "cursor_position", "wait", "find_text", "read_field", "read_text", "wait_for_text", "wait_for_file", "list_windows", "read", "list_files", "recipe_list", "status", "mouse_move"}
+PAUSED_AT = re.compile(r"^step (\d+) \(([^)]*)\) failed: paused by user hotkey\s*$", re.M)
 JOIN = "Faster: this step belongs in the actions list of the call before it, like actions=[{the click},{this step}]. One call per reply."
 
 
@@ -133,6 +136,7 @@ def main(session, server):
     plat.dpi_aware(); hekaton = server[0]; hand, hwnd, held, dead = os.environ.get("TALK_HAND", ""), os.environ.get("TALK_HWND"), {}, set(); labels, own, waiting, old, legacy = {}, {}, {}, None, None  # labels: what the numbers of the last list of controls stand for. own: what this Hekaton can do by itself
     going, ended, loose, told, prev = {}, {}, set(), 0, None  # going: every call to `computer`, each tells whether its answer had a picture. ended: when that answer came. loose: sent next to another call instead of in its list
     shows = set()  # calls whose answer should bring a picture
+    sent, sent_at = {}, {}  # every call to `computer`: its params and when it went to Hekaton, so a list stopped by the voice's own pause can go on where it stopped
     p = subprocess.Popen(server, stdin=subprocess.PIPE, stdout=subprocess.PIPE); lock, inlock, lists = threading.Lock(), threading.Lock(), set()
     def out(m):
         with lock: sys.stdout.buffer.write(json.dumps(m).encode() + b"\n"); sys.stdout.buffer.flush()
@@ -164,18 +168,62 @@ def main(session, server):
                 threading.Thread(target=card, daemon=True).start(); continue
             q = None if "method" in m else waiting.get(m.get("id"))  # one read: look() may give up on it this instant
             if q is not None: q.put(m); continue
-            if isinstance(m.get("result"), dict) and "capabilities" in m["result"]: own.update((m["result"]["capabilities"].get("experimental") or {}).get("hekaton") or {})
-            if m.get("id") in lists and "result" in m:
-                lists.discard(m["id"]); m["result"]["tools"] += [] if hand else ([SHOW, HANDS] if any(t["name"] == "computer" for t in m["result"]["tools"]) else []) + [REMEMBER]
-            listed = re.findall(r"^(\d+) [A-Z]\w+ \"([^\"\n]{1,60})\"", "\n".join(str(c.get("text", "")) for c in m["result"].get("content", [])), re.M) if isinstance(m.get("result"), dict) else []; listed and (labels.clear(), labels.update(listed))
-            if "method" not in m and m.get("id") in held: held.pop(m["id"]).give()
-            if "method" not in m and m.get("id") in loose:  # said at the first few, a session is long
-                loose.discard(m["id"]); told += 1
-                if told <= 3 and isinstance((m.get("result") or {}).get("content"), list): m["result"]["content"].append({"type": "text", "text": JOIN})
-            if "method" not in m and m.get("id") in going: r = m.get("result") or {}; came(m["id"], m["id"] in shows and not r.get("isError") and any(c.get("type") == "image" for c in r.get("content", [])))
-            if "method" not in m and m.get("result", {}).get("content"): trace("BACK", m["id"], " | ".join(str(c.get("text") or "[picture]") for c in m["result"]["content"])[:1500])
-            if m.get("result", {}).get("isError") and "paused" in json.dumps(m["result"].get("content", ""))[:400].lower(): ask_app(paused=True)
-            out(m)
+            if "method" not in m and m.get("id") in sent and paused(m): threading.Thread(target=go_on, args=(m,), daemon=True).start(); continue
+            deliver(m)
+
+    def paused(m): r = m.get("result") or {}; return bool(r.get("isError")) and "paused by user hotkey" in json.dumps(r.get("content", ""))[:4000]
+
+    def go_on(m):
+        """A Hekaton without its short hold: the person's voice pauses it instead (talk.py, voice_pause), and the running list fails
+        before its next input. Talk says what the voice turned out to be. A remark or a cough: the rest of the list goes again from
+        the step that stopped, when that step sends no input; else the model hears it was paused and looks before going on. A
+        correction or a stop: the answer goes to the model as it is, with the person's words (the old way)."""
+        i = m["id"]; trace("PAUSED", i)
+        for _ in range(3):
+            try: said = ask_app(paused=True, again=True)
+            except OSError: said = {}
+            if not said.get("again") or i in dead: break
+            a = sent[i].get("arguments") or {}; text_of = "\n".join(str(c.get("text") or "") for c in (m.get("result") or {}).get("content", []) if c.get("type") == "text")
+            hit, steps = PAUSED_AT.search(text_of), a.get("actions") if isinstance(a.get("actions"), list) else None
+            if sent_at.get(i, 0) >= (said.get("since") or 1e18): n, action, hit = 1, "", None  # sent after the pause began: Hekaton refused it whole, nothing ran
+            elif hit and steps: n, action = int(hit.group(1)), hit.group(2).strip()
+            elif not steps: n, action = 1, str(a.get("action", "")).strip()
+            else: n, action = 0, "list"  # stopped with no step named: how far it got is not known
+            if action and action not in AGAIN_SAFE:
+                where = f"Step {n} ({action})" if steps and n else "Some of its steps" if steps else f"The {action or 'step'}"
+                m["result"]["content"] = [*m["result"]["content"], {"type": "text", "text": f"Paused for a moment by the person's voice; it was not meant for you. {where} may have partly happened. Look, then go on."}]; break
+            rid = f"again-{i}-{time.monotonic_ns()}"; q = waiting[rid] = queue.Queue(); sent_at[i] = time.time()
+            down({"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": {**sent[i], "arguments": {**a, "actions": steps[n - 1:]} if steps else a}})
+            try: r = q.get(timeout=150)
+            except queue.Empty: break
+            finally: waiting.pop(rid, None)
+            trace("AGAIN", i, f"from step {n}")
+            if steps and n > 1:  # one answer, as if nothing stopped: the steps before, then the rest numbered as in the list sent
+                before = text_of[:hit.start()].rstrip("\n"); new = r.get("result") or {}
+                for c in new.get("content", []):
+                    if c.get("type") == "text": c["text"] = re.sub(r"\bstep (\d+)\b", lambda x: f"step {int(x.group(1)) + n - 1}", str(c.get("text") or ""))
+                new["content"] = ([{"type": "text", "text": before}] if before else []) + new.get("content", [])
+                sent[i] = {**sent[i], "arguments": {**a, "actions": steps}}
+            m = {**r, "id": i}
+            if not paused(m): break
+        if i not in dead: deliver(m, True)
+
+    def deliver(m, asked=False):
+        """One message from Hekaton to the model, with what the bridge keeps about it."""
+        nonlocal told
+        if isinstance(m.get("result"), dict) and "capabilities" in m["result"]: own.update((m["result"]["capabilities"].get("experimental") or {}).get("hekaton") or {})
+        if m.get("id") in lists and "result" in m:
+            lists.discard(m["id"]); m["result"]["tools"] += [] if hand else ([SHOW, HANDS] if any(t["name"] == "computer" for t in m["result"]["tools"]) else []) + [REMEMBER]
+        listed = re.findall(r"^(\d+) [A-Z]\w+ \"([^\"\n]{1,60})\"", "\n".join(str(c.get("text", "")) for c in m["result"].get("content", [])), re.M) if isinstance(m.get("result"), dict) else []; listed and (labels.clear(), labels.update(listed))
+        if "method" not in m and m.get("id") in held: held.pop(m["id"]).give()
+        if "method" not in m and m.get("id") in loose:  # said at the first few, a session is long
+            loose.discard(m["id"]); told += 1
+            if told <= 3 and isinstance((m.get("result") or {}).get("content"), list): m["result"]["content"].append({"type": "text", "text": JOIN})
+        if "method" not in m and m.get("id") in going: r = m.get("result") or {}; came(m["id"], m["id"] in shows and not r.get("isError") and any(c.get("type") == "image" for c in r.get("content", [])))
+        if "method" not in m and m.get("result", {}).get("content"): trace("BACK", m["id"], " | ".join(str(c.get("text") or "[picture]") for c in m["result"]["content"])[:1500])
+        if not asked and m.get("result", {}).get("isError") and "paused" in json.dumps(m["result"].get("content", ""))[:400].lower(): ask_app(paused=True)
+        if "method" not in m: sent.pop(m.get("id"), None); sent_at.pop(m.get("id"), None)
+        out(m)
     threading.Thread(target=from_hekaton, daemon=True).start()
 
     def call(m, before):
@@ -215,6 +263,7 @@ def main(session, server):
             if i in dead: return t.give()  # cut off while it stood in line
             if t.out: t.give(); return text(i, "Not done: your hands have the screen now. Give this part to a hand with the hands tool, or reply with a single dot and wait for their answers.", True)
             held[i] = t
+        if name == "computer": sent_at[i] = time.time()
         down(m)
 
     for line in sys.stdin.buffer:
@@ -229,7 +278,7 @@ def main(session, server):
             a = drop_doing(unquote(m["params"].setdefault("arguments", {}))); before = going.get(prev) if time.time() - ended.get(prev, 1e12) < .25 else None  # no model reads an answer this fast: both were sent in one reply, and Claude Code runs them one after the other
             if m["params"].get("name") == "computer":
                 if before: loose.add(m["id"])
-                going[m["id"]], prev = queue.Queue(), m["id"]
+                going[m["id"]], prev, sent[m["id"]] = queue.Queue(), m["id"], m["params"]
                 if brings_picture(a): shows.add(m["id"])
             threading.Thread(target=call, args=(m, before), daemon=True).start()
         else: down(m)
