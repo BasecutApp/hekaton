@@ -16,9 +16,20 @@ The ear starts asleep and can stay on all day.
 
 - Say "hey Hekaton" to wake it. You hear a short rising chime. Say what you want in the same breath if you like: "hey Hekaton, show me where the settings are".
 - Say "go away", "ignore me" or "go to sleep" when you are done. You hear a falling chime. It also falls asleep after 5 quiet minutes (`--awake-minutes 10` changes that).
-- Asleep, all that runs is the microphone and a check for loudness. When a sentence starts, a small speech reader starts in its own process and reads only the first seconds, for the name; it ends again after a quiet minute. Nothing you say while the ear sleeps is sent anywhere, except a lone "stop", which always pauses Hekaton.
+- Asleep, all that runs is the microphone and a check for loudness. When a voice is clearly louder than the room has been, a small speech reader starts in its own process and reads the first seconds of the sentence for the name, again after a pause ("hey... Hekaton"), and the last 3 s of every 2 s while sound goes on and on. Over a TV, music or a game it reads only when something is clearly louder than that sound, a voice nearer the microphone. The reader ends after a quiet minute. Nothing you say while the ear sleeps is sent anywhere, except a lone "stop", which always pauses Hekaton.
 - Awake, the bigger reader starts in its own process (on the graphics card when there is room), and the small one reads your words until it is ready. Falling asleep ends that process, which is the only way to give all of its memory back.
 - `Start-Ear.cmd --awake` skips the wake word: it listens from the start and never sleeps. `--no-sound` turns the chimes off.
+
+## What it costs
+
+Measured over 5 minutes each with recordings instead of a microphone, in percent of one processor core:
+
+| Around it | Processor | Memory |
+|---|---|---|
+| A quiet room | 0.2 to 0.4% | 26 MB, plus 156 MB while the reader is open |
+| A TV, podcast or game playing nonstop | 0.8 to 1.4% | 30 MB, plus about 210 MB for the reader |
+
+No graphics card while asleep. How it was measured, and how well it wakes, is in `wakebench/README.md`.
 
 ## With Hekaton Talk
 
@@ -34,7 +45,8 @@ When Talk sits beside the ear (`talk\talk.py` next to `ear\`), "hey Hekaton" ope
 ## What it cannot do
 
 - It cannot tell your voice from a television or another person in the room. While it is awake, anything the microphone hears as a sentence reaches the AI.
-- It wakes only on a greeting and its name at the start of a sentence ("hey Hekaton", "hi Hekaton"). "Hekaton" alone, or the name in the middle of a sentence, does not wake it.
+- It wakes on a greeting and its name ("hey Hekaton", "hi Hekaton", "so, hey Hekaton"), at the start of a sentence or in the middle of sound that goes on. The name said alone can wake it too, since a fast "hey" is often lost. The name inside another sentence ("we went to a hackathon") does not.
+- Over sound as loud as your voice it mostly misses you: say it nearer the microphone than the TV is.
 - English only.
 - An AI only hears your words through Hekaton. When it is not working on something, nothing reads them until its next Hekaton call.
 

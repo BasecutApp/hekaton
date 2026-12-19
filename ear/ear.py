@@ -37,19 +37,26 @@ import wave
 from pathlib import Path
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy's maths threads hold 740 MB the ear never needs
+os.environ.setdefault("CT2_USE_MKL", "0")  # Intel's maths library keeps a 1 GB packed copy of the reader; no faster
+os.environ.setdefault("KMP_BLOCKTIME", "0")  # the reader's threads sleep after a read instead of spinning (0.8 s of CPU)
 import numpy as np  # noqa: E402
 
-from wake import HINT, KEY, chord, dismissed, is_stop, may_dismiss, rest, wake  # noqa: E402
+from wake import HINT, KEY, LOOK_HINT, after_end, after_name, alone, chord, once, echoed, dismissed, find, is_stop, may_dismiss, rest, trim, wake  # noqa: E402
 
 RATE = 16000
 CHUNK = RATE // 10  # 100 ms
+SHORT, SHORT_PAD = 8 * RATE, 3 * RATE  # looks this long or shorter are read with 3 s of quiet, not 30
 MAC = sys.platform == "darwin"
 QUIET = 0x08000000 if os.name == "nt" else 0  # no console window for helper programs (Windows only)
 HERE = Path(__file__).resolve().parent
 # where Hekaton keeps its own files: %LOCALAPPDATA% on Windows, ~/Library/Application Support on a Mac
 DATA = Path.home() / "Library" / "Application Support" if MAC else Path(os.environ.get("LOCALAPPDATA", "."))
 HOME = DATA / "hekaton-ear"
-QUICK_IDLE = 60  # seconds without speech before the quick reader's process ends
+QUICK_IDLE = 60  # quiet seconds before the quick reader's process ends (over a TV it stays: a start costs 0.6 s)
+GATE, HEAD_GATE = 2.5, 2.0  # see Room.louder; a sentence's first look needs less
+GONE = 1.4  # over sound that goes on, a voice this little louder than it has stopped
+LOOK, HOP = 3 * RATE, 2 * RATE  # the sleeping ear reads 3 seconds at a time, a new look every 2 s of long sound
+OPEN_BY = 8 * RATE  # with sound going on behind the person, Talk opens this long after the name at most
 
 
 def trim():
@@ -170,7 +177,8 @@ class Reader:
             self.load("base", "cpu", "int8")
         else:
             self.load("large-v3-turbo", "cuda", "int8_float16")
-        self(np.zeros(RATE, np.float32))  # the first read is slow: do it before anyone talks
+        if self.device == "cuda":
+            self(np.zeros(RATE, np.float32))  # the card's first read is slow: do it before anyone talks
 
     @staticmethod
     def room():
@@ -197,13 +205,16 @@ class Reader:
                 raise
             self.load("base", "cpu", "int8")
 
-    def __call__(self, audio, hint=False, most=None):
+    def __call__(self, audio, hint=False, most=None, whole=False):
+        prompt = (HINT if hint is True else hint) or None
+        if most and not whole and len(audio) <= SHORT:
+            return self.short(audio, prompt, most)
         for _ in range(2):
             try:
                 parts, _info = self.model.transcribe(
                     audio[-28 * RATE:], language="en", beam_size=1, without_timestamps=True,
                     condition_on_previous_text=False, vad_filter=False,
-                    initial_prompt=HINT if hint else None, max_new_tokens=most)
+                    initial_prompt=prompt, max_new_tokens=most)
                 return " ".join(p.text.strip() for p in parts if p.no_speech_prob < 0.6).strip()
             except RuntimeError:  # the card can fill up mid-sentence (a local model loads)
                 if self.device == "cpu":
@@ -211,9 +222,30 @@ class Reader:
                 self.load("base", "cpu", "int8")
         return ""
 
+    def short(self, audio, prompt, most):
+        """A few seconds read as they are. The reader pads all it reads to 30 s, the length it learned
+        on, and most of a read's work goes there; a look at 3 s with 1 s of quiet after it reads the
+        name nearly as well (test bench: 169 of 240 wakes against 176, with the check below) for a
+        fifth of the work."""
+        from faster_whisper.tokenizer import Tokenizer
+        from faster_whisper.transcribe import get_suppressed_tokens
+        m = self.model
+        if getattr(self, "tok", None) is None:
+            self.tok = Tokenizer(m.hf_tokenizer, m.model.is_multilingual, task="transcribe", language="en")
+            self.quiet = get_suppressed_tokens(self.tok, [-1])
+        t = self.tok
+        x = np.concatenate([np.asarray(audio, np.float32), np.zeros(SHORT_PAD, np.float32)])
+        feats = m.feature_extractor(x)[:, :len(x) // 160]
+        ask = ([t.sot_prev] + t.encode(" " + prompt.strip())[-200:] if prompt else []) + t.sot_sequence + [t.no_timestamps]
+        r = m.model.generate(m.encode(feats), [ask], beam_size=1, max_length=len(ask) + most, suppress_blank=True,
+                             suppress_tokens=self.quiet, return_no_speech_prob=True)[0]
+        if r.no_speech_prob >= 0.6:
+            return ""
+        return t.decode([i for i in r.sequences_ids[0] if i < t.eot]).strip()
+
 
 def serve(where, threads):
-    """The reader process: one JSON line {"n": samples, "hint": bool, "max": tokens} and then n
+    """The reader process: one JSON line {"n": samples, "hint": bool or words, "max": tokens, "whole": bool} and then n
     float32 samples in, one JSON line {"text": ...} out, until its input closes."""
     out = sys.stdout.buffer
 
@@ -233,7 +265,7 @@ def serve(where, threads):
             return
         q = json.loads(head)
         x = np.frombuffer(inp.read(4 * q["n"]), np.float32)
-        say({"text": r(x, q.get("hint", False), q.get("max"))})
+        say({"text": r(x, q.get("hint", False), q.get("max"), q.get("whole", False))})
 
 
 def within(read, secs):
@@ -290,14 +322,14 @@ class Child:
     def ready_now(self):
         return self.running() and self.ready.is_set() and not self.failed
 
-    def __call__(self, audio, hint=False, most=None):
+    def __call__(self, audio, hint=False, most=None, whole=False):
         self.start()
         if not self.ready.wait(90) or self.failed:
             raise RuntimeError(self.failed or "the reader did not start")
         x = np.ascontiguousarray(audio, np.float32)
         with self.lock:
             try:
-                self.p.stdin.write(json.dumps({"n": len(x), "hint": hint, "max": most}).encode() + b"\n" + x.tobytes())
+                self.p.stdin.write(json.dumps({"n": len(x), "hint": hint, "max": most, "whole": whole}).encode() + b"\n" + x.tobytes())
                 self.p.stdin.flush()
                 line = within(self.p.stdout.readline, self.READ)
             except (OSError, AttributeError) as e:
@@ -351,28 +383,74 @@ def chime(kind, on):
         subprocess.Popen(["/usr/bin/afplay", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+class Room:
+    """How loud the room is with nobody talking: the quieter fifth of the last ten seconds. Speech
+    is sound twice that loud, so talk 6 dB over a fan, music or a TV still counts as talk."""
+
+    def __init__(self):
+        self.past = collections.deque(maxlen=100)
+        self.long = collections.deque(maxlen=300)  # 30 s
+        self.said = collections.deque(maxlen=LOOK // CHUNK)
+
+    def voiced(self, loud):
+        self.past.append(loud)
+        self.long.append(loud)
+        self.said.append(loud > max(0.006, sorted(self.past)[len(self.past) // 5] * 2))
+        return self.said[-1]
+
+    def skipped(self, louds):
+        """Pieces the sieve dropped as quiet: they are the sound before the next sentence. Without them
+        the room remembered mostly speech, and the next "hey Hekaton" seemed no louder than it."""
+        for loud in louds:
+            self.past.append(loud)
+            self.long.append(loud)
+            self.said.append(False)
+
+    def spoke(self, n):
+        """Tenths of a second of talk in the last n samples. "Hey Hekaton" has at least 4; a door, a
+        cough or a cup set down has fewer (an hour of room sound: 178 looks without this, 0 with)."""
+        return sum(list(self.said)[-(n // CHUNK):])
+
+    def louder(self, n):
+        """How many times louder the loudest half second of the last n samples is than the middle
+        loudness of the 30 s before them. With the gates below, an hour of nonstop TV gets 124 looks
+        instead of 1,675, and a quiet room loses 3 of 924 wakes (test bench); a voice that is not
+        clearly louder than the TV or music is lost."""
+        p, k = list(self.long), max(n // CHUNK, 5)  # at least the last half second
+        if len(p) < k + 20:
+            return GATE  # too little sound before it to tell
+        before = sorted(p[:-k])[(len(p) - k) // 2]
+        top = max(sum(p[i:i + 5]) / 5 for i in range(len(p) - k, len(p) - 4))
+        return top / max(before, 0.002)
+
+
 class Sieve:
     """Between the microphone and the ear. While the ear sleeps and the room is quiet, each piece of
     sound is weighed here and dropped, so the ear's own thread does not wake ten times a second; the
     first loud piece goes through with the few before it, so the first word is whole."""
 
     def __init__(self, out):
-        self.out, self.floor, self.back, self.open = out, 0.004, collections.deque(maxlen=4), True
+        self.out, self.room, self.back, self.open = out, Room(), collections.deque(maxlen=4), True
+        self.dropped = collections.deque(maxlen=300)  # how loud the dropped pieces were, the last 30 s
 
     def put(self, c):
         if self.open or c is None or isinstance(c, str):
             self.out.put(c)
             return
         loud = float(np.sqrt(np.mean(c ** 2))) if len(c) else 0.0
-        self.floor = 0.95 * self.floor + 0.05 * min(loud, 0.02)
-        if loud > max(0.008, self.floor * 3):
+        if self.room.voiced(loud):
             self.open = True
-            for b in self.back:
+            if self.dropped:
+                self.out.put(("quiet", list(self.dropped)))
+                self.dropped.clear()
+            for b, _ in self.back:
                 self.out.put(b)
             self.back.clear()
             self.out.put(c)
         else:
-            self.back.append(c)
+            if len(self.back) == self.back.maxlen:
+                self.dropped.append(self.back[0][1])
+            self.back.append((c, loud))
 
 
 class Mic:
@@ -501,7 +579,8 @@ def talk_script(choice):
 # ---------------------------------------------------------------- the ear
 
 class Ear:
-    """Cuts sound into sentences. Asleep, only the start of each sentence is read, for the name.
+    """Cuts sound into sentences. Asleep, the start of each sentence is read for the name, again
+    after a pause in it, and every 2 s of sound that goes on and on (a TV, a game), its last 3 s.
     Awake (no Talk), a sentence's words so far go to Hekaton about twice a second while it is said
     (the first of them stops a running call), and the whole of it when it ends."""
 
@@ -509,9 +588,10 @@ class Ear:
         self.a, self.daemon, self.chunks, self.sieve, self.mic = a, daemon, chunks, sieve, mic
         self.sound = not a.wav and not a.no_sound
         self.talk, self.talk_python = talk_script(a.talk) or (None, None)
-        self.quick = Child("quick", 4)
+        self.quick = Child("quick", 2)
         self.big = Child(a.reader, 8)
         self.awake, self.talking_to_talk, self.spoke, self.key = False, None, time.time(), None
+        self.sounded = 0.0  # when sound last came
         if self.talk and not a.wav:
             self.key = Key(lambda: chunks.put("key"))
         if a.awake and not self.talk:
@@ -567,7 +647,7 @@ class Ear:
     def hear(self, reader, audio, **k):
         """What a reader makes of the sound; nothing when its process failed (it starts again next time)."""
         try:
-            return reader(audio, **k)
+            return once(reader(audio, **k))
         except Exception as e:
             log(f"the speech reader failed ({str(e)[:80]})")
             reader.close()
@@ -583,7 +663,8 @@ class Ear:
     # --- the loop
 
     def run(self):
-        keep, talking, quiet, floor, last, sent, looked, opening = [], False, 0.0, 0.004, 0.0, "", False, False
+        keep, talking, quiet, last, sent, room = [], False, 0.0, 0.0, "", Room()
+        looked, fresh, opening, wake_at, skip = 0, True, False, 0, 0
         pause = self.a.pause
         while True:
             try:  # asleep with no reader running, nothing needs a clock: wait for sound
@@ -593,6 +674,9 @@ class Ear:
                 continue
             if c is None:
                 return
+            if isinstance(c, tuple):  # how loud the quiet was that the sieve dropped
+                room.skipped(c[1])
+                continue
             if isinstance(c, str):  # "key" or "talk closed"
                 if c == "key" and self.talk:
                     self.open_talk("")
@@ -603,39 +687,85 @@ class Ear:
             if self.talking_to_talk is not None:  # recordings go on while Talk listens
                 continue
             loud = float(np.sqrt(np.mean(c ** 2))) if len(c) else 0.0
-            if not talking:
-                floor = 0.95 * floor + 0.05 * min(loud, 0.02)
-            voiced = loud > max(0.008, floor * 3)
+            voiced = room.voiced(loud)
             keep.append(c)
             quiet = 0.0 if voiced else quiet + len(c) / RATE
+            if voiced:
+                self.sounded = time.time()
+            fresh = fresh or voiced  # speech since the last look
             if not talking:
                 keep = keep[-4:]  # a little sound from before, so the first word is whole
                 if voiced:
-                    talking, last, sent, looked, opening = True, 0.0, "", False, False
-                    if not self.awake:
-                        self.quick.start()  # starts while the sentence is said
+                    talking, last, sent, looked, fresh, opening, wake_at = True, 0.0, "", 0, True, False, 0
                 else:
                     self.tick()
                     if not self.awake:
                         self.sieve.open = False  # quiet and asleep: the sieve weighs the sound from here
                 continue
             audio = np.concatenate(keep)
+            if not self.awake and len(audio) > 25 * RATE:
+                # asleep, sound that goes on and on: keep only its last 10 s, and look on across the
+                # cut, so a name said just then is not split in two
+                cut = min(len(audio) - 10 * RATE, wake_at if opening else len(audio))
+                audio, looked, wake_at = audio[cut:], max(0, looked - cut), max(0, wake_at - cut)
+                keep = [audio]
             ended = quiet >= pause or len(audio) > 25 * RATE
             if not self.awake:
-                if not looked and (quiet >= 0.5 or len(audio) >= 3 * RATE or ended):
-                    looked = True
-                    heard = self.hear(self.quick, audio[:3 * RATE], hint=True, most=24)
-                    if wake(heard)[0]:
-                        if self.talk:
-                            opening = True  # Talk opens when the sentence ends, with the rest of it
-                        else:
-                            self.wake_up()  # and this same sentence goes on, awake
-                    elif is_stop(heard) and quiet >= 0.5:
-                        log(f"stop -> {self.daemon.send('done', 'stop')}")
-                if opening and ended:
-                    first = rest(self.hear(self.quick, audio))
-                    keep, talking = [], False
-                    self.open_talk("" if dismissed(first) else first)
+                woke, heard = False, ""
+                if not self.quick.running() and room.spoke(min(len(audio), LOOK)) >= 4 and \
+                        room.louder(min(len(audio), LOOK)) >= HEAD_GATE:
+                    self.quick.start()  # a voice that a look will read: the reader starts while it is said
+                if not opening and fresh and looked < LOOK and len(audio) - looked >= RATE // 2 and (
+                        quiet >= 0.5 or len(audio) >= LOOK or ended):
+                    # the start of the sentence, and again after a pause in it ("hey... Hekaton"), when
+                    # it is louder than the sound before it: after quiet, always; over a TV, a voice
+                    # nearer the microphone than the TV
+                    looked, fresh, wake_at = len(audio), False, 0
+                    if room.spoke(min(len(audio), LOOK)) >= 4 and room.louder(min(len(audio), LOOK)) >= HEAD_GATE:
+                        heard = self.hear(self.quick, audio[:LOOK], hint=LOOK_HINT, most=24)
+                        woke, after = wake(heard)
+                        if not woke and alone(heard):
+                            woke, after = True, ""
+                        if not woke and is_stop(heard) and quiet >= 0.5:
+                            log(f"stop -> {self.daemon.send('done', 'stop')}")
+                elif not opening and fresh and looked and len(audio) - looked >= HOP:
+                    # sound that goes on and on (a TV, a game, a talk): look again at its last seconds,
+                    # so a name said in the middle of it is heard too, again only when louder
+                    looked, fresh, wake_at = len(audio), False, max(0, len(audio) - LOOK)
+                    if room.spoke(LOOK) >= 4 and room.louder(LOOK) >= GATE:
+                        heard = self.hear(self.quick, audio[wake_at:], hint=LOOK_HINT, most=24)
+                        woke, after = find(heard)
+                        if not woke and alone(heard):
+                            woke, after = True, ""
+                if woke:  # the same seconds again, led by other words: the name must be in them too
+                    part = audio[wake_at:wake_at + LOOK]
+                    again = self.hear(self.quick, part, hint=True, most=24)
+                    if after_name(again) is None:  # the short read lost it: once more, padded to 30 s
+                        again = self.hear(self.quick, part, hint=True, most=24, whole=True)
+                    if after_name(again) is None or echoed(heard):
+                        log(f"not its name after all: {heard} / {again}")
+                        woke = False
+                if woke:
+                    log(f"heard its name: {heard}")
+                    skip = len(heard.split()) - len(after.split())  # words up to and with the name
+                    if self.talk:
+                        opening = True  # Talk opens when the sentence ends, with the rest of it
+                    else:
+                        self.wake_up()  # and this same sentence goes on, awake
+                # over a TV the sentence never goes quiet: it has ended when the nearer voice has
+                # stopped, a pause with nothing in it clearly louder than the sound before
+                if opening and (ended or len(audio) - wake_at > OPEN_BY or room.louder(int(pause * RATE)) < GONE):
+                    said = self.hear(self.quick, audio[wake_at:], hint=True)
+                    got, first = (wake if wake_at == 0 else find)(said)
+                    if not got:  # "hey" or the name read differently this time
+                        first = after_name(said)
+                        if first is None:  # after a word that ends like the name, or as many words as before
+                            first = after_end(said, skip + 1)
+                    keep, talking, opening = [], False, False
+                    if dismissed(first):  # "hey Hekaton, go away"
+                        log("asked to go away: stays asleep")
+                    else:
+                        self.open_talk(first)
                     continue
                 if not self.awake:
                     if ended:
@@ -660,10 +790,11 @@ class Ear:
                     self.daemon.send("words", now)
 
     def tick(self):
-        """Clocks: asleep after quiet minutes; the quick reader's process ends after a quiet minute."""
+        """Clocks: asleep after quiet minutes; the quick reader's process ends after a quiet minute
+        with no read."""
         if self.awake and not self.a.awake and time.time() - self.spoke > self.a.awake_minutes * 60:
             self.fall_asleep(f"{self.a.awake_minutes:g} quiet minutes")
-        elif not self.awake and self.quick.running() and time.time() - self.quick.used > QUICK_IDLE:
+        elif not self.awake and self.quick.running() and time.time() - max(self.quick.used, self.sounded) > QUICK_IDLE:
             self.quick.close()
             trim()
 
@@ -718,7 +849,15 @@ def main():
     threading.Thread(target=hello, daemon=True).start()
     log("listening. Ctrl+C here stops the ear.")
     try:
-        ear.run()
+        while True:
+            try:
+                ear.run()
+                break
+            except KeyboardInterrupt:
+                raise
+            except Exception as e:  # one bad moment must not end an ear that is always on
+                log(f"the ear slipped ({e.__class__.__name__}: {str(e)[:80]}); listening again")
+                time.sleep(1)
     except KeyboardInterrupt:
         pass
     finally:
