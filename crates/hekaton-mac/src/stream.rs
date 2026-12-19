@@ -19,10 +19,10 @@ use hekaton_core::backend::{Image, Rect};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{AnyThread, DefinedClass, Encoding, RefEncode, define_class, msg_send};
-use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
+use objc2_foundation::{NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCDisplay, SCStream, SCStreamConfiguration, SCStreamDelegate,
-    SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType, SCWindow,
+    SCDisplay, SCRunningApplication, SCStream, SCStreamConfiguration, SCStreamDelegate,
+    SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
 };
 
 use crate::cf::Shared;
@@ -316,6 +316,8 @@ struct Live {
     feed: Arc<Feed>,
     /// The stream's frame size in pixels.
     size: (u32, u32),
+    /// The sign generation its filter was made in (`capture::sign_gen`).
+    generation: u64,
     last_use: Instant,
 }
 
@@ -364,7 +366,7 @@ impl Feeds {
         cg_id: u32,
         points: Rect,
         scale: f64,
-        display: impl FnOnce() -> Option<Retained<SCDisplay>>,
+        display: impl FnOnce() -> Option<(Retained<SCDisplay>, Option<Retained<SCRunningApplication>>)>,
     ) -> Option<(Frame, f64)> {
         if !enabled() {
             return None;
@@ -372,9 +374,12 @@ impl Feeds {
         let size = stream_size(points, scale);
         let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(l) = live.get(&cg_id)
-            && (l.feed.stopped.load(Ordering::Relaxed) || l.size != size)
+            && (l.feed.stopped.load(Ordering::Relaxed)
+                || l.size != size
+                || l.generation != crate::capture::sign_gen())
         {
-            // Stopped by the system, or the display changed resolution: start over.
+            // Stopped by the system, the display changed resolution, or the sign made windows the
+            // filter has to leave out: start over.
             if let Some(old) = live.remove(&cg_id) {
                 old.stop();
             }
@@ -411,12 +416,14 @@ impl Feeds {
         };
         // Setting a stream up takes ~30 ms; this call takes the one-shot path meanwhile.
         let display = Shared(display);
+        let generation = crate::capture::sign_gen();
         let (live, starting) = (Arc::clone(&self.live), Arc::clone(&self.starting));
         let spawned = thread::Builder::new()
             .name("hekaton-stream-start".into())
             .spawn(move || {
                 let display = display;
-                if let Some(started) = start(&display.0, size) {
+                let (shown, own) = &display.0;
+                if let Some(started) = start(shown, own.as_deref(), size, generation) {
                     live.lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .insert(cg_id, started);
@@ -466,7 +473,12 @@ impl Feeds {
 }
 
 /// Start a stream of `display` at `size` pixels. `None` if ScreenCaptureKit refuses.
-fn start(display: &SCDisplay, size: (u32, u32)) -> Option<Live> {
+fn start(
+    display: &SCDisplay,
+    own: Option<&SCRunningApplication>,
+    size: (u32, u32),
+    generation: u64,
+) -> Option<Live> {
     let feed = Arc::new(Feed::default());
     let sink: Retained<Sink> = {
         let this = Sink::alloc().set_ivars(Arc::clone(&feed));
@@ -476,11 +488,7 @@ fn start(display: &SCDisplay, size: (u32, u32)) -> Option<Live> {
     // SAFETY: property setters on new objects and the documented stream setup calls, all with live
     // arguments. The sink and queue are kept in `Live` for as long as the stream runs.
     unsafe {
-        let filter = SCContentFilter::initWithDisplay_excludingWindows(
-            SCContentFilter::alloc(),
-            display,
-            &NSArray::<SCWindow>::new(),
-        );
+        let filter = crate::capture::display_filter(display, own);
         let cfg = SCStreamConfiguration::new();
         cfg.setWidth(size.0 as usize);
         cfg.setHeight(size.1 as usize);
@@ -514,6 +522,7 @@ fn start(display: &SCDisplay, size: (u32, u32)) -> Option<Live> {
             _queue: queue,
             feed,
             size,
+            generation,
             last_use: Instant::now(),
         })
     }

@@ -92,13 +92,10 @@ class Spotter:
 
 
 def trim():
-    """Hands the sleeping ear's memory pages back to Windows (they come back when it next reads)."""
+    """Hands the sleeping ear's memory pages back to the system (they come back when it next reads). A Mac does that by itself."""
     try:
-        import ctypes
-        k32, psapi = ctypes.windll.kernel32, ctypes.windll.psapi
-        k32.GetCurrentProcess.restype = ctypes.c_void_p
-        psapi.EmptyWorkingSet.argtypes = [ctypes.c_void_p]
-        psapi.EmptyWorkingSet(k32.GetCurrentProcess())
+        import plat  # Talk's; the ear has its own trim
+        plat.trim_memory()
     except Exception:
         pass
 

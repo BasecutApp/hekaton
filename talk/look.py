@@ -1,8 +1,9 @@
 """Everything Hekaton Talk draws on the screen, on the graphics card: the ember, its glass, the hands and their threads, the window edges and the gold ink."""
 import math, struct
 from pathlib import Path
+import plat
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QImage, QLinearGradient, QOffscreenSurface, QOpenGLContext, QPainter, QPainterPath, QPen, QSurfaceFormat
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QGuiApplication, QImage, QLinearGradient, QOffscreenSurface, QOpenGLContext, QPainter, QPainterPath, QPen, QSurfaceFormat
 from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat, QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture, QOpenGLVertexArrayObject
 
 HERE = Path(__file__).with_name("look"); GOLD, PALE, SOFT = QColor("#f0b95a"), QColor("#fff4df"), QColor(255, 244, 223, 150)
@@ -11,7 +12,7 @@ PIC = "in vec2 uv; out vec4 fragColor; uniform float op; uniform sampler2D pic; 
 DIM = "in vec2 uv; out vec4 fragColor; uniform float op; uniform vec2 size; uniform vec4 h0; uniform vec4 h1; uniform vec4 h2; uniform vec4 h3; uniform vec4 h4; uniform vec4 h5; float k(vec4 h) { return h.z <= 0. ? 1. : smoothstep(.80, 1.7, length((uv * size - h.xy) / h.zw)); } void main(){ fragColor = vec4(0., 0., 0., k(h0) * k(h1) * k(h2) * k(h3) * k(h4) * k(h5) * op); }"
 ease = lambda x: 1 - (1 - min(1, max(0, x))) ** 3
 def spring(x): x = max(0, x); return 1 - math.exp(-7.5 * x) * math.cos(9 * x) if x < 1.4 else 1.0
-def font(px, weight=QFont.Weight.DemiBold, small=False): f = QFont("Segoe UI Variable Text" if small else "Segoe UI Variable Display"); f.setPixelSize(round(px)); f.setWeight(weight); f.setHintingPreference(QFont.HintingPreference.PreferNoHinting); f.setStyleStrategy(QFont.StyleStrategy.NoSubpixelAntialias); return f
+def font(px, weight=QFont.Weight.DemiBold, small=False): f = QFont("Segoe UI Variable Text" if small else "Segoe UI Variable Display") if plat.IS_WIN else QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont); f.setPixelSize(round(px)); f.setWeight(weight); f.setHintingPreference(QFont.HintingPreference.PreferNoHinting); f.setStyleStrategy(QFont.StyleStrategy.NoSubpixelAntialias); return f
 
 
 class Painter:

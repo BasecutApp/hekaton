@@ -33,6 +33,22 @@ Shift+Esc stops it too, and so does touching the mouse or keyboard while it work
 
 Hidden, Talk keeps running but only listens for "hey Hekaton", with a tiny speech reader on the processor, and gives back the memory of its bigger reader (on the graphics card too). Nothing you say while it is hidden reaches the model, except a lone "stop". It also hides itself after 5 quiet minutes. It wakes only on a greeting and its name at the start of a sentence: "Hekaton" in the middle of a sentence does not wake it. To turn the wake word off, set `"wake": false` in `%LOCALAPPDATA%\hekaton-talk\settings.json`. Opened by Hekaton's ear (`ear\Start-Ear.cmd`), Talk closes instead of hiding, so nothing of it stays in memory, and the ear listens for "hey Hekaton" to open it again.
 
+## On a Mac
+
+The same bar, started a different way. It is new and has not been run on a real Mac yet.
+
+1. Install Hekaton for the Mac. Talk looks for it in `~/Applications/hekaton.app`, then `/Applications/hekaton.app`, then on the PATH. Set `HEKATON_BIN` to point somewhere else.
+2. Install Python 3.11, 3.12, 3.13 or 3.14, and Claude Code (or pick a model on your own Mac in the menu).
+3. In this folder, run `./start-talking.sh`. The first start sets up its packages. Options go after it, for example `./start-talking.sh --brain opus --apps "Safari,TextEdit"`.
+
+The key is Control+Option+Space, or the one set in the menu (Control+Option+H if that does not work). macOS asks for three grants for the terminal, or the Python, that Talk runs from. Allow all three in System Settings > Privacy & Security, then start Talk again:
+
+- Accessibility: for the key, and for placing windows.
+- Screen Recording: for the pictures and for finding words on the screen.
+- Microphone: to hear you.
+
+On a Mac, programs are named the way the Dock shows them: `Safari`, `Google Chrome`, `Brave Browser`, `Firefox`, `Microsoft Edge`, `TextEdit`. Speech is read on the processor, since there is no graphics card path. Its settings and log are in `~/Library/Application Support/hekaton-talk`. There is no Dock icon and no taskbar button: the key, or "hey Hekaton", shows and hides the bar.
+
 ## What it may touch
 
 It may use any app on the screen, the same way you do. To keep it to some programs, pick "Web browsers only" (Edge, Chrome, Brave and Firefox) in the bar's menu, choose your own list there, or open it like this:
@@ -71,7 +87,7 @@ On your PC, the words and the steps it took are kept in `%LOCALAPPDATA%\hekaton-
 
 ## Limits
 
-- Windows only for now.
+- The Mac version is new and has not been run on a real Mac yet. Windows 10 and 11 is the one that has been tested.
 - Long jobs still take minutes. Three supplier invoices took 95 seconds.
 - A timed rule, such as clicking the moment something turns green, stops by itself after 110 seconds at most.
 - Tested so far with recordings of one person's voice, in English only. If your microphone gives you trouble, please open an issue.

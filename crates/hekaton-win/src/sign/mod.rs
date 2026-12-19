@@ -47,18 +47,11 @@ pub(crate) use stop::OwnPresses;
 /// (`0xFF5157xx`), so no app takes our input for a pen.
 pub(crate) const OURS: usize = 0x4845_4B41;
 
-/// With no word about the job, it is over this long after the last acting step.
-pub(crate) const HOLD: Duration = Duration::from_secs(10);
-/// After this long without a step, a person who uses the mouse or keyboard gets the normal pointer back.
-const GRACE: Duration = Duration::from_millis(1500);
-/// How many ticks with the person's own input that takes: a nudge of the mouse is not work.
-const BUSY_TICKS: u32 = 10;
-/// A job that says nothing for this long is over, whatever it said at the start.
-pub(crate) const JOB_MAX: Duration = Duration::from_secs(60);
-/// A stop that is taken back this fast (a program cutting off one call) does not blink the sign.
-const END_AFTER_MS: u64 = 400;
-/// A mouse action this recent puts the sign on the pointer's monitor, else the front window's.
-const MOUSE_RECENT: Duration = Duration::from_secs(3);
+// The timing rules are shared with the Mac (`hekaton_core::signart`).
+#[cfg(test)]
+use hekaton_core::signart::BUSY_TICKS;
+pub(crate) use hekaton_core::signart::HOLD;
+use hekaton_core::signart::{END_AFTER_MS, JOB_MAX, MOUSE_RECENT, over};
 /// The sign thread's timer while the sign is up.
 const TICK_MS: u32 = 50;
 
@@ -178,17 +171,6 @@ pub(crate) fn arm(
     let shared = start(settings, on_stop, true)?;
     let _ = SIGN.set(shared);
     Ok(())
-}
-
-/// The rule for taking the sign down. `end` and `job` are times like `now` (0 = none), `quiet` is how
-/// long ago the last step was, in ms.
-fn over(now: u64, end: u64, job: u64, quiet: u64, hold: Duration, person: u32) -> bool {
-    if end != 0 {
-        return now >= end;
-    }
-    now >= job
-        && (quiet > hold.as_millis() as u64
-            || (quiet > GRACE.as_millis() as u64 && person >= BUSY_TICKS))
 }
 
 /// When the person last used the mouse or keyboard, as a tick count, if that was after `own` (plus a

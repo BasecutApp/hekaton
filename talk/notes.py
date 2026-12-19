@@ -1,28 +1,21 @@
-"""What the model learned about each app, kept on this PC only (%LOCALAPPDATA%/hekaton-talk/notes), one small file per program.
+"""What the model learned about each app, kept on this PC only (in the hekaton-talk folder, under notes), one small file per program.
 
 After a job the model may end its reply with Learned: lines. They are kept under the program that was in front. At the start of the next
 job in that program, or when the request names it, they go to the model with the request.
 """
-import ctypes, re
+import re
 from pathlib import Path
+import plat
 
 MOST = 1200  # characters per program: the newest lines stay
-OWN = {"python.exe", "pythonw.exe", "hekaton.exe", "claude.exe"}  # Talk's own windows say nothing about the job
+OWN = {"python.exe", "pythonw.exe", "hekaton.exe", "claude.exe"} if plat.IS_WIN else {"python", "python3", "hekaton", "claude", "Python", "Hekaton", *plat.own_names()}  # Talk's own windows say nothing about the job
 
 
 def front_app():
-    """The program of the window in front, as its file name in lower case, or '' when that cannot be told."""
-    try:
-        u, k = ctypes.windll.user32, ctypes.windll.kernel32; pid = ctypes.c_ulong()
-        u.GetWindowThreadProcessId(u.GetForegroundWindow(), ctypes.byref(pid))
-        h = k.OpenProcess(0x1000, False, pid.value)  # may only ask its name
-        if not h: return ""
-        try:
-            buf, n = ctypes.create_unicode_buffer(600), ctypes.c_ulong(600)
-            name = Path(buf.value).name.lower() if k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)) else ""
-        finally: k.CloseHandle(h)
-        return "" if name in OWN else name
+    """The program of the window in front: its file name in lower case on Windows, its name as Hekaton says it on a Mac, or '' when that cannot be told."""
+    try: name = plat.front_name()
     except Exception: return ""
+    return "" if name.lower() in {x.lower() for x in OWN} else name
 
 
 def _file(home, app): return Path(home) / "notes" / (re.sub(r"[^a-z0-9._ -]+", "_", app.lower()) + ".txt")

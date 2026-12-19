@@ -39,7 +39,7 @@ from pathlib import Path
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy's maths threads hold 740 MB the ear never needs
 import numpy as np  # noqa: E402
 
-from wake import HINT, KEY, chord, dismissed, is_stop, may_dismiss, rest, trim, wake  # noqa: E402
+from wake import HINT, KEY, chord, dismissed, is_stop, may_dismiss, rest, wake  # noqa: E402
 
 RATE = 16000
 CHUNK = RATE // 10  # 100 ms
@@ -50,6 +50,21 @@ HERE = Path(__file__).resolve().parent
 DATA = Path.home() / "Library" / "Application Support" if MAC else Path(os.environ.get("LOCALAPPDATA", "."))
 HOME = DATA / "hekaton-ear"
 QUICK_IDLE = 60  # seconds without speech before the quick reader's process ends
+
+
+def trim():
+    """Hands the sleeping ear's memory pages back to Windows (they come back when it next reads).
+    A Mac does that by itself."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k32, psapi = ctypes.windll.kernel32, ctypes.windll.psapi
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        psapi.EmptyWorkingSet.argtypes = [ctypes.c_void_p]
+        psapi.EmptyWorkingSet(k32.GetCurrentProcess())
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------- starting at login

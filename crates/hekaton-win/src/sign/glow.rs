@@ -14,70 +14,14 @@ use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::core::BOOL;
 
+#[cfg(test)]
 use super::draw;
 use super::view::Piece;
 
-/// How far the light reaches into the screen at 96 dpi, in px.
-pub(crate) const REACH_PX: f32 = 46.0;
-/// The bright line right at the edge.
-const LINE: u32 = 0xFFD98F;
-/// The light further in.
-const DEEP: u32 = 0xE08A2C;
-/// Fade in and fade out, in ms.
-const FADE_IN_MS: f32 = 320.0;
-const FADE_OUT_MS: f32 = 700.0;
-
-/// How strong the light is `d` px in from one edge (0..1), and how much of it is the bright line.
-fn light(d: f32, scale: f32, reach: f32) -> (f32, f32) {
-    if d >= reach {
-        return (0.0, 0.0);
-    }
-    let line = 0.80 * (-d / (1.5 * scale)).exp();
-    let k = 1.0 - d / reach;
-    let wide = 0.40 * k * k * (3.0 - 2.0 * k) * k;
-    let a = (line + wide).min(1.0);
-    (a, if a > 0.0 { line / (line + wide) } else { 0.0 })
-}
-
-/// The glow's pixels for the part `(x, y, w, h)` of a monitor `mon_w` x `mon_h` px, in monitor
-/// coordinates. Premultiplied BGRA rows. Corners take light from both edges.
-pub(crate) fn strip(mon_w: i32, mon_h: i32, part: (i32, i32, i32, i32), scale: f32) -> Vec<u32> {
-    let (x0, y0, w, h) = part;
-    let reach = (REACH_PX * scale).max(8.0);
-    let mut out = draw::clear(w, h);
-    for y in 0..h {
-        let gy = y0 + y;
-        let dy = gy.min(mon_h - 1 - gy).max(0) as f32;
-        let (ay, ly) = light(dy, scale, reach);
-        for x in 0..w {
-            let gx = x0 + x;
-            let dx = gx.min(mon_w - 1 - gx).max(0) as f32;
-            let (ax, lx) = light(dx, scale, reach);
-            let a = 1.0 - (1.0 - ax) * (1.0 - ay);
-            if a <= 0.002 {
-                continue;
-            }
-            let t = if ax >= ay { lx } else { ly };
-            out[(y * w + x) as usize] = draw::px(
-                draw::mix(DEEP, LINE, t),
-                (a * 255.0).round().clamp(0.0, 255.0) as u8,
-            );
-        }
-    }
-    out
-}
-
-/// The 4 strips of a monitor `w` x `h` with light reaching `r` px: (x, y, w, h) each, in monitor
-/// coordinates, covering every lit pixel once.
-pub(crate) fn parts(w: i32, h: i32, r: i32) -> [(i32, i32, i32, i32); 4] {
-    let r = r.min(w / 2).min(h / 2).max(1);
-    [
-        (0, 0, w, r),
-        (0, h - r, w, r),
-        (0, r, r, h - 2 * r),
-        (w - r, r, r, h - 2 * r),
-    ]
-}
+// The light, the strips and the fade are shared with the Mac (`hekaton_core::signart`), so both
+// show the same glow at the same moments.
+pub(crate) use hekaton_core::signart::{REACH_PX, parts, strip};
+use hekaton_core::signart::{fade_alpha, fade_step};
 
 /// Every monitor's rectangle and scale (1.0 = 96 dpi).
 fn monitors() -> Vec<(RECT, f32)> {
@@ -197,13 +141,8 @@ impl Glow {
     pub(crate) fn tick(&mut self) {
         let dt = self.last.elapsed().as_secs_f32() * 1000.0;
         self.last = Instant::now();
-        if self.level < self.target {
-            self.level = (self.level + dt / FADE_IN_MS).min(self.target);
-        } else if self.level > self.target {
-            self.level = (self.level - dt / FADE_OUT_MS).max(self.target);
-        }
-        let k = self.level;
-        let alpha = (k * k * (3.0 - 2.0 * k) * 255.0).round() as u8;
+        self.level = fade_step(self.level, self.target, dt);
+        let alpha = fade_alpha(self.level);
         if alpha == self.shown_alpha {
             return;
         }
