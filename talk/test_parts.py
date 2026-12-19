@@ -336,3 +336,7 @@ try:
     c.close()
 finally: brains.Claude._spawn, brains.claude_code = spawn, find
 print("all parts pass")
+# show mode only for a wish to be shown where or how, not for a bare "show me" (film session, 2026-12-19: "just show me the weather" did nothing)
+assert not talk.SHOW.search("just show me the weather") and not talk.SHOW.search("show me my calendar for tomorrow") and not talk.SHOW.search("plan my weekend and show me the forecast")
+assert all(talk.SHOW.search(x) for x in ("show me where the save button is", "show me how to export this", "where do I change the font", "point me to the settings", "show me which button sends it"))
+print("show mode words: all pass")
