@@ -60,6 +60,7 @@ On Windows, [Hekaton Talk](talk/README.md) adds a bar at the bottom of the scree
 | Control+Option+Shift+F12 | Mac |
 | Say "stop" | wherever the ear or Talk is listening |
 | `hekaton pause`, then `hekaton resume` | any terminal, both systems |
+| `hekaton hold 1500`, then `hekaton hold end` | any terminal: the running call waits before its next input (at most 5 s) and then goes on, nothing fails |
 
 While it acts on Windows, a soft glow around the screen edge shows that the AI is driving. Hekaton's own screenshots never include the glow.
 

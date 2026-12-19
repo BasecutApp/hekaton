@@ -23,6 +23,30 @@ const POLL: Duration = Duration::from_millis(50);
 const SAY_MAX: usize = 1000;
 
 impl Computer {
+    /// A short hold on the hands (the daemon's `hold` route): the running call waits before its
+    /// next input for `ms` (at most 5000), then goes on. Said again, it renews the hold. While
+    /// Hekaton itself speaks the hold is ignored, as words heard then are.
+    pub fn hold(&self, ms: i64) -> String {
+        if self.backend.speaking() {
+            return "ignored: Hekaton is speaking".into();
+        }
+        let held = self
+            .hold
+            .set(self.clock.now(), u64::try_from(ms).unwrap_or(0));
+        format!("held {held} ms")
+    }
+
+    /// Lift a hold (`{"end": true}` on the `hold` route).
+    pub fn end_hold(&self) -> String {
+        self.hold.end();
+        "released".into()
+    }
+
+    /// Is a hold on right now? (The `held` field of `/health`.)
+    pub fn is_held(&self) -> bool {
+        self.hold.active(self.clock.now())
+    }
+
     /// One event from an ear (the daemon's `voice` route). A lone "stop" pauses Hekaton as the
     /// stop key does, and "go on" resumes it, but only that spoken stop. Words heard while Hekaton itself speaks are dropped:
     /// that is its own voice.

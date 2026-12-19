@@ -148,6 +148,29 @@ fn health_with_the_right_token_is_200_and_has_the_python_fields() {
 }
 
 #[test]
+fn the_hold_route_holds_ends_clamps_and_shows_in_health() {
+    let r = rig();
+    assert_eq!(body(&r.get("/health", Some(TOKEN)))["held"], false);
+    let res = r.post("/hold", json!({"ms": 1500}));
+    assert_eq!(res.status, 200);
+    assert_eq!(body(&res), json!({"ok": true, "result": "held 1500 ms"}));
+    assert_eq!(body(&r.get("/health", Some(TOKEN)))["held"], true);
+    let res = r.post("/hold", json!({"end": true}));
+    assert_eq!(body(&res), json!({"ok": true, "result": "released"}));
+    assert_eq!(body(&r.get("/health", Some(TOKEN)))["held"], false);
+    let res = r.post("/hold", json!({"ms": 90000}));
+    assert_eq!(body(&res)["result"], "held 5000 ms");
+    assert_eq!(r.post("/hold", json!({})).status, 400);
+    r.fake.set_speaking(true);
+    let res = r.post("/hold", json!({"ms": 500}));
+    assert_eq!(
+        body(&res),
+        json!({"ok": true, "result": "ignored: Hekaton is speaking"})
+    );
+    assert_eq!(r.send("POST", "/hold", None, &json!({"ms": 1})).status, 401);
+}
+
+#[test]
 fn health_with_no_token_is_401() {
     let r = rig();
     assert_eq!(r.get("/health", None).status, 401);

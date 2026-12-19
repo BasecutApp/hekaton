@@ -22,6 +22,9 @@ use crate::scale::{parse_display_spec, sort_displays};
 /// How long the monitor list is trusted (`_MON_CACHE`, 2 s).
 const MONITOR_TTL: Duration = Duration::from_secs(2);
 
+/// How often a call held by the `hold` route looks again.
+const HOLD_POLL: Duration = Duration::from_millis(10);
+
 /// Text up to this long goes into a browser as keys, not a paste (about 0.7 s of keys at most).
 const BROWSER_KEYS_UP_TO: usize = 60;
 /// Characters per burst when keyed text goes into a browser (see `type_text` below).
@@ -53,6 +56,7 @@ impl Computer {
     /// A failed release keeps ownership so the next stop can retry cleanup.
     pub fn pause_and_release(&self) -> BackendResult<()> {
         self.pause.set(true);
+        self.hold.end(); // a stop is a stop: no hold from before it delays the next call after resume
         self.backend.driving_job(None);
         let mut owned = self
             .owned_mouse
@@ -113,20 +117,26 @@ impl<'a> Ctx<'a> {
 
     /// The stop key, the tray, or the call's own deadline; not the person's voice (the `listen`
     /// step waits for that).
+    ///
+    /// A short hold (the `hold` route) makes this wait instead: every 10 ms on the call's own clock
+    /// it looks again, until the hold ends or runs out, and then the call goes on where it was.
+    /// A pause or the call's own deadline during the wait fails as it would without a hold.
     pub(crate) fn check_stopped(&self) -> StepResult<()> {
-        if self.c.pause.is_paused() || self.c.pause.generation() != self.o.cancel_generation {
-            return Err(super::error::StepError::permission("paused by user hotkey"));
+        loop {
+            if self.c.pause.is_paused() || self.c.pause.generation() != self.o.cancel_generation {
+                return Err(super::error::StepError::permission("paused by user hotkey"));
+            }
+            let now = self.clock().now();
+            if self.o.deadline.is_some_and(|deadline| now >= deadline) {
+                return Err(super::error::StepError::permission(
+                    "request deadline exceeded; inspect current state before retrying",
+                ));
+            }
+            if !self.c.hold.active(now) {
+                return Ok(());
+            }
+            self.clock().sleep(HOLD_POLL);
         }
-        if self
-            .o
-            .deadline
-            .is_some_and(|deadline| self.clock().now() >= deadline)
-        {
-            return Err(super::error::StepError::permission(
-                "request deadline exceeded; inspect current state before retrying",
-            ));
-        }
-        Ok(())
     }
 
     /// Seconds a wait may take: what was asked, or what this call has left when that is less, with a

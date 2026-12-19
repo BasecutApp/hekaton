@@ -75,12 +75,13 @@ def claude_code():
     return found[max(found)]
 
 
-# How fast it acts, apart from which model thinks. gap: seconds of rest after each acting step (Talk puts a wait there). most: acting steps per list.
+# How fast it acts, apart from which model thinks. settle: seconds of quiet after the person's voice before the hands act (they wait while the
+# person talks; the owner, 2026-12-19: "it kind of just jumps the gun a little bit sometimes"). gap: seconds of rest after each acting step (Talk puts a wait there). most: acting steps per list.
 # effort: how long the model thinks before each round. Careful is for jobs where a rushed move costs (2026-12-18: Slay the Spire, "too fast for its own thinking").
 PACES = {
-    "careful": {"gap": 0.6, "most": 4, "effort": "medium", "say": "Pace: careful. The person wants it slow and right. Put at most 4 acting steps in one list, check each move in its answer before the next round, and take the time to read every value that matters."},
-    "normal": {"gap": 0.15, "most": 10, "effort": "low", "say": ""},
-    "fast": {"gap": 0.0, "most": 25, "effort": "low", "say": "Pace: fast. Put every step you can predict in one list and leave out checks that cannot fail."}}
+    "careful": {"settle": 1.0, "gap": 0.6, "most": 4, "effort": "medium", "say": "Pace: careful. The person wants it slow and right. Put at most 4 acting steps in one list, check each move in its answer before the next round, and take the time to read every value that matters."},
+    "normal": {"settle": 0.7, "gap": 0.15, "most": 10, "effort": "low", "say": ""},
+    "fast": {"settle": 0.5, "gap": 0.0, "most": 25, "effort": "low", "say": "Pace: fast. Put every step you can predict in one list and leave out checks that cannot fail."}}
 SHOWING = (
     " [show mode] before a request means the person wants to be shown, not to have it done: never click, type, drag or press anything for them. Look, then mark the first place they "
     "must go with show, one mark with a note of at most 6 words. Then wait for them, with a loop of at most 12 seconds whose until is a word that appears once they have done that step; when it "
