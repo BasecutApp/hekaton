@@ -5,7 +5,8 @@
 //!
 //! * A known folder by name opens through the shell's own name for it (`shell:Downloads`), which
 //!   follows a folder that was moved to OneDrive.
-//! * A Settings page by name opens its `ms-settings:` page directly (Windows).
+//! * A Settings page by name opens its `ms-settings:` page directly (Windows), or its
+//!   `x-apple.systempreferences:` page in System Settings (macOS 13 and later).
 //! * A file name with an extension that is not a path is looked for in the person's own folders
 //!   (Desktop, Documents, Downloads, Pictures, Videos, Music, OneDrive), newest first, then in the
 //!   list of recently opened files. It opens in its default program.
@@ -245,6 +246,350 @@ pub(crate) fn settings_page(name: &str) -> Option<String> {
         .map(|(_, page)| format!("ms-settings:{page}"))
 }
 
+/// The address prefix of a System Settings page on the Mac.
+const MAC_PREFIX: &str = "x-apple.systempreferences:";
+
+/// System Settings pages on the Mac (macOS 13 Ventura and later) and the address after
+/// [`MAC_PREFIX`] each opens. The same names as [`SETTINGS_PAGES`] where the Mac has such a page,
+/// plus Mac names ("trackpad", "dock", "login items", "screen recording"). Sources, 2026-12-18:
+/// identifiers read from System Settings' own bundle (github.com/bvanpeski/SystemPreferences,
+/// macOS 13 and 14; gist rmcdongit f66ff91e, a macOS 26.2 scan; github.com/jaywcjlove/
+/// SystemSettings-URLs-macOS) and macmost.com/mac-settings-links (macOS 15.2). Rows marked
+/// "likely" have one such source; the rest have two or more. None has run on a Mac from here: the
+/// Mac hand-off (`mac-handoff.md`) opens each one.
+const MAC_SETTINGS_PAGES: &[(&[&str], &str)] = &[
+    (
+        &[
+            "display",
+            "displays",
+            "screen",
+            "resolution",
+            "brightness",
+            "night light",
+            "night shift",
+        ],
+        "com.apple.Displays-Settings.extension",
+    ),
+    (
+        &[
+            "sound",
+            "audio",
+            "speakers",
+            "microphone input",
+            "volume mixer",
+        ],
+        "com.apple.Sound-Settings.extension",
+    ),
+    (
+        &["notifications"],
+        "com.apple.Notifications-Settings.extension",
+    ),
+    (
+        &[
+            "power",
+            "battery",
+            "sleep",
+            "power and battery",
+            "energy",
+            "energy saver",
+        ],
+        "com.apple.Battery-Settings.extension",
+    ),
+    (&["storage", "disk space"], "com.apple.settings.Storage"),
+    (
+        &["bluetooth", "devices", "bluetooth and devices"],
+        "com.apple.BluetoothSettings",
+    ),
+    (
+        &["printers", "printer", "printers and scanners", "scanners"],
+        "com.apple.Print-Scan-Settings.extension",
+    ),
+    (&["mouse"], "com.apple.Mouse-Settings.extension"),
+    (
+        &["touchpad", "trackpad"],
+        "com.apple.Trackpad-Settings.extension",
+    ),
+    (
+        &["typing", "keyboard"],
+        "com.apple.Keyboard-Settings.extension",
+    ),
+    // likely: one source; another gives com.apple.Wi-Fi-Settings.extension
+    (
+        &["wifi", "wi fi", "wireless"],
+        "com.apple.wifi-settings-extension",
+    ),
+    (
+        &[
+            "network",
+            "internet",
+            "network and internet",
+            "ethernet",
+            "proxy",
+            "firewall",
+        ],
+        "com.apple.Network-Settings.extension",
+    ),
+    (
+        &["vpn"],
+        "com.apple.NetworkExtensionSettingsUI.NESettingsUIExtension",
+    ),
+    (
+        &[
+            "personalization",
+            "background",
+            "wallpaper",
+            "desktop picture",
+        ],
+        "com.apple.Wallpaper-Settings.extension",
+    ),
+    // likely
+    (
+        &["screen saver", "screensaver"],
+        "com.apple.ScreenSaver-Settings.extension",
+    ),
+    (
+        &[
+            "colors",
+            "dark mode",
+            "light mode",
+            "accent color",
+            "themes",
+            "appearance",
+        ],
+        "com.apple.Appearance-Settings.extension",
+    ),
+    // likely
+    (&["lock screen"], "com.apple.Lock-Screen-Settings.extension"),
+    (
+        &[
+            "taskbar",
+            "start",
+            "start menu",
+            "dock",
+            "desktop and dock",
+            "multitasking",
+            "snap",
+            "stage manager",
+            "mission control",
+            "hot corners",
+            "default apps",
+            "default browser",
+        ],
+        "com.apple.Desktop-Settings.extension",
+    ),
+    (
+        &["startup apps", "login items", "login items and extensions"],
+        "com.apple.LoginItems-Settings.extension",
+    ),
+    (
+        &[
+            "accounts",
+            "account",
+            "your info",
+            "users",
+            "users and groups",
+        ],
+        "com.apple.Users-Groups-Settings.extension",
+    ),
+    (
+        &["apple id", "apple account", "icloud"],
+        "com.apple.systempreferences.AppleIDSettings",
+    ),
+    (
+        &[
+            "sign in options",
+            "password",
+            "touch id",
+            "touch id and password",
+        ],
+        "com.apple.Touch-ID-Settings.extension",
+    ),
+    (
+        &["date", "time", "date and time", "clock", "time zone"],
+        "com.apple.Date-Time-Settings.extension",
+    ),
+    (
+        &["language", "region", "language and region"],
+        "com.apple.Localization-Settings.extension",
+    ),
+    (
+        &["accessibility", "ease of access"],
+        "com.apple.Accessibility-Settings.extension",
+    ),
+    (
+        &[
+            "privacy",
+            "privacy and security",
+            "security",
+            "windows security",
+        ],
+        "com.apple.settings.PrivacySecurity.extension",
+    ),
+    (
+        &["camera privacy", "camera access"],
+        "com.apple.settings.PrivacySecurity.extension?Privacy_Camera",
+    ),
+    (
+        &["microphone", "microphone privacy", "microphone access"],
+        "com.apple.settings.PrivacySecurity.extension?Privacy_Microphone",
+    ),
+    (
+        &["location", "location services"],
+        "com.apple.settings.PrivacySecurity.extension?Privacy_LocationServices",
+    ),
+    (
+        &[
+            "screen recording",
+            "screen and system audio recording",
+            "screen capture",
+        ],
+        "com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture",
+    ),
+    (
+        &[
+            "accessibility access",
+            "accessibility privacy",
+            "accessibility permission",
+        ],
+        "com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility",
+    ),
+    (
+        &["input monitoring"],
+        "com.apple.settings.PrivacySecurity.extension?Privacy_ListenEvent",
+    ),
+    // likely: may open only the top of Privacy & Security on some versions
+    (
+        &["full disk access"],
+        "com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles",
+    ),
+    (
+        &[
+            "windows update",
+            "update",
+            "updates",
+            "software update",
+            "macos update",
+        ],
+        "com.apple.Software-Update-Settings.extension",
+    ),
+    (
+        &[
+            "about",
+            "system info",
+            "about this pc",
+            "about this mac",
+            "pc name",
+            "computer name",
+        ],
+        "com.apple.SystemProfiler.AboutExtension",
+    ),
+    (&["general"], "com.apple.systempreferences.GeneralSettings"),
+    // likely
+    (
+        &["focus", "do not disturb", "focus assist"],
+        "com.apple.Focus-Settings.extension",
+    ),
+    (
+        &["backup", "time machine", "windows backup"],
+        "com.apple.Time-Machine-Settings.extension",
+    ),
+    (
+        &[
+            "recovery",
+            "reset this pc",
+            "transfer or reset",
+            "erase all content and settings",
+        ],
+        "com.apple.Transfer-Reset-Settings.extension",
+    ),
+    (
+        &[
+            "remote desktop",
+            "sharing",
+            "screen sharing",
+            "file sharing",
+        ],
+        "com.apple.Sharing-Settings.extension",
+    ),
+    (
+        &["siri", "apple intelligence", "apple intelligence and siri"],
+        "com.apple.Siri-Settings.extension",
+    ),
+    // likely
+    (
+        &["control center", "menu bar"],
+        "com.apple.ControlCenter-Settings.extension",
+    ),
+    // likely
+    (&["screen time"], "com.apple.Screen-Time-Settings.extension"),
+    // likely
+    (
+        &["spotlight", "search"],
+        "com.apple.Spotlight-Settings.extension",
+    ),
+    (
+        &["startup disk"],
+        "com.apple.Startup-Disk-Settings.extension",
+    ),
+    (
+        &["internet accounts", "mail accounts"],
+        "com.apple.Internet-Accounts-Settings.extension",
+    ),
+];
+
+/// The `x-apple.systempreferences:` address a request for a System Settings page means on the Mac.
+/// Like [`settings_page`], only a request that says "settings" or "preferences" (or already is
+/// such an address) counts; bare "settings" is the app itself.
+pub(crate) fn mac_settings_page(name: &str) -> Option<String> {
+    let t = name.trim();
+    let n = MAC_PREFIX.len();
+    if t.len() > n && t.is_char_boundary(n) && t[..n].eq_ignore_ascii_case(MAC_PREFIX) {
+        let page = &t[n..];
+        return page
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '?' | '_'))
+            .then(|| format!("{MAC_PREFIX}{page}"));
+    }
+    let l = lower_words(t);
+    let words: Vec<&str> = l.split_whitespace().collect();
+    if !words
+        .iter()
+        .any(|w| matches!(*w, "settings" | "setting" | "preferences" | "preference"))
+    {
+        return None;
+    }
+    let noise = [
+        "settings",
+        "setting",
+        "preferences",
+        "preference",
+        "system",
+        "mac",
+        "macos",
+        "open",
+        "page",
+        "pane",
+        "the",
+        "my",
+    ];
+    let key = strip_words(&l, &noise).join(" ");
+    // "windows update settings" and "mac update" keep their first word when the table has it
+    let whole = strip_words(&l, &noise[..2]).join(" ");
+    let whole = strip_words(&whole, &["open", "page", "pane", "the", "my"]).join(" ");
+    if key.is_empty() {
+        return None;
+    }
+    MAC_SETTINGS_PAGES
+        .iter()
+        .find(|(names, _)| names.contains(&whole.as_str()))
+        .or_else(|| {
+            MAC_SETTINGS_PAGES
+                .iter()
+                .find(|(names, _)| names.contains(&key.as_str()))
+        })
+        .map(|(_, page)| format!("{MAC_PREFIX}{page}"))
+}
+
 /// Extensions never opened by name: programs and scripts start through their own paths only.
 const NOT_BY_NAME: &[&str] = &[
     "exe", "lnk", "bat", "cmd", "ps1", "msi", "msix", "appx", "com", "scr", "vbs", "vbe", "js",
@@ -431,8 +776,13 @@ impl Ctx<'_> {
     pub(crate) fn open_by_name(&self, text: &str, wait: f64) -> StepResult<Option<String>> {
         let mac = cfg!(target_os = "macos");
         let text = text.trim();
-        if !mac && let Some(uri) = settings_page(text) {
-            return self.open_settings_page(&uri, wait).map(Some);
+        let page = if mac {
+            mac_settings_page(text)
+        } else {
+            settings_page(text)
+        };
+        if let Some(uri) = page {
+            return self.open_settings_page(&uri, wait, mac).map(Some);
         }
         // an installed app of that name wins: "Photos" and "Music" are apps on some systems
         let installed = || {
@@ -550,8 +900,9 @@ impl Ctx<'_> {
     }
 
     /// Open a Settings page and bring its window forward. The Settings app shows one window, so
-    /// an open one changes page instead of a new one appearing.
-    fn open_settings_page(&self, uri: &str, wait: f64) -> StepResult<String> {
+    /// an open one changes page instead of a new one appearing. On the Mac that window is System
+    /// Settings' (`com.apple.systempreferences`), titled with the page's name.
+    fn open_settings_page(&self, uri: &str, wait: f64, mac: bool) -> StepResult<String> {
         self.be().launch(&LaunchSpec {
             target: AppTarget::Other(uri.to_string()),
             args: String::new(),
@@ -561,10 +912,16 @@ impl Ctx<'_> {
         loop {
             self.sleep(0.05);
             let wins = self.c.window_refs().list(false)?;
-            if let Some(w) = wins
-                .iter()
-                .find(|w| !w.cloaked && w.title.trim().eq_ignore_ascii_case("settings"))
-            {
+            let settings_window = |w: &&super::refs::WindowLine| {
+                if mac {
+                    w.process
+                        .eq_ignore_ascii_case("com.apple.systempreferences")
+                        || w.process.eq_ignore_ascii_case("System Settings")
+                } else {
+                    w.title.trim().eq_ignore_ascii_case("settings")
+                }
+            };
+            if let Some(w) = wins.iter().filter(|w| !w.cloaked).find(settings_window) {
                 self.check_not_protected(w.window)?;
                 self.be().bring_to_foreground(w.window)?;
                 return Ok(format!(
@@ -574,8 +931,9 @@ impl Ctx<'_> {
             }
             if self.now() >= deadline {
                 return Err(StepError::target(format!(
-                    "{uri} was started but no Settings window showed within {wait:.0}s; do not \
-                     open it again, call list_windows in a moment"
+                    "{uri} was started but no {} window showed within {wait:.0}s; do not \
+                     open it again, call list_windows in a moment",
+                    if mac { "System Settings" } else { "Settings" }
                 )));
             }
         }
@@ -655,6 +1013,84 @@ mod tests {
             "teleport settings",
         ] {
             assert_eq!(settings_page(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_mac_settings_page_opens_by_the_same_names_and_mac_ones() {
+        let p = |t: &str| mac_settings_page(t);
+        let at = |page: &str| Some(format!("{MAC_PREFIX}{page}"));
+        assert_eq!(p("Bluetooth settings"), at("com.apple.BluetoothSettings"));
+        assert_eq!(
+            p("settings: display"),
+            at("com.apple.Displays-Settings.extension")
+        );
+        assert_eq!(
+            p("open the Wi-Fi settings page"),
+            at("com.apple.wifi-settings-extension")
+        );
+        assert_eq!(
+            p("dark mode settings"),
+            at("com.apple.Appearance-Settings.extension")
+        );
+        assert_eq!(
+            p("trackpad preferences"),
+            at("com.apple.Trackpad-Settings.extension")
+        );
+        assert_eq!(
+            p("Dock settings"),
+            at("com.apple.Desktop-Settings.extension")
+        );
+        assert_eq!(
+            p("screen recording settings"),
+            at("com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture")
+        );
+        assert_eq!(
+            p("system settings software update"),
+            at("com.apple.Software-Update-Settings.extension")
+        );
+        assert_eq!(
+            p("Windows Update settings"),
+            at("com.apple.Software-Update-Settings.extension")
+        );
+        assert_eq!(
+            p("about this mac settings"),
+            at("com.apple.SystemProfiler.AboutExtension")
+        );
+        assert_eq!(
+            p("x-apple.systempreferences:com.apple.Sound-Settings.extension"),
+            at("com.apple.Sound-Settings.extension")
+        );
+        assert_eq!(p("x-apple.systempreferences:com.apple.x;rm -rf"), None);
+        for other in [
+            "Settings",
+            "System Settings",
+            "settings",
+            "Bluetooth",
+            "display",
+            "teleport settings",
+        ] {
+            assert_eq!(p(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn every_mac_settings_page_is_a_plain_address() {
+        for (names, page) in MAC_SETTINGS_PAGES {
+            assert!(!names.is_empty());
+            assert!(page.starts_with("com.apple."), "{page}");
+            assert!(
+                page.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '?' | '_')),
+                "{page}"
+            );
+            for n in *names {
+                assert_eq!(
+                    *n,
+                    lower_words(n),
+                    "names are written as they are matched: {n}"
+                );
+            }
         }
     }
 
