@@ -41,7 +41,7 @@ os.environ.setdefault("CT2_USE_MKL", "0")  # Intel's maths library keeps a 1 GB 
 os.environ.setdefault("KMP_BLOCKTIME", "0")  # the reader's threads sleep after a read instead of spinning (0.8 s of CPU)
 import numpy as np  # noqa: E402
 
-from wake import HINT, KEY, LOOK_HINT, after_end, after_name, alone, chord, once, echoed, dismissed, find, is_stop, may_dismiss, rest, trim, wake  # noqa: E402
+from wake import HINT, KEY, LOOK_HINT, after_end, after_name, alone, chord, dismissed, echoed, find, is_stop, may_dismiss, once, rest, wake  # noqa: E402
 
 RATE = 16000
 CHUNK = RATE // 10  # 100 ms
