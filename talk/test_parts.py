@@ -1,5 +1,5 @@
 """Checks without a model, a microphone or the real Hekaton. python test_parts.py"""
-import json, os, queue, subprocess, sys, tempfile, threading, time, types
+import argparse, json, os, queue, subprocess, sys, tempfile, threading, time, types
 from pathlib import Path
 import numpy as np, talk, bridge, legacy
 ran = []; real_run = subprocess.run
@@ -228,6 +228,12 @@ d = tempfile.mkdtemp(); N.add(d, "slaythespire2.exe", ["Drag from the middle of 
 assert N.read(d, "slaythespire2.exe").splitlines() == ["Drag from the middle of a card.", "Potions sit at the top left."]
 N.add(d, "slaythespire2.exe", [f"lesson number {i} " + "x" * 120 for i in range(20)]); assert len(N.read(d, "slaythespire2.exe")) <= N.MOST and "lesson number 19" in N.read(d, "slaythespire2.exe")
 assert "slaythespire2.exe" in N.for_job(d, "[finished] Play Slay the Spire for me", "") and N.for_job(d, "[finished] open the orders", "") == "" and "slaythespire2" in N.for_job(d, "hi", "slaythespire2.exe")
+for bad in ("the", "notes/x", ""):
+    try: N.add(bad, "msedge.exe", ["a lesson"]); raise AssertionError(f"relative notes folder {bad!r} was taken")
+    except ValueError: pass
+try: talk.folder("the"); raise AssertionError("a folder that does not exist was taken")
+except argparse.ArgumentTypeError: pass
+assert talk.folder(d) == str(Path(d).resolve())
 app = new(notes=d); app.brain.busy = False; app.tell("[finished] Play Slay the Spire"); assert app.brain.out[-1].startswith("[notes about this app, slaythespire2.exe") and app.brain.out[-1].endswith("Play Slay the Spire"), app.brain.out
 app.brain.busy = True; app.tell("[talking] more"); assert app.brain.out[-1] == "[talking] more", "notes come once, at the start of a job"
 app.job_app = "game.exe"; N.front_app = lambda: ""; app.show("learned", ["Wait for the energy number, not the banner."]); assert N.read(d, "game.exe") == "Wait for the energy number, not the banner."

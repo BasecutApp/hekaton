@@ -40,6 +40,10 @@ hekaton-win = { workspace = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 hekaton-mac = { workspace = true }
 
+# The Windows version resource and manifest (build.rs). MIT.
+[build-dependencies]
+embed-resource = "3.0.12"
+
 [dev-dependencies]
 hekaton-core = { workspace = true, features = ["testing"] }
 

@@ -18,7 +18,11 @@ def front_app():
     return "" if name.lower() in {x.lower() for x in OWN} else name
 
 
-def _file(home, app): return Path(home) / "notes" / (re.sub(r"[^a-z0-9._ -]+", "_", app.lower()) + ".txt")
+def _file(home, app):
+    # Only a full path: a relative one would land in whatever folder the program was started from (2026-12-19, a test script's
+    # unquoted request made the word "the" the notes folder, and a note was written to <working folder>/the/notes).
+    if not Path(home).is_absolute(): raise ValueError(f"notes folder must be a full path, not {str(home)!r}")
+    return Path(home) / "notes" / (re.sub(r"[^a-z0-9._ -]+", "_", app.lower()) + ".txt")
 def _flat(s): return re.sub(r"[^a-z]+", "", s.lower())
 
 
@@ -40,7 +44,7 @@ def add(home, app, lines):
 def for_job(home, request, app):
     """The notes that belong with a new request: those of the program in front, and of every program the request names."""
     words, out = _flat(request), []
-    d = Path(home) / "notes"
+    d = _file(home, "x").parent
     names = [app] if app else []
     for f in sorted(d.glob("*.txt")) if d.is_dir() else []:
         stem = _flat(f.stem.removesuffix(".exe"))

@@ -706,6 +706,13 @@ def through_ear(a):
     return False
 
 
+def folder(p):
+    """An existing folder, as a full path, for options that name one: a stray word must not become a folder in the working directory."""
+    f = Path(p).expanduser().resolve()
+    if not f.is_dir(): raise argparse.ArgumentTypeError(f"no such folder: {p}")
+    return str(f)
+
+
 def main():
     if sys.argv[1:2] == ["--reader"]: return reader(sys.argv[2] if len(sys.argv) > 2 else "auto")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -713,7 +720,7 @@ def main():
     p.add_argument("--from-ear", action="store_true", help="opened by Hekaton's ear: close, rather than hide, when sent away or quiet"); p.add_argument("--say", help="the first request, said before Talk opened")
     p.add_argument("--mic"); p.add_argument("--ear", choices=["auto", "gpu", "cpu"], help="where speech is read"); p.add_argument("--pause", type=float, default=1.6, help="seconds of silence that mean you are done (0.7 after words like 'save it')")
     p.add_argument("--mode", default="live", choices=["live", "wait"], help="wait: start only when you have finished"); p.add_argument("--no-bar", action="store_true"); p.add_argument("--film", action="store_true", help="let screen recordings show the bar and the marks")
-    t = p.add_argument_group("for tests"); t.add_argument("--wav"); t.add_argument("--scene"); t.add_argument("--at", help="x,y,scale of the bar"); t.add_argument("--browser", help="program and options the hands open pages with, split by |"); t.add_argument("--record", help="write what the bar shows to this file, for replay.py"); t.add_argument("--hands"); t.add_argument("--work", default=str(HOME / "work")); t.add_argument("--hold", type=float, default=0); t.add_argument("--hold-for", dest="hold_for", type=float, default=3); t.add_argument("--fresh", action="store_true", help="ignore and do not change saved settings"); t.add_argument("--no-mic", action="store_true"); t.add_argument("--notes", help="read app notes from this folder instead")
+    t = p.add_argument_group("for tests"); t.add_argument("--wav"); t.add_argument("--scene"); t.add_argument("--at", help="x,y,scale of the bar"); t.add_argument("--browser", help="program and options the hands open pages with, split by |"); t.add_argument("--record", help="write what the bar shows to this file, for replay.py"); t.add_argument("--hands"); t.add_argument("--work", default=str(HOME / "work")); t.add_argument("--hold", type=float, default=0); t.add_argument("--hold-for", dest="hold_for", type=float, default=3); t.add_argument("--fresh", action="store_true", help="ignore and do not change saved settings"); t.add_argument("--no-mic", action="store_true"); t.add_argument("--notes", type=folder, help="read app notes from this folder instead (it must exist)")
     a = p.parse_args(); HOME.mkdir(parents=True, exist_ok=True); t0 = time.time(); plat.guard()
     if through_ear(a): return
     if sys.stdout is None: sys.stdout = sys.stderr = open(HOME / "talk.log", "w", encoding="utf-8", buffering=1)
