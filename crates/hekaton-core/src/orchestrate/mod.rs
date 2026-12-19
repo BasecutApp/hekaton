@@ -280,6 +280,8 @@ pub struct Computer {
     pub(crate) last_left: Mutex<Option<(crate::backend::Point, Duration)>>,
     /// What the person says aloud, from an ear outside Hekaton (see [`crate::voice`]).
     pub(crate) voice: Arc<crate::voice::Voice>,
+    /// The pause a spoken "stop" made (its generation), the only one a spoken "go on" may lift.
+    pub(crate) voice_stop: std::sync::atomic::AtomicU64,
 }
 
 /// See [`Computer::last_view`].
@@ -417,6 +419,7 @@ impl Computer {
             landing: Mutex::new(None),
             last_left: Mutex::new(None),
             voice: Arc::default(),
+            voice_stop: std::sync::atomic::AtomicU64::new(u64::MAX),
         }
     }
 

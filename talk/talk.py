@@ -270,7 +270,7 @@ class App:
             self.marked += 1; self.log("mark", str(q["mark"])); back = queue.Queue(); self.put("mark", (q["mark"], back))
             try: return {"empty": back.get(timeout=3)} if self.bar else {}
             except queue.Empty: return {}
-        if q.get("paused") and time.time() < self.turning: return {}
+        if q.get("paused") and time.time() < self.turning and not self.held(): return {}  # Talk's own short pause for a correction, already lifted; a hand-back in that time still stops (hk-review 13)
         if q.get("paused") and not self.stopped: self.stop(); return {}  # the person took the mouse back or pressed the stop key: the reply being written goes too, not only the steps
         if "hands" in q: return {"told": self.crew.send(q["hands"])}
         if "hold" in q or "press" in q:  # rect: the button itself, so the person sees which one
@@ -325,6 +325,12 @@ class App:
         self.crew.interrupt(False); self.log("STOP", "hands stopped"); self.bar and self.bar.put("clear", 0); self.show("note", 'Stopped. Say "go on", or type.')
 
     def hekaton(self, *words): return None if self.a.hands else subprocess.run([str(HEKATON), *words], capture_output=True, creationflags=QUIET)
+    def held(self, again=0.5):
+        """Is Hekaton still paused, after Talk's own short pause has had time to end? Then the person stopped it."""
+        for wait in (0, again):
+            time.sleep(wait); r = self.hekaton("status")
+            if not (r and b"paused: true" in (r.stdout or b"")): return False
+        return True
     def job(self, on):
         """Tell Hekaton that a job runs, so its frame and its pointer stay up between two steps. Hekaton 0.6.0 does not know the word."""
         if self.jobs is None or not on and not self.jobs: return

@@ -24,7 +24,7 @@ const SAY_MAX: usize = 1000;
 
 impl Computer {
     /// One event from an ear (the daemon's `voice` route). A lone "stop" pauses Hekaton as the
-    /// stop key does, and "go on" resumes it. Words heard while Hekaton itself speaks are dropped:
+    /// stop key does, and "go on" resumes it, but only that spoken stop. Words heard while Hekaton itself speaks are dropped:
     /// that is its own voice.
     pub fn hear(&self, event: &str, text: &str) -> Result<String, String> {
         if matches!(event, "words" | "done")
@@ -49,6 +49,8 @@ impl Computer {
             Heard::Stop => {
                 self.pause_and_release()
                     .map_err(|e| format!("paused, but owned input release failed: {e}"))?;
+                self.voice_stop
+                    .store(self.pause.generation(), std::sync::atomic::Ordering::SeqCst);
                 let _ = self.backend.say("");
                 log_action(
                     self.cfg.paths(),
@@ -58,6 +60,21 @@ impl Computer {
                     true,
                 );
                 Ok("paused".into())
+            }
+            // only a pause a spoken "stop" made: a video or a call saying "go on" must not undo the
+            // stop key, a hand-back or the owner's pause (hk-review 9)
+            Heard::GoOn
+                if self.pause.generation()
+                    != self.voice_stop.load(std::sync::atomic::Ordering::SeqCst) =>
+            {
+                log_action(
+                    self.cfg.paths(),
+                    "voice",
+                    &serde_json::json!({"event": event, "text": text}),
+                    "kept paused",
+                    true,
+                );
+                Ok("kept paused: only the stop key or hekaton resume lifts this stop".into())
             }
             Heard::GoOn => {
                 self.pause.set(false);

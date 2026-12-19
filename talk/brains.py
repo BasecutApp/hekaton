@@ -203,6 +203,7 @@ class Local:
         if hands: e.update(hands.get("env", {}))
         self.p = subprocess.Popen(cmd or [sys.executable.replace("pythonw", "python"), str(Path(__file__).with_name("bridge.py")), f"talk-{uuid.uuid4().hex[:8]}", str(HEKATON), "mcp", "--profile", cfg.get("local_profile", "simple-vision")],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(work / "err.txt", "w"), env=e, text=True, encoding="utf-8", creationflags=QUIET)
+        tie(self.p)  # ends with Talk, even a Talk that is killed (hk-review 17)
         self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "hekaton-talk", "version": "1"}}); self.p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n'); self.p.stdin.flush()
         self.tools = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""), "parameters": t["inputSchema"]}} for t in self.rpc("tools/list", {})["tools"]]
         self.chat = [{"role": "system", "content": LOCAL + extra(cfg)}]; threading.Thread(target=self._run, daemon=True).start(); self.busy = False; self.ready.set()

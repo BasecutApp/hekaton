@@ -109,6 +109,9 @@ fn typing_an_owner_only_hekaton_command_into_a_terminal_is_refused() {
         "hekaton unlock\n",
         "hekaton.exe setup",
         "notepad %LOCALAPPDATA%\\hekaton\\config.json\n",
+        "notepad %LOCALAPPDATA%\\hekaton-talk\\settings.json\n",
+        "& $h setup\n",
+        "\"$H\" unlock",
     ] {
         assert!(
             Policy::REFUSE.check_text(text, "the text to type").is_err(),
@@ -130,5 +133,29 @@ fn a_spoken_stop_pauses_even_while_hekaton_speaks() {
     assert_eq!(
         kit.computer.hear("done", "Done, it is Denver.").as_deref(),
         Ok("ignored: Hekaton is speaking")
+    );
+}
+
+/// A spoken "go on" lifts only the pause a spoken "stop" made. Sound from the speakers (a video, a
+/// call) saying "go on" must not undo the stop key or a hand-back (hk-review 9).
+#[test]
+fn a_spoken_go_on_lifts_only_a_spoken_stop() {
+    let kit = Kit::new();
+    assert_eq!(kit.computer.hear("done", "Stop!").as_deref(), Ok("paused"));
+    assert_eq!(
+        kit.computer.hear("done", "Go on.").as_deref(),
+        Ok("resumed")
+    );
+    assert!(!kit.computer.pause_flag().is_paused());
+    // the stop key, a hand-back or `hekaton pause`
+    kit.computer.pause_flag().set(true);
+    let said = kit.computer.hear("done", "Go on.").unwrap();
+    assert!(said.starts_with("kept paused"), "{said}");
+    assert!(kit.computer.pause_flag().is_paused());
+    // a spoken stop on top of it, then go on: the person's own stop is the newest
+    assert_eq!(kit.computer.hear("done", "Stop!").as_deref(), Ok("paused"));
+    assert_eq!(
+        kit.computer.hear("done", "Go on.").as_deref(),
+        Ok("resumed")
     );
 }

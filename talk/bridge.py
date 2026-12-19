@@ -118,7 +118,7 @@ def paced(a, gap):
 # what show mode lets through: looking, waiting, and getting to the right page (hk-review: a list of acting
 # names missed shortcut, recipe, excel and file_dialog, so anything not named here counts as acting)
 LOOKS = {None, "screenshot", "zoom", "read", "read_text", "read_field", "find_text", "list_windows", "wait", "wait_for_text", "wait_for_file",
-         "cursor_position", "status", "list_files", "recipe_list", "clipboard_get", "loop", "if", "goto", "open_app", "scroll", "mouse_move"}
+         "cursor_position", "status", "list_files", "recipe_list", "clipboard_get", "loop", "if", "goto", "open_app", "scroll", "mouse_move", "hover", "say", "listen"}
 
 
 def acting(a):

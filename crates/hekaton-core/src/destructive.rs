@@ -432,6 +432,10 @@ static OWNER_ONLY: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         r#"(?i)\bhekaton(?:\.exe)?["']?\s+(?:setup|unlock|acknowledge|connect|resume)\b"#,
         r"(?i)\bhekaton[\\/]+(?:config\.json|token)\b",
+        // Talk's settings hold the 3 s wait before Send, Buy or Delete
+        r"(?i)\bhekaton-talk[\\/]+settings\.json\b",
+        // the same commands through a variable: `& $h setup`, `"$H" unlock`
+        r#"(?i)(?:^|[\s;&|(])&?\s*["']?\$\{?\w+\}?["']?\s+(?:setup|unlock|acknowledge|resume)\b"#,
     ]
     .iter()
     .map(|p| Regex::new(p).expect("owner-only rule"))
