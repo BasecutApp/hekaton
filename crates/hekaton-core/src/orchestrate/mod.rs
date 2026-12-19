@@ -106,6 +106,8 @@ mod tests_recipes;
 #[cfg(test)]
 mod tests_reflex;
 #[cfg(test)]
+mod tests_review;
+#[cfg(test)]
 mod tests_round1b_d;
 #[cfg(test)]
 mod tests_round1e;

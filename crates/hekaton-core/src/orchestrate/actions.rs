@@ -2177,6 +2177,7 @@ impl Ctx<'_> {
             }
             _ => {
                 let combo = combo_now;
+                self.ask_about_keys(&combo)?; // held Enter or Space presses what has the focus
                 let keys = parse_key_combo(&combo, Platform::current())?;
                 let d = float_or(step, "duration", 0.5)?.clamp(0.0, 30.0);
                 self.holding(&keys, || self.sleep_checked(d))?;
