@@ -415,10 +415,31 @@ pub(crate) fn restore(window: WindowRef, timeout: Duration) -> BackendResult<()>
     }
 }
 
+/// Without Accessibility only the app can be asked to come forward, which needs no grant. A window
+/// that is in front after that (an app or a Settings page that was just opened comes forward by
+/// itself) is a success; anything else still needs the grant.
+fn front_without_accessibility(pid: i32, id: u32) -> BackendResult<()> {
+    let in_front = || foreground_id(&copy_list(ON_SCREEN, 0)) == Some((pid, id));
+    if in_front() {
+        return Ok(());
+    }
+    apps::activate(pid);
+    let deadline = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < deadline {
+        sleep(Duration::from_millis(60));
+        if in_front() {
+            return Ok(());
+        }
+    }
+    perm::require_accessibility("bring a window to the front")
+}
+
 /// Bring a window to the front and focus it, without synthetic key events.
 pub(crate) fn bring_to_front(window: WindowRef, displays: &[Rect]) -> BackendResult<()> {
-    perm::require_accessibility("bring a window to the front")?;
     let (pid, id) = window_parts(window);
+    if !perm::accessibility_granted() {
+        return front_without_accessibility(pid, id);
+    }
     let current = info(window, displays)?;
     if current.minimized || current.hidden {
         restore(window, Duration::from_millis(1500))?;
