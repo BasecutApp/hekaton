@@ -24,6 +24,14 @@ if ($idle -lt $Idle) { throw "someone used this PC $([math]::Round($idle)) s ago
 if (Get-CimInstance Win32_Process -Filter "Name like 'python%'" | Where-Object { $_.CommandLine -match 'talk\.py' }) { throw 'Hekaton Talk is open: not now' }
 $game = Get-Process | Where-Object { $_.ProcessName -match "^($Games)" } | Select-Object -First 1
 if ($game) { throw "a game runs ($($game.ProcessName)): not now" }
+# any game, named or not: a window in front that covers its whole monitor (not the desktop itself)
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type 'using System;using System.Runtime.InteropServices;public static class HkFront{[StructLayout(LayoutKind.Sequential)]public struct R{public int l,t,r,b;}[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern bool GetWindowRect(IntPtr h,out R r);[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);}'
+$fw = [HkFront]::GetForegroundWindow(); $rc = New-Object HkFront+R; [void][HkFront]::GetWindowRect($fw, [ref]$rc)
+$fpid = [uint32]0; [void][HkFront]::GetWindowThreadProcessId($fw, [ref]$fpid)
+$fname = (Get-Process -Id $fpid -ErrorAction SilentlyContinue).ProcessName
+$mon = [Windows.Forms.Screen]::FromHandle($fw).Bounds
+if ($fname -ne 'explorer' -and $rc.l -le $mon.Left -and $rc.t -le $mon.Top -and $rc.r -ge $mon.Right -and $rc.b -ge $mon.Bottom) { throw "a full-screen window is in front ($fname): not now" }
 
 New-Item -ItemType Directory -Force (Split-Path $Lock) | Out-Null
 try { $fs = [IO.File]::Open($Lock, 'CreateNew', 'Write'); $b = [Text.Encoding]::UTF8.GetBytes("hk-integrate screen tests $(Get-Date -Format s)"); $fs.Write($b, 0, $b.Length); $fs.Close() }
