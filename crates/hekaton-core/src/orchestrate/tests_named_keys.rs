@@ -1,4 +1,6 @@
 //! The `shortcut` action and the ask-first Delete keys over a fake desktop (2026-12-18).
+// Most of these use the Windows tables; on a Mac the helpers they share go unused.
+#![cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
 
 use serde_json::{Value, json};
 
