@@ -54,6 +54,8 @@ pub(crate) struct Input {
     state: Mutex<State>,
     events: AtomicU64,
     epoch: Instant,
+    /// When the last event was posted, in ms since `epoch` (hand-back tells ours from the person's).
+    last_post_ms: AtomicU64,
 }
 
 fn button_index(b: MouseButton) -> usize {
@@ -125,6 +127,7 @@ impl Input {
             state: Mutex::new(State::default()),
             events: AtomicU64::new(0),
             epoch: Instant::now(),
+            last_post_ms: AtomicU64::new(0),
         }
     }
 
@@ -139,6 +142,39 @@ impl Input {
     fn post(&self, event: &CGEvent) {
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(event));
         self.events.fetch_add(1, Ordering::Relaxed);
+        let now = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.last_post_ms.store(now, Ordering::Relaxed);
+    }
+
+    /// Time since this backend last posted an event (start-up counts as long ago).
+    pub(crate) fn since_post(&self) -> Duration {
+        let last = self.last_post_ms.load(Ordering::Relaxed);
+        if last == 0 {
+            return Duration::from_secs(3600);
+        }
+        self.epoch
+            .elapsed()
+            .saturating_sub(Duration::from_millis(last))
+    }
+
+    /// Time since the last mouse move, click or scroll from the hardware (or a posted event).
+    pub(crate) fn mouse_idle(&self) -> Duration {
+        [
+            CGEventType::MouseMoved,
+            CGEventType::LeftMouseDown,
+            CGEventType::RightMouseDown,
+            CGEventType::LeftMouseDragged,
+            CGEventType::ScrollWheel,
+        ]
+        .into_iter()
+        .map(|t| {
+            idle_from_secs(CGEventSource::seconds_since_last_event_type(
+                CGEventSourceStateID::HIDSystemState,
+                t,
+            ))
+        })
+        .min()
+        .unwrap_or(Duration::MAX)
     }
 
     /// Count an action done through Accessibility (a direct insert, a press) as input sent: it

@@ -11,6 +11,7 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 mod geom;
+mod handback;
 mod keymap;
 mod launchutil;
 mod ocrgeom;

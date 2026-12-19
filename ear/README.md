@@ -4,7 +4,7 @@ Talk to any AI app that uses Hekaton, and interrupt it while it works. The Claud
 
 ## Start it
 
-Open `Start-Ear.cmd`. The first time, it sets up Python packages for reading speech (it uses Hekaton Talk's when Talk is installed). Then it listens on the default microphone. `Start-Ear.cmd --mic "Headset"` picks another one.
+Open `Start-Ear.cmd` (on a Mac, run `ear/start-ear.sh` in Terminal; the Mac asks once for the microphone). The first time, it sets up Python packages for reading speech (it uses Hekaton Talk's when Talk is installed). Then it listens on the default microphone. `Start-Ear.cmd --mic "Headset"` picks another one.
 
 Your voice is turned into words on this computer (Whisper) and sent only to the Hekaton daemon on this computer. The sound is never saved or sent anywhere.
 

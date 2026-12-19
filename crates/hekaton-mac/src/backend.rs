@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use hekaton_core::backend::{
     AppTarget, Backend, BackendError, BackendResult, Capabilities, CaptureTarget, Caret,
-    ClipboardContent, Display, DocumentHit, Element, ElementAction, ElementHit, ElementId,
-    HotkeyChord, Image, InputGuard, LaunchOutcome, LaunchSpec, MenuItem, MouseButton, OcrResult,
-    PermissionStatus, Point, ProcessInfo, Rect, ScrollDirection, TreeLimits, TreeSnapshot,
-    WindowGeometry, WindowInfo, WindowOp, WindowRef,
+    ClipboardContent, Display, DocumentHit, DrivingSign, Element, ElementAction, ElementHit,
+    ElementId, HotkeyChord, Image, InputGuard, LaunchOutcome, LaunchSpec, MenuItem, MouseButton,
+    OcrResult, PermissionStatus, Point, ProcessInfo, Rect, ScrollDirection, TreeLimits,
+    TreeSnapshot, WindowGeometry, WindowInfo, WindowOp, WindowRef,
 };
 use hekaton_core::keys::Key;
 
@@ -26,7 +26,7 @@ use crate::{clip, displays, launch, ocr, perm, text, tree, winlist, winops};
 
 /// The macOS backend. Cheap to share: every method takes `&self`.
 pub struct MacBackend {
-    input: Input,
+    input: Arc<Input>,
     capturer: Capturer,
     registry: Registry,
     procs: Procs,
@@ -36,6 +36,10 @@ pub struct MacBackend {
     info_cache: std::sync::Mutex<Vec<(std::time::Instant, WindowRef, WindowInfo)>>,
     /// The apps behind on-screen surfaces, for [`Backend::screen_layers`].
     layer_apps: std::sync::Mutex<winlist::AppsSeen>,
+    /// Hand-back: a mouse move by the person stops Hekaton ([`crate::handback`]).
+    hand_back: std::sync::OnceLock<crate::handback::HandBack>,
+    /// The `say` line still playing (`/usr/bin/say`).
+    voice: std::sync::Mutex<Option<std::process::Child>>,
 }
 
 /// How long a cached `window_info` answer stays good. Short enough that a window the user drags or
@@ -66,13 +70,15 @@ impl MacBackend {
     /// A backend with no state yet; grants are checked per call.
     pub fn new() -> Self {
         Self {
-            input: Input::new(),
+            input: Arc::new(Input::new()),
             capturer: Capturer::default(),
             registry: Registry::default(),
             procs: Procs::default(),
             hotkeys: Hotkeys::default(),
             info_cache: std::sync::Mutex::default(),
             layer_apps: std::sync::Mutex::default(),
+            hand_back: std::sync::OnceLock::new(),
+            voice: std::sync::Mutex::new(None),
         }
     }
 
@@ -496,6 +502,70 @@ impl Backend for MacBackend {
 
     fn human_input_idle(&self) -> BackendResult<Duration> {
         Ok(self.input.idle())
+    }
+
+    /// No sign is drawn on the Mac yet; what it arms is hand-back (`hand_back`, on by default).
+    /// The stop key stays the global Control+Option+Shift+F12.
+    fn arm_driving_sign(
+        &self,
+        sign: &DrivingSign,
+        on_stop: Arc<dyn Fn() + Send + Sync>,
+    ) -> BackendResult<()> {
+        if !sign.hand_back {
+            return Err(BackendError::Unsupported("driving sign".into()));
+        }
+        if self.hand_back.get().is_some() {
+            return Ok(());
+        }
+        let input = Arc::clone(&self.input);
+        let probe: crate::handback::Probe =
+            Box::new(move || Some((input.mouse_idle(), input.since_post())));
+        let hb = crate::handback::HandBack::start(probe, on_stop)
+            .map_err(|e| BackendError::Os(format!("could not start hand-back: {e}")))?;
+        let _ = self.hand_back.set(hb);
+        Ok(())
+    }
+
+    fn driving(&self) {
+        if let Some(hb) = self.hand_back.get() {
+            hb.driving();
+        }
+    }
+
+    /// Say a line aloud with the Mac's own voice. A new line cuts off the one still playing; an
+    /// empty one only stops it. The text is one argument, never parsed by a shell.
+    fn say(&self, text: &str) -> BackendResult<()> {
+        let mut playing = self.voice.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mut child) = playing.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(());
+        }
+        let child = std::process::Command::new("/usr/bin/say")
+            .arg("--")
+            .arg(text)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| BackendError::Os(format!("could not speak: {e}")))?;
+        *playing = Some(child);
+        Ok(())
+    }
+
+    fn speaking(&self) -> bool {
+        let mut playing = self.voice.lock().unwrap_or_else(|e| e.into_inner());
+        match playing.as_mut().map(std::process::Child::try_wait) {
+            Some(Ok(None)) => true,
+            Some(_) => {
+                *playing = None;
+                false
+            }
+            None => false,
+        }
     }
 
     // ------------------------------------------------------------------ clipboard

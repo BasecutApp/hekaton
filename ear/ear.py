@@ -43,9 +43,12 @@ from wake import HINT, dismissed, is_stop, may_dismiss, rest, trim, wake  # noqa
 
 RATE = 16000
 CHUNK = RATE // 10  # 100 ms
-QUIET = 0x08000000  # no console window for helper programs
+MAC = sys.platform == "darwin"
+QUIET = 0x08000000 if os.name == "nt" else 0  # no console window for helper programs (Windows only)
 HERE = Path(__file__).resolve().parent
-HOME = Path(os.environ.get("LOCALAPPDATA", ".")) / "hekaton-ear"
+# where Hekaton keeps its own files: %LOCALAPPDATA% on Windows, ~/Library/Application Support on a Mac
+DATA = Path.home() / "Library" / "Application Support" if MAC else Path(os.environ.get("LOCALAPPDATA", "."))
+HOME = DATA / "hekaton-ear"
 QUICK_IDLE = 60  # seconds without speech before the quick reader's process ends
 
 
@@ -227,7 +230,10 @@ def chime(kind, on):
     """A soft rising chime when the ear wakes, a falling one when it sleeps."""
     if not on:
         return
-    import winsound
+    try:
+        import winsound
+    except ImportError:  # a Mac
+        winsound = None
     path = HOME / f"{kind}.wav"
     if not path.exists():
         HOME.mkdir(parents=True, exist_ok=True)
@@ -240,7 +246,10 @@ def chime(kind, on):
             w.setsampwidth(2)
             w.setframerate(22050)
             w.writeframes((x * 32767).astype(np.int16).tobytes())
-    winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+    if winsound:
+        winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+    elif MAC:
+        subprocess.Popen(["/usr/bin/afplay", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 class Sieve:
@@ -364,7 +373,7 @@ def letters(text):
 
 def talk_script(choice):
     """Talk's talk.py and the Python it runs on: its own, set up by talk\\Start-Talking.cmd."""
-    if choice == "off":
+    if choice == "off" or os.name != "nt":  # Talk is Windows only so far; on a Mac the ear talks to the AI app
         return None
     path = HERE.parent / "talk" / "talk.py" if choice == "auto" else Path(choice)
     if not path.is_file():
@@ -560,7 +569,7 @@ def main():
     p.add_argument("--mic", help="part of the microphone's name; the default microphone if left out")
     p.add_argument("--wav", nargs="+", help="read these recordings instead of the microphone")
     p.add_argument("--port", type=int, default=int(os.environ.get("HEKATON_PORT", "47811")))
-    p.add_argument("--state", default=str(Path(os.environ.get("LOCALAPPDATA", ".")) / "hekaton"),
+    p.add_argument("--state", default=str(DATA / "hekaton"),
                    help="Hekaton's folder, where the daemon keeps its token")
     p.add_argument("--reader", choices=["auto", "gpu", "cpu"], default="auto")
     p.add_argument("--pause", type=float, default=1.2, help="seconds of silence that end a sentence")
