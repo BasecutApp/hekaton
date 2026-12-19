@@ -270,6 +270,11 @@ pub struct Computer {
     /// text before the click, when the call ended). A look call right after it waits a moment for
     /// the click to land first.
     pub(crate) landing: Mutex<Option<(crate::backend::WindowRef, u64, std::time::Duration)>>,
+    /// A window whose accessibility tree ran out of time lately, and until when that counts
+    /// (clock time): the optional reads around a press (the "new text" report, the landing note)
+    /// are left out there instead of waiting out their budget again on every call. 2026-12-19
+    /// (Slay the Spire, Talk): a lone click took 1.5 s and a lone key 1.1 s inside the daemon.
+    pub(crate) slow_uia: Mutex<Option<(crate::backend::WindowRef, std::time::Duration)>>,
     /// The pixels of the last full picture that was sent, so that a thing named on it can be found
     /// again when it has moved (see `chase`). One picture for all sessions: it is 4 to 5 MB.
     pub(crate) last_view: Mutex<Option<LastView>>,
@@ -417,6 +422,7 @@ impl Computer {
             last_view: Mutex::new(None),
             live: Arc::default(),
             landing: Mutex::new(None),
+            slow_uia: Mutex::new(None),
             last_left: Mutex::new(None),
             voice: Arc::default(),
             voice_stop: std::sync::atomic::AtomicU64::new(u64::MAX),

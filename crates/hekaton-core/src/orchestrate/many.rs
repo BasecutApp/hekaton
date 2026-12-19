@@ -617,6 +617,13 @@ impl Ctx<'_> {
         if self.check_not_protected(window).is_err() || self.check_allowed(window).is_err() {
             return None;
         }
+        if self.uia_slow(window) {
+            crate::prof::step_done(
+                "(new text: skipped, this window read too slowly lately)".into(),
+                std::time::Duration::ZERO,
+            );
+            return None;
+        }
         // round 1d: the before-read must stay cheap; a big page that reads slowly gets no report
         let t0 = std::time::Instant::now();
         let lines: Vec<String> = self
@@ -627,6 +634,7 @@ impl Ctx<'_> {
         let took = t0.elapsed();
         crate::prof::step_done("(new text: before)".into(), took);
         if took > NEW_TEXT_BEFORE_CAP {
+            self.note_uia_slow(window);
             crate::prof::step_done(
                 "(new text: before-read too slow, no report)".into(),
                 std::time::Duration::ZERO,

@@ -244,6 +244,22 @@ impl<'a> Ctx<'a> {
     }
 
     /// Top-level window of whatever is in front, `None` when nothing is (Python `_fg_root`).
+    /// Did this window's accessibility tree run out of time lately ([`Computer::slow_uia`])?
+    pub(crate) fn uia_slow(&self, w: WindowRef) -> bool {
+        let now = self.clock().now();
+        self.c
+            .slow_uia
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some_and(|(s, until)| s == w && now < until)
+    }
+
+    /// Remember that this window's accessibility tree ran out of time, for [`SLOW_UIA_FOR`].
+    pub(crate) fn note_uia_slow(&self, w: WindowRef) {
+        let until = self.clock().now() + SLOW_UIA_FOR;
+        *self.c.slow_uia.lock().unwrap_or_else(|e| e.into_inner()) = Some((w, until));
+    }
+
     pub(crate) fn fg_root(&self) -> Option<WindowRef> {
         let fg = self.be().foreground_window().ok().flatten()?;
         Some(self.root_of(fg))
@@ -647,3 +663,7 @@ impl<'a> Ctx<'a> {
         Ok(outcome.note_suffix())
     }
 }
+
+/// How long a window whose accessibility tree ran out of time counts as slow: after that its
+/// optional reads are tried again (a page that was still loading reads fast later).
+pub(crate) const SLOW_UIA_FOR: std::time::Duration = std::time::Duration::from_secs(30);

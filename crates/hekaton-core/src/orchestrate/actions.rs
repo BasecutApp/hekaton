@@ -2256,7 +2256,19 @@ impl Ctx<'_> {
     // ------------------------------------------------------------------ pointer
 
     fn describe_point(&self, p: Point) -> String {
-        let Ok(Some(hit)) = self.be().element_at(p, 3, secs(0.25)) else {
+        // a window whose tree ran out of time lately gets no note: it would wait out 250 ms again
+        let front = self.fg_root();
+        if front.is_some_and(|w| self.uia_slow(w)) {
+            return String::new();
+        }
+        let t0 = std::time::Instant::now();
+        let found = self.be().element_at(p, 3, secs(0.25));
+        if t0.elapsed() >= std::time::Duration::from_millis(240)
+            && let Some(w) = front
+        {
+            self.note_uia_slow(w);
+        }
+        let Ok(Some(hit)) = found else {
             return String::new();
         };
         // a list row's name cell is a child of the row: report the row. Python walks the element and

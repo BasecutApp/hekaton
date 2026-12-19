@@ -346,6 +346,27 @@ fn an_action_that_changed_no_text_says_so_in_one_line() {
     assert!(r.text.ends_with("no new text"), "{}", r.text);
 }
 
+// 2026-12-19 (Slay the Spire, Talk): a window whose tree ran out of time lately is not read again
+// around every press; after SLOW_UIA_FOR it is tried again.
+#[test]
+fn a_window_that_read_too_slowly_lately_is_not_read_around_each_press() {
+    use crate::clock::Clock;
+    let kit = Kit::new();
+    let w = form_page(&kit);
+    kit.step(json!({"action": "read", "text": "Signup"}))
+        .unwrap();
+    *kit.computer.slow_uia.lock().unwrap() = Some((w, kit.clock.now() + super::ctx::SLOW_UIA_FOR));
+    let r = kit
+        .run(json!({"action": "press", "text": "1", "shot": false}))
+        .unwrap();
+    assert!(!r.text.contains("no new text"), "{}", r.text);
+    kit.clock.advance(super::ctx::SLOW_UIA_FOR);
+    let r = kit
+        .run(json!({"action": "press", "text": "1", "shot": false}))
+        .unwrap();
+    assert!(r.text.ends_with("no new text"), "{}", r.text);
+}
+
 #[test]
 fn text_that_only_went_away_is_counted() {
     let kit = Kit::new();
