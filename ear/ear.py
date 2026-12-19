@@ -236,9 +236,29 @@ def serve(where, threads):
         say({"text": r(x, q.get("hint", False), q.get("max"))})
 
 
+def within(read, secs):
+    """read() if it answers within secs, else None."""
+    box = queue.Queue(1)
+    threading.Thread(target=lambda: box.put(read()), daemon=True).start()
+    try:
+        return box.get(timeout=secs)
+    except queue.Empty:
+        return None
+
+
+def kill_tree(p):
+    """Ends p and what it started (a venv's python.exe is a launcher: the reader is its child)."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, creationflags=QUIET)
+    else:
+        p.kill()
+
+
 class Child:
     """A reader in its own process: started when needed, ended to give all its memory back
     (unloading a model inside one process keeps about 1 GB, some of it on the graphics card)."""
+
+    READ = 90  # seconds for one read: a few are normal, more means the reader hangs
 
     def __init__(self, where, threads):
         self.where, self.threads = where, threads
@@ -279,23 +299,28 @@ class Child:
             try:
                 self.p.stdin.write(json.dumps({"n": len(x), "hint": hint, "max": most}).encode() + b"\n" + x.tobytes())
                 self.p.stdin.flush()
-                line = self.p.stdout.readline()
+                line = within(self.p.stdout.readline, self.READ)
             except (OSError, AttributeError) as e:
                 raise RuntimeError(f"the reader ended ({e.__class__.__name__})")
+            if line is None:  # a hung reader must not freeze the ear while hello() says it listens (hk-review 17)
+                self.close(hard=True)
+                raise RuntimeError(f"the reader gave no answer in {self.READ} s")
         if not line:
             raise RuntimeError("the reader ended")
         self.used = time.time()
         return json.loads(line).get("text", "")
 
-    def close(self):
+    def close(self, hard=False):
         p, self.p = self.p, None
         if p is None:
             return
         try:
+            if hard:
+                raise TimeoutError
             p.stdin.close()
             p.wait(3)
         except Exception:
-            p.kill()
+            kill_tree(p)
 
 
 # ---------------------------------------------------------------- sound in, sound out

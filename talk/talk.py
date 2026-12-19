@@ -93,6 +93,63 @@ class Ear:
                 self.processor(str(e)[:60])
 
 
+
+def within(read, secs):
+    """read() if it answers within secs, else None (a hung reader must not freeze Talk)."""
+    box = queue.Queue(1); threading.Thread(target=lambda: box.put(read()), daemon=True).start()
+    try: return box.get(timeout=secs)
+    except queue.Empty: return None
+
+
+def reader(where):
+    """The speech reader in its own process (talk.py --reader auto|gpu|cpu): a line {"n": samples} and n float32 samples in,
+    {"note": ...} lines and then one {"text": ...} or {"error": ...} line out, until its input closes. Ending this process gives all of the
+    model's memory back, on the graphics card too; unloading it inside Talk keeps about 1 GB (hk-review 17)."""
+    out = sys.stdout.buffer
+    def say(m): out.write(json.dumps(m).encode() + b"\n"); out.flush()
+    try: e = Ear(where, lambda kind, text: say({"note": text}))
+    except Exception as x: return say({"error": str(x)[:200]})
+    say({"ready": e.device}); inp = sys.stdin.buffer
+    while (head := inp.readline()):
+        x = np.frombuffer(inp.read(4 * json.loads(head)["n"]), np.float32)
+        try: say({"text": e(x)})
+        except Exception as x: say({"error": str(x)[:200]})
+
+
+class Reader:
+    """Talk's ear: Ear in a process of its own, started for the first words and ended when Talk sleeps."""
+    START, READ = 600, 90  # seconds: the first start may fetch the model once; one read of 28 s of speech takes a few
+    def __init__(self, where, show, cmd=None):
+        py = Path(sys.executable); py = py.with_name("python.exe") if py.name.lower() == "pythonw.exe" else py
+        self.cmd, self.show, self.p, self.lock = cmd or [str(py), "-u", str(Path(__file__).resolve()), "--reader", where], show, None, threading.Lock()
+        with self.lock: self.start()
+    def start(self):
+        self.p = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=QUIET); plat.tie(self.p)
+        self.answer(self.START)
+    def answer(self, secs):
+        while True:
+            line = within(self.p.stdout.readline, secs)
+            if not line: self.end(); raise RuntimeError("the speech reader " + ("ended" if line is not None else f"gave no answer in {secs} s"))
+            m = json.loads(line)
+            if "note" in m: self.show("note", m["note"]); continue  # a note (the model is fetched, the processor reads) restarts the wait
+            if "error" in m: raise RuntimeError(m["error"])
+            return m
+    def __call__(self, x):
+        with self.lock:
+            if self.p is None or self.p.poll() is not None: self.start()
+            x = np.ascontiguousarray(x, np.float32)
+            try: self.p.stdin.write(json.dumps({"n": len(x)}).encode() + b"\n" + x.tobytes()); self.p.stdin.flush()
+            except OSError: self.end(); raise RuntimeError("the speech reader ended")
+            return self.answer(self.READ).get("text", "")
+    def end(self):
+        p, self.p = self.p, None
+        if p is None: return
+        try: p.stdin.close(); p.wait(3)
+        except Exception: plat.kill_tree(p.pid)  # a venv's python.exe is a launcher: the reader itself is its child
+    def close(self):
+        """Talk sleeps: the reader ends and its memory goes back; the next words start it again."""
+        with self.lock: self.end()
+
 def microphone(name, out):
     import sounddevice as sd
     if plat.IS_MAC and name:  # a name from another computer: the default microphone does it
@@ -468,6 +525,7 @@ class App:
 
 
 def main():
+    if sys.argv[1:2] == ["--reader"]: return reader(sys.argv[2] if len(sys.argv) > 2 else "auto")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--apps", help=f"programs it may touch, for example {plat.APPS_ARG}; empty means any"); p.add_argument("--brain", choices=[*brains.MODELS, "local"]); p.add_argument("--local-url", dest="local_url"); p.add_argument("--instructions", help="what it should always know or do")
     p.add_argument("--from-ear", action="store_true", help="opened by Hekaton's ear: close, rather than hide, when sent away or quiet"); p.add_argument("--say", help="the first request, said before Talk opened")
@@ -486,7 +544,7 @@ def main():
         else: app.show("note", "Getting ready...")
         if a.say: app.show("heard", a.say); app.said(a.say)
         if a.no_mic: return
-        app.hear = Ear(app.cfg["ear"], app.show); app.show("note", f"Listening. {name} hides me." if name else "Listening"); listen(a, app, app.show, lambda x: wake.rest(app.hear(x))); time.sleep(a.hold); app.quit()
+        app.hear = Reader(app.cfg["ear"], app.show); app.show("note", f"Listening. {name} hides me." if name else "Listening"); listen(a, app, app.show, lambda x: wake.rest(app.hear(x))); time.sleep(a.hold); app.quit()
     th = threading.Thread(target=work, daemon=True); th.start()
     try:
         if app.bar: app.bar.run()

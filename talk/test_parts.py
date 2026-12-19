@@ -258,4 +258,26 @@ app = new(); live, most, starts = [0], [0], []
 def one_start(quiet): live[0] += 1; most[0] = max(most[0], live[0]); starts.append(quiet); time.sleep(.15); live[0] -= 1
 app.start = one_start; app.restart(); app.restart(); app.restart(); app.warm(); time.sleep(.6)
 assert most[0] == 1 and len(starts) == 2, (most, starts)  # never two models starting at once; the settings changed during a start start it once more
+# the speech reader runs in its own process; a stand-in here, no model (hk-review 17)
+fake = tempfile.NamedTemporaryFile("w", suffix=".py", delete=False); fake.write(r"""
+import json, sys, time
+out = sys.stdout.buffer
+def say(m): out.write(json.dumps(m).encode() + b"\n"); out.flush()
+say({"note": "Getting the speech model (base), once"}); say({"ready": "cpu"})
+inp = sys.stdin.buffer
+while (head := inp.readline()):
+    n = json.loads(head)["n"]; inp.read(4 * n)
+    if n == 7: time.sleep(30)
+    say({"text": f"{n} samples"})
+"""); fake.close()
+talk.subprocess = subprocess  # earlier parts put a stand-in there
+shown = []; r = talk.Reader("cpu", lambda *k: shown.append(k), cmd=[sys.executable, "-u", fake.name])
+assert shown == [("note", "Getting the speech model (base), once")], shown
+assert r(np.zeros(16000, np.float32)) == "16000 samples"
+first = r.p; r.close(); assert first.poll() is not None and r.p is None, "sleep ends the reader and gives its memory back"
+assert r(np.zeros(5, np.float32)) == "5 samples" and r.p.pid != first.pid, "the next words start it again"
+r.READ = 1; t0 = time.time()
+try: r(np.zeros(7, np.float32)); assert False, "a hung reader must not hang Talk"
+except RuntimeError as e: assert "no answer" in str(e) and time.time() - t0 < 5 and r.p is None, e
+assert r(np.zeros(3, np.float32)) == "3 samples"; r.close(); os.unlink(fake.name)
 print("all parts pass")
