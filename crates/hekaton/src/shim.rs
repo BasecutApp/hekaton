@@ -576,6 +576,9 @@ impl Shim {
             return None;
         }
         if !PeerAsker::supported(peer) {
+            if chat {
+                first.sent_chat_note();
+            }
             return chat.then(|| hekaton_core::setup::CHAT_NOTE.to_string());
         }
         let params = first_run::form_params()?;
@@ -602,7 +605,7 @@ impl Shim {
         }
         let summary = first_run::summary(payload);
         if !PeerAsker::supported(peer) {
-            return (!said_yes).then(|| Reply::error(first_run::chat_confirm(&summary)));
+            return self.ask_in_chat(first, summary, said_yes);
         }
         let offer = Offer {
             token: String::new(),
@@ -626,10 +629,18 @@ impl Shim {
             Decision::Deny => Some(Reply::error(DECLINED_NOTE)),
             Decision::TimedOut => Some(Reply::error(TIMED_OUT_NOTE)),
             // the client could not show it after all: the model asks in chat
-            Decision::Unavailable => {
-                (!said_yes).then(|| Reply::error(first_run::chat_confirm(&offer.summary)))
-            }
+            Decision::Unavailable => self.ask_in_chat(first, offer.summary, said_yes),
         }
+    }
+
+    /// No card in this app: the model asks in chat. Its `confirmed` repeat runs only when this very
+    /// call was put to the person before, so a first try with `confirmed` still asks.
+    fn ask_in_chat(&self, first: &FirstRun, summary: String, said_yes: bool) -> Option<Reply> {
+        if said_yes && first.was_asked(&summary) {
+            return None;
+        }
+        first.asked_in_chat(&summary);
+        Some(Reply::error(first_run::chat_confirm(&summary)))
     }
 
     /// Serve `profile`'s tools (the full profile is the default and changes nothing).
@@ -1303,14 +1314,14 @@ mod tests {
         capabilities: Value,
         answers: Vec<Value>,
         arguments: Value,
-        first: Option<crate::first_run::FirstRun>,
+        first: Option<Arc<crate::first_run::FirstRun>>,
     ) -> Run {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let fake = Arc::new(FakeDaemon::default());
         let daemon: Arc<dyn Daemon> = fake.clone();
         let mut shim = Shim::over(daemon, defaults(), Activity::new());
         if let Some(f) = first {
-            shim = shim.with_first_run(f);
+            shim.first = Some(f);
         }
         let (cli, srv) = tokio::io::duplex(1 << 16);
         let (srv_r, srv_w) = tokio::io::split(srv);
@@ -1395,7 +1406,7 @@ mod tests {
             json!({"elicitation": {"form": {}}}),
             vec![form, allow],
             json!({"action": "click_text", "text": "Send"}),
-            Some(first_run(&paths)),
+            Some(Arc::new(first_run(&paths))),
         );
         assert_eq!(run.cards[0]["message"], hekaton_core::setup::FORM_MESSAGE);
         assert_eq!(run.cards[1]["message"], "Hekaton wants to: click \"Send\"");
@@ -1407,7 +1418,7 @@ mod tests {
             json!({}),
             vec![],
             json!({"action": "screenshot"}),
-            Some(first_run(&paths)),
+            Some(Arc::new(first_run(&paths))),
         );
         assert!(
             !result_texts(&run.result)
@@ -1420,23 +1431,26 @@ mod tests {
     #[test]
     fn without_forms_the_questions_go_through_chat_and_each_call_waits_for_a_yes() {
         let (dir, paths) = setup_config();
+        // one MCP session: one server process, one FirstRun
+        let session = Arc::new(first_run(&paths));
+        let step = json!({"action": "setup", "work": "each", "prefer": "cost"});
+        let run = drive_full(json!({}), vec![], step.clone(), Some(session.clone()));
+        assert!(
+            run.result["isError"] == json!(true),
+            "a setup step before the questions went out is the model answering for the person"
+        );
         let run = drive_full(
             json!({}),
             vec![],
             json!({"action": "screenshot"}),
-            Some(first_run(&paths)),
+            Some(session.clone()),
         );
         assert!(
             result_texts(&run.result)
                 .join("\n")
                 .contains("first-time setup")
         );
-        let run = drive_full(
-            json!({}),
-            vec![],
-            json!({"action": "setup", "work": "each", "prefer": "cost"}),
-            Some(first_run(&paths)),
-        );
+        let run = drive_full(json!({}), vec![], step, Some(session.clone()));
         assert!(
             run.payloads.is_empty(),
             "a setup step never reaches the daemon"
@@ -1447,7 +1461,7 @@ mod tests {
                 .contains("asks before each step")
         );
         let click = json!({"action": "click_text", "text": "Send"});
-        let run = drive_full(json!({}), vec![], click.clone(), Some(first_run(&paths)));
+        let run = drive_full(json!({}), vec![], click.clone(), Some(session.clone()));
         assert!(
             run.payloads.is_empty(),
             "not sent before the person said yes"
@@ -1459,9 +1473,18 @@ mod tests {
         );
         let mut yes = click;
         yes["confirmed"] = json!(true);
-        let run = drive_full(json!({}), vec![], yes, Some(first_run(&paths)));
+        let run = drive_full(json!({}), vec![], yes.clone(), Some(session.clone()));
         assert_eq!(run.payloads.len(), 1);
         assert!(run.payloads[0].get("confirmed").is_none());
+        // the yes is used up, and a call never put to the person is asked even with `confirmed`
+        let run = drive_full(json!({}), vec![], yes, Some(session.clone()));
+        assert!(run.payloads.is_empty(), "one yes is one call");
+        let mut other = json!({"action": "click_text", "text": "Delete", "confirmed": true});
+        let run = drive_full(json!({}), vec![], other.take(), Some(session));
+        assert!(
+            run.payloads.is_empty(),
+            "confirmed on a first try still asks"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -876,6 +876,7 @@ impl Ctx<'_> {
         if state_of(&now) == Some(want) {
             return Ok(format!("already {word}"));
         }
+        self.ask_about_field(step, e)?;
         let at = e.rect.filter(|r| !r.is_empty()).map(|r| r.center());
         if let Some(c) = at {
             self.check_irreversible(Point { x: c.x, y: c.y }, step)?;
@@ -902,6 +903,20 @@ impl Ctx<'_> {
         Ok(describe(word, &acted))
     }
 
+    /// Ask-first for a checkbox or radio by its own name, as `press` does, also when it has no
+    /// place on screen (hk-review 18).
+    fn ask_about_field(&self, step: &Args, e: &Element) -> StepResult<()> {
+        match e.rect.filter(|r| !r.is_empty()).map(|r| r.center()) {
+            Some(c) => {
+                self.ask_about_press(Point { x: c.x, y: c.y }, step, Some((&e.name, e.rect)))
+            }
+            None if super::ask_first::risky(&e.name) => {
+                self.ask_about_press(Point::default(), step, Some((&e.name, None)))
+            }
+            None => Ok(()),
+        }
+    }
+
     /// A radio chosen.
     fn choose(&self, step: &Args, window: WindowRef, e: &Element) -> StepResult<String> {
         self.check_field(e)?;
@@ -909,6 +924,7 @@ impl Ctx<'_> {
         if self.fresh(e).as_ref().is_some_and(chosen) {
             return Ok(format!("already chosen {}", quoted(&e.name)));
         }
+        self.ask_about_field(step, e)?;
         if let Some(c) = e.rect.filter(|r| !r.is_empty()).map(|r| r.center()) {
             self.check_irreversible(Point { x: c.x, y: c.y }, step)?;
         }

@@ -37,6 +37,11 @@ pub struct FirstRun {
     cfg: Config,
     asked: AtomicBool,
     confirm_each: AtomicBool,
+    /// The questions went out as the chat note: only then may a model send the answers (hk-review 14).
+    chat_asked: AtomicBool,
+    /// Calls put to the person in chat in this session, by their summary: a `confirmed` call counts
+    /// only as the repeat of one of these, once (hk-review 14).
+    asked_in_chat: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl FirstRun {
@@ -47,6 +52,8 @@ impl FirstRun {
             cfg,
             asked: AtomicBool::new(false),
             confirm_each: AtomicBool::new(each),
+            chat_asked: AtomicBool::new(false),
+            asked_in_chat: std::sync::Mutex::default(),
         }
     }
 
@@ -59,6 +66,27 @@ impl FirstRun {
     /// has not been set up.
     pub fn take_turn(&self) -> bool {
         setup::needed(&self.cfg) && !self.asked.swap(true, Ordering::AcqRel)
+    }
+
+    /// The setup questions went to this app as the chat note.
+    pub fn sent_chat_note(&self) {
+        self.chat_asked.store(true, Ordering::Release);
+    }
+
+    /// A call put to the person in chat ([`chat_confirm`]): its repeat with `confirmed` may run.
+    pub fn asked_in_chat(&self, summary: &str) {
+        self.asked_in_chat
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(summary.to_string());
+    }
+
+    /// Is a `confirmed` call the repeat of one put to the person? Used up by the answer.
+    pub fn was_asked(&self, summary: &str) -> bool {
+        self.asked_in_chat
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(summary)
     }
 
     /// Does every acting call need the person's OK?
@@ -87,6 +115,12 @@ impl FirstRun {
 
     /// A model's `setup` step: keep the answers (or the skip) and reply in one line.
     pub fn setup_step(&self, args: &Map<String, Value>) -> Reply {
+        if !self.chat_asked.load(Ordering::Acquire) {
+            // an app with forms shows the questions to the person: a model must not answer them
+            return Reply::error(
+                "Not done: the setup questions are the person's to answer. In this app they come as a form; the person can also run hekaton setup in a terminal.",
+            );
+        }
         if !setup::needed(&self.cfg) {
             return Reply::text(
                 "Hekaton is already set up; only the person can change it, with hekaton setup in a terminal.",
@@ -254,6 +288,12 @@ mod tests {
         let (dir, c) = cfg("{}");
         let f = FirstRun::new(c);
         let step = |v: Value| f.setup_step(v.as_object().unwrap());
+        let r = step(json!({"action": "setup", "work": "own"}));
+        assert!(
+            r.is_error,
+            "no chat note yet: the person has not seen the questions"
+        );
+        f.sent_chat_note();
         let r = step(json!({"action": "setup", "work": "own", "prefer": "cost", "voice": true}));
         assert!(!r.is_error);
         assert!(r.text_contains("works on its own") && r.text_contains("microphone"));

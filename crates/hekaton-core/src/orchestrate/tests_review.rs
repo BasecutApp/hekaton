@@ -159,3 +159,26 @@ fn a_spoken_go_on_lifts_only_a_spoken_stop() {
         Ok("resumed")
     );
 }
+
+/// `fill` on a checkbox asks by the control's own name, as `press` does, also with no place on
+/// screen (hk-review 18).
+#[test]
+fn fill_asks_about_a_risky_checkbox_by_its_own_name() {
+    let kit = Kit::with_env(MapEnv::new().with("HEKATON_SAFETY_PROFILE", "open"));
+    let w = kit.front("Account", "app.exe", 11);
+    let mut boxed = Element::new("c", Role::CheckBox, "Delete my account");
+    boxed.state.toggle = Some(crate::backend::Toggle::Off);
+    kit.fake.set_tree(
+        w,
+        Element::new("root", Role::Window, "Account").with_child(boxed),
+    );
+    let out = call(
+        &kit,
+        json!({"action": "fill", "params": {"Delete my account": true}}),
+    );
+    let said = out.error.unwrap_or_default();
+    assert!(
+        said.contains("the person is asked first") && said.contains("nothing was pressed"),
+        "{said}"
+    );
+}

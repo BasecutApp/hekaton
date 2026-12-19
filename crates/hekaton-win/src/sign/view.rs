@@ -376,14 +376,20 @@ fn monitor(mouse_recent: bool) -> (RECT, f32) {
 }
 
 /// The mark on the pointer, the ripple and the tag, drawn from the embedded art.
+/// How long a sign that failed to build waits before it tries again.
+const RETRY: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub(crate) struct View {
     style: Style,
     /// The edge glow, for `driving_sign = glow`; `None` for the 0.5.1 look.
     glow: Option<Glow>,
     head: String,
     hint: String,
-    /// False once Windows refused to keep a piece out of captures: no sign from then on.
+    /// False while Windows refuses to keep a piece out of captures, or the sign is off.
     pub(crate) ok: bool,
+    /// When a sign that failed to build may try again. A display change or sleep can fail it once;
+    /// that must not leave Jon without a sign until the daemon restarts (hk-review 15).
+    retry: Option<Instant>,
     mon: RECT,
     scale: f32,
     /// The mark's frames at the current size (one frame for the placeholder ring).
@@ -420,6 +426,7 @@ impl View {
             head: "HEKATON IS DRIVING".to_string(),
             hint: stop.hint().to_uppercase(),
             ok: look != SignLook::Off,
+            retry: None,
             mon: RECT::default(),
             scale: 1.0,
             mark_frames: Vec::new(),
@@ -443,6 +450,12 @@ impl View {
         }
     }
 
+    /// Building the sign failed: none for now, another try in [`RETRY`].
+    fn failed(&mut self) {
+        self.ok = false;
+        self.retry = Some(Instant::now() + RETRY);
+    }
+
     fn s(&self, v: f32) -> i32 {
         (v * self.scale).round() as i32
     }
@@ -450,7 +463,10 @@ impl View {
     /// Show the sign on the monitor Hekaton acts on.
     pub(crate) fn show(&mut self, mouse_recent: bool) {
         if !self.ok {
-            return;
+            match self.retry {
+                Some(at) if Instant::now() >= at => (self.ok, self.retry) = (true, None),
+                _ => return,
+            }
         }
         if self.glow.is_some() {
             self.show_glow(mouse_recent);
@@ -461,7 +477,7 @@ impl View {
             self.mon = mon;
             self.scale = scale;
             if !self.build() {
-                self.ok = false;
+                self.failed();
                 self.teardown();
                 return;
             }
@@ -487,7 +503,7 @@ impl View {
         }
         let ok = self.glow.as_mut().is_some_and(Glow::show);
         if !ok {
-            self.ok = false;
+            self.failed();
             if let Some(g) = self.glow.as_mut() {
                 g.drop_now();
             }
@@ -688,7 +704,7 @@ impl View {
         if (scale - self.scale).abs() > f32::EPSILON {
             self.scale = scale;
             if !self.build() {
-                self.ok = false;
+                self.failed();
                 self.teardown();
                 return;
             }
