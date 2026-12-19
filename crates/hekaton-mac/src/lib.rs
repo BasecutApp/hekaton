@@ -16,6 +16,7 @@ mod keymap;
 mod launchutil;
 mod ocrgeom;
 mod roles;
+mod signloop;
 mod textops;
 mod wininfo;
 
@@ -41,6 +42,8 @@ mod input;
 mod launch;
 #[cfg(target_os = "macos")]
 mod ocr;
+#[cfg(target_os = "macos")]
+mod overlay;
 #[cfg(target_os = "macos")]
 mod perm;
 #[cfg(target_os = "macos")]
@@ -98,8 +101,24 @@ pub fn current_uid() -> u32 {
 }
 
 /// Park the calling thread in the main run loop until the process exits.
+///
+/// In a desktop session this runs AppKit's own loop (`NSApplication.run`, as an accessory app: no
+/// Dock icon, never active): the driving sign's windows need it, and an app with windows that never
+/// reads its events is marked "Not Responding". The loop also turns the run loop for the Carbon
+/// hotkeys and drains the main dispatch queue, as before. Off a desktop session (ssh, a login
+/// window) and under `HEKATON_NO_APPKIT=1`, it turns the plain run loop as before.
 #[cfg(target_os = "macos")]
 pub fn run_main_run_loop_forever() -> ! {
+    let desktop = objc2_core_graphics::CGSessionCopyCurrentDictionary().is_some();
+    if desktop
+        && std::env::var_os("HEKATON_NO_APPKIT").is_none()
+        && let Some(mtm) = objc2::MainThreadMarker::new()
+    {
+        use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+        let app = NSApplication::sharedApplication(mtm);
+        let _ = app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        app.run();
+    }
     loop {
         run_main_run_loop(1.0e6);
     }

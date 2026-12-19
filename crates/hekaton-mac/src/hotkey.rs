@@ -31,8 +31,16 @@ struct Active {
 #[derive(Default)]
 pub(crate) struct Hotkeys {
     active: Mutex<Option<Active>>,
-    target: Arc<Mutex<Option<(u32, Callback)>>>,
+    /// Hotkey ids and what each press does: the kill hotkey, and the simple stop while driving.
+    target: Arc<Mutex<Vec<(u32, Callback)>>>,
     listener: AtomicBool,
+}
+
+/// The simple stop's chord on the Mac: Shift+Esc, held only while the sign is up (like Windows).
+/// The Windows-only stops (Pause, and the Esc modes that need a key hook, which on the Mac would
+/// need Input Monitoring) also mean Shift+Esc here.
+fn stop_chord() -> HotKey {
+    HotKey::new(Some(Modifiers::SHIFT), Code::Escape)
 }
 
 /// Split a chord into modifiers and its one key.
@@ -107,7 +115,10 @@ impl Hotkeys {
         else {
             return Ok(None);
         };
-        *self.target.lock().unwrap_or_else(|e| e.into_inner()) = Some((hotkey.id(), on_press));
+        self.target
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((hotkey.id(), on_press));
         self.ensure_listener();
         *self.active.lock().unwrap_or_else(|e| e.into_inner()) = Some(Active { _manager: manager });
         Ok(Some(name))
@@ -129,8 +140,8 @@ impl Hotkeys {
                     let cb = target
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .as_ref()
-                        .filter(|(id, _)| *id == ev.id())
+                        .iter()
+                        .find(|(id, _)| *id == ev.id())
                         .map(|(_, cb)| Arc::clone(cb));
                     if let Some(cb) = cb {
                         cb();
@@ -140,6 +151,46 @@ impl Hotkeys {
         if spawned.is_err() {
             self.listener.store(false, Ordering::SeqCst);
         }
+    }
+}
+
+impl Hotkeys {
+    /// The simple stop: `on_stop` runs on a press of Shift+Esc while it is held. The returned
+    /// switch holds it (`true`, the sign went up) or lets it go (`false`), so Shift+Esc is every
+    /// other app's again while Hekaton is not driving. The switch never waits: the registration
+    /// happens on the main thread. `own`: was this press one Hekaton itself just posted?
+    pub(crate) fn stop_switch(
+        &self,
+        on_stop: Callback,
+        own: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> Arc<dyn Fn(bool) + Send + Sync> {
+        let key = stop_chord();
+        let press: Callback = Arc::new(move || {
+            if !own() {
+                on_stop();
+            }
+        });
+        self.target
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((key.id(), press));
+        self.ensure_listener();
+        let held: Arc<Mutex<Option<GlobalHotKeyManager>>> = Arc::default();
+        Arc::new(move |on: bool| {
+            let held = Arc::clone(&held);
+            DispatchQueue::main().exec_async(move || {
+                let mut slot = held.lock().unwrap_or_else(|e| e.into_inner());
+                if on && slot.is_none() {
+                    if let Ok(m) = GlobalHotKeyManager::new()
+                        && m.register(key).is_ok()
+                    {
+                        *slot = Some(m);
+                    }
+                } else if !on && let Some(m) = slot.take() {
+                    let _ = m.unregister(key);
+                }
+            });
+        })
     }
 }
 

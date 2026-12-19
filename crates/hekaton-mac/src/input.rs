@@ -218,6 +218,13 @@ impl Input {
     ) -> BackendResult<()> {
         let ev = self.build_mouse_event(kind, at, button, click_state, flags)?;
         self.post(&ev);
+        if matches!(
+            kind,
+            CGEventType::LeftMouseDown | CGEventType::RightMouseDown | CGEventType::OtherMouseDown
+        ) && let Some(sign) = crate::signloop::get()
+        {
+            sign.click((at.x, at.y));
+        }
         Ok(())
     }
 

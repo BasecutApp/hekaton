@@ -68,14 +68,17 @@ fn bounds_of(b: &CFDictionary) -> Rect {
     rect_from_f64(n("X"), n("Y"), n("Width"), n("Height"))
 }
 
-/// The window server's list, front to back.
+/// The window server's list, front to back. Hekaton's own windows (the driving sign's glow and
+/// ripple) are left out: they are never a target, and the AI never hears of them.
 pub(crate) fn copy_list(opts: CGWindowListOption, relative: u32) -> Vec<RawWindow> {
     let Some(arr) = CGWindowListCopyWindowInfo(opts, relative) else {
         return Vec::new();
     };
+    let own = std::process::id() as i32;
     cf::array_items(&arr)
         .iter()
         .filter_map(|item| cf::dict_of(item).and_then(parse_window))
+        .filter(|r| r.pid != own)
         .collect()
 }
 

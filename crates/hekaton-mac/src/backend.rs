@@ -8,8 +8,8 @@ use hekaton_core::backend::{
     AppTarget, Backend, BackendError, BackendResult, Capabilities, CaptureTarget, Caret,
     ClipboardContent, Display, DocumentHit, DrivingSign, Element, ElementAction, ElementHit,
     ElementId, HotkeyChord, Image, InputGuard, LaunchOutcome, LaunchSpec, MenuItem, MouseButton,
-    OcrResult, PermissionStatus, Point, ProcessInfo, Rect, ScrollDirection, TreeLimits,
-    TreeSnapshot, WindowGeometry, WindowInfo, WindowOp, WindowRef,
+    OcrResult, PermissionStatus, Point, ProcessInfo, Rect, ScrollDirection, SignLook, StopKey,
+    TreeLimits, TreeSnapshot, WindowGeometry, WindowInfo, WindowOp, WindowRef,
 };
 use hekaton_core::keys::Key;
 
@@ -504,31 +504,64 @@ impl Backend for MacBackend {
         Ok(self.input.idle())
     }
 
-    /// No sign is drawn on the Mac yet; what it arms is hand-back (`hand_back`, on by default).
-    /// The stop key stays the global Control+Option+Shift+F12.
+    /// The sign (the edge glow and the click ripple, [`crate::signloop`] and [`crate::overlay`]),
+    /// the simple stop (Shift+Esc while the sign is up; the global Control+Option+Shift+F12 always
+    /// works) and hand-back (`hand_back`, on by default). The `hands` look shows the glow too on the Mac, and the pointer is
+    /// never swapped (macOS has no way to change another app's pointer).
     fn arm_driving_sign(
         &self,
         sign: &DrivingSign,
         on_stop: Arc<dyn Fn() + Send + Sync>,
     ) -> BackendResult<()> {
-        if !sign.hand_back {
+        if !sign.hand_back && sign.look == SignLook::Off {
             return Err(BackendError::Unsupported("driving sign".into()));
         }
-        if self.hand_back.get().is_some() {
-            return Ok(());
+        if sign.hand_back && self.hand_back.get().is_none() {
+            let input = Arc::clone(&self.input);
+            let probe: crate::handback::Probe =
+                Box::new(move || Some((input.mouse_idle(), input.since_post())));
+            let hb = crate::handback::HandBack::start(probe, Arc::clone(&on_stop))
+                .map_err(|e| BackendError::Os(format!("could not start hand-back: {e}")))?;
+            let _ = self.hand_back.set(hb);
         }
-        let input = Arc::clone(&self.input);
-        let probe: crate::handback::Probe =
-            Box::new(move || Some((input.mouse_idle(), input.since_post())));
-        let hb = crate::handback::HandBack::start(probe, on_stop)
-            .map_err(|e| BackendError::Os(format!("could not start hand-back: {e}")))?;
-        let _ = self.hand_back.set(hb);
+        if sign.look != SignLook::Off || sign.stop != StopKey::Off {
+            let exclude = !sign.capture_visible;
+            crate::capture::hide_own(exclude);
+            let input = Arc::clone(&self.input);
+            let probe: crate::signloop::Probe =
+                Box::new(move || Some((input.idle(), input.since_post())));
+            let edge: crate::signloop::Edge = if sign.stop == StopKey::Off {
+                Arc::new(|_| {})
+            } else {
+                let input = Arc::clone(&self.input);
+                // A press Hekaton itself posted a moment ago is the AI's, never a stop.
+                let own = Arc::new(move || input.since_post() < Duration::from_millis(300));
+                self.hotkeys.stop_switch(on_stop, own)
+            };
+            let look = sign.look;
+            crate::signloop::arm(
+                look,
+                move || crate::overlay::AppKitScreen::new(exclude && look != SignLook::Off),
+                probe,
+                edge,
+            )
+            .map_err(|e| BackendError::Os(format!("could not start the sign: {e}")))?;
+        }
         Ok(())
     }
 
     fn driving(&self) {
         if let Some(hb) = self.hand_back.get() {
             hb.driving();
+        }
+        if let Some(sign) = crate::signloop::get() {
+            sign.driving();
+        }
+    }
+
+    fn driving_job(&self, left: Option<Duration>) {
+        if let Some(sign) = crate::signloop::get() {
+            sign.job(left);
         }
     }
 

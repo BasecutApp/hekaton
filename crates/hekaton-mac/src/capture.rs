@@ -7,6 +7,7 @@
 
 use std::ptr::NonNull;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -21,8 +22,8 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::{NSArray, NSError};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCDisplay, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
-    SCWindow,
+    SCContentFilter, SCDisplay, SCRunningApplication, SCScreenshotManager, SCShareableContent,
+    SCStreamConfiguration, SCWindow,
 };
 
 use crate::cf::Shared;
@@ -39,7 +40,63 @@ const DISPLAY_TTL: Duration = Duration::from_millis(1500);
 /// `kCVPixelFormatType_32BGRA`.
 const PIXEL_FORMAT_BGRA: u32 = 0x4247_5241;
 
-type DisplayCache = Option<(Instant, Vec<(u32, Shared<Retained<SCDisplay>>)>)>;
+/// When it was read, the sign generation it was read in, the displays, and Hekaton's own app.
+type DisplayCache = Option<(
+    Instant,
+    u64,
+    Vec<(u32, Shared<Retained<SCDisplay>>)>,
+    Option<Shared<Retained<SCRunningApplication>>>,
+)>;
+
+/// Bumped when the driving sign makes windows, so cached lists and running streams are made again
+/// and their filters leave Hekaton's own app (the sign) out. ScreenCaptureKit only lists an app
+/// that has windows, so a filter made before the sign's first window could not name it.
+static SIGN_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Leave Hekaton's own windows (the sign) out of every capture: the default. Off only under the
+/// owner's `driving_sign_capture = visible`.
+static HIDE_OWN: AtomicBool = AtomicBool::new(true);
+
+/// The sign made or remade windows.
+pub(crate) fn sign_windows_changed() {
+    SIGN_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
+/// The current sign generation.
+pub(crate) fn sign_gen() -> u64 {
+    SIGN_GEN.load(Ordering::SeqCst)
+}
+
+/// Keep Hekaton's own windows out of captures (`true`, the default) or not.
+pub(crate) fn hide_own(on: bool) {
+    HIDE_OWN.store(on, Ordering::SeqCst);
+}
+
+/// A filter for the whole of `display`, leaving out `own` (Hekaton's app) when given.
+pub(crate) fn display_filter(
+    display: &SCDisplay,
+    own: Option<&SCRunningApplication>,
+) -> Retained<SCContentFilter> {
+    match own {
+        // SAFETY: init with a live SCDisplay, a one-app list and no exceptions.
+        Some(app) => unsafe {
+            SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(
+                SCContentFilter::alloc(),
+                display,
+                &NSArray::from_slice(&[app]),
+                &NSArray::<SCWindow>::new(),
+            )
+        },
+        // SAFETY: init with a live SCDisplay and an empty exclusion list.
+        None => unsafe {
+            SCContentFilter::initWithDisplay_excludingWindows(
+                SCContentFilter::alloc(),
+                display,
+                &NSArray::<SCWindow>::new(),
+            )
+        },
+    }
+}
 
 /// The capture engine. Holds a short-lived cache of `SCDisplay` objects.
 #[derive(Default)]
@@ -256,9 +313,11 @@ impl Capturer {
         deadline: Instant,
     ) -> BackendResult<Vec<(u32, Shared<Retained<SCDisplay>>)>> {
         let cache = self.displays.lock().unwrap_or_else(|e| e.into_inner());
+        let generation = sign_gen();
         if !force
-            && let Some((at, list)) = cache.as_ref()
+            && let Some((at, seen, list, _)) = cache.as_ref()
             && at.elapsed() < DISPLAY_TTL
+            && *seen == generation
         {
             return Ok(list
                 .iter()
@@ -268,22 +327,43 @@ impl Capturer {
         // Never hold the cache lock across a potentially slow native request.
         drop(cache);
         // SAFETY: SCDisplay objects are immutable snapshots the framework hands to any thread.
-        let fresh: Vec<(u32, Shared<Retained<SCDisplay>>)> = shareable(deadline, |c| {
+        let me = std::process::id() as libc::pid_t;
+        let (fresh, own) = shareable(deadline, move |c| {
             // SAFETY: reading properties of live SCDisplay objects.
-            unsafe { c.displays() }
+            let displays = unsafe { c.displays() }
                 .iter()
                 .map(|d| (unsafe { d.displayID() }, Shared(d)))
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            // SAFETY: reading properties of live SCRunningApplication objects.
+            let own = unsafe { c.applications() }
+                .iter()
+                .find(|a| unsafe { a.processID() } == me)
+                .map(Shared);
+            (displays, own)
         })?;
         let mut cache = self.displays.lock().unwrap_or_else(|e| e.into_inner());
         *cache = Some((
             Instant::now(),
+            generation,
             fresh
                 .iter()
                 .map(|(id, d)| (*id, Shared(d.0.clone())))
                 .collect(),
+            own,
         ));
         Ok(fresh)
+    }
+
+    /// Hekaton's own app as ScreenCaptureKit last listed it, to leave out of captures. `None` when
+    /// it has no windows (no sign yet) or the owner wants the sign visible.
+    fn own_app(&self) -> Option<Retained<SCRunningApplication>> {
+        if !HIDE_OWN.load(Ordering::SeqCst) {
+            return None;
+        }
+        let cache = self.displays.lock().unwrap_or_else(|e| e.into_inner());
+        cache
+            .as_ref()
+            .and_then(|c| c.3.as_ref().map(|a| a.0.clone()))
     }
 
     /// The newest streamed frame of `display` and its pixels per point (see [`crate::stream`]).
@@ -294,11 +374,13 @@ impl Capturer {
     ) -> Option<(crate::stream::Frame, f64)> {
         self.feeds
             .frame(display.cg_id, display.rect, display.scale, || {
-                self.display_objects(false, deadline)
+                let d = self
+                    .display_objects(false, deadline)
                     .ok()?
                     .into_iter()
                     .find(|(id, _)| *id == display.cg_id)
-                    .map(|(_, d)| d.0)
+                    .map(|(_, d)| d.0)?;
+                Some((d, self.own_app()))
             })
     }
 
@@ -385,14 +467,7 @@ impl Capturer {
                 retried = true;
                 continue;
             };
-            // SAFETY: init with a live SCDisplay and an empty exclusion list.
-            let filter = unsafe {
-                SCContentFilter::initWithDisplay_excludingWindows(
-                    SCContentFilter::alloc(),
-                    &display.0,
-                    &NSArray::<SCWindow>::new(),
-                )
-            };
+            let filter = display_filter(&display.0, self.own_app().as_deref());
             let cfg = new_config(width, height);
             let src = CGRect {
                 origin: CGPoint {
