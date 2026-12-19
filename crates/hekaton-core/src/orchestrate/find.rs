@@ -2147,6 +2147,45 @@ impl Ctx<'_> {
     /// steps, skipped past the line and ran out. A person presses ctrl+f; this is the tool's ctrl+f
     /// for any document. Python `_read_text`.
     ///
+    /// The text a window without a page or document shows: its controls' names and values in
+    /// reading order (top to bottom, then left to right), or, when it exposes none, what OCR reads
+    /// in it row by row. Empty when neither gives anything.
+    fn control_text(&self, root: WindowRef) -> (String, &'static str) {
+        let mut elems: Vec<UiaElem> = self
+            .uia_elements(Some(root), None)
+            .into_iter()
+            .filter(|e| !e.chrome && !e.offscreen && !e.name.trim().is_empty())
+            .collect();
+        elems.sort_by_key(|e| (e.rect.top, e.rect.left));
+        let mut lines: Vec<String> = Vec::new();
+        for e in &elems {
+            let value = e.value.as_deref().map(str::trim).unwrap_or_default();
+            let line = if e.has_value && !value.is_empty() && value != e.name.trim() {
+                format!("{}: {value}", e.name.trim())
+            } else {
+                e.name.trim().to_string()
+            };
+            if lines.last() != Some(&line) {
+                lines.push(line);
+            }
+        }
+        if !lines.is_empty() {
+            return (
+                lines.join("\n"),
+                "the window's controls (no page or document here)",
+            );
+        }
+        let Some(r) = self.info(root).map(|i| i.rect) else {
+            return (String::new(), "ocr");
+        };
+        let (items, _, _) = self.ocr_zoom_items(r.left, r.top, r.right, r.bottom);
+        let text = group_into_rows(&items).join("\n");
+        (
+            text,
+            "OCR of the window (no page, document or named controls here)",
+        )
+    }
+
     /// 2026-10-29: `window` names the window to read. A leads run read_text(window="Untitled") with
     /// the browser in front and was refused for the browser's app; now the named window is read
     /// (its UIA text needs no focus; the copy fallback brings it to the front first).
@@ -2230,6 +2269,14 @@ impl Ctx<'_> {
             } else {
                 "select-all + copy; selection cleared"
             };
+        }
+        if text.trim().is_empty() {
+            // 2026-12-19: a native window (a WinForms form) has no page or document, and an empty
+            // answer read as "nothing there" while its labels said "Saved 3 times". Its controls'
+            // names and values come next, then what OCR sees in it.
+            let (t, from) = self.control_text(root);
+            text = t;
+            source = from;
         }
         if text.trim().is_empty() {
             return Ok(

@@ -1198,3 +1198,35 @@ fn a_caption_before_a_field_stands_for_the_field_when_a_type_follows() {
     assert_eq!(clicks.len(), 1, "{clicks:?}");
     assert_eq!((clicks[0].x, clicks[0].y), (155, 160));
 }
+
+// 2026-12-19 screen run: read_text on a WinForms form said "the window gave no text" while it showed
+// "Saved 3 times". A window with no page or document is read from its controls.
+#[test]
+fn read_text_on_a_window_without_a_page_reads_its_controls() {
+    let kit = plain_kit();
+    let w = kit.front("HK Test Form", "powershell.exe", 3);
+    kit.fake
+        .update_window(w, |i| i.rect = Rect::from_xywh(0, 0, 520, 340));
+    let root = Element::new("root", Role::Window, "HK Test Form")
+        .with_child(Element::new("l", Role::Text, "Name").at(Rect::new(20, 24, 100, 50)))
+        .with_child(
+            Element::new("n", Role::Edit, "Name")
+                .valued("Ada Lovelace")
+                .at(Rect::new(110, 20, 470, 50)),
+        )
+        .with_child(Element::new("s", Role::Button, "Save").at(Rect::new(110, 70, 230, 110)))
+        .with_child(
+            Element::new("c", Role::Text, "Saved 3 times").at(Rect::new(110, 130, 470, 160)),
+        );
+    kit.fake.set_tree(w, root);
+    let out = kit.ctx(json!({})).read_text("", "").unwrap();
+    assert!(out.contains("Saved 3 times"), "{out}");
+    assert!(out.contains("Name: Ada Lovelace"), "{out}");
+    assert!(out.contains("Save"), "{out}");
+    assert!(!out.contains("gave no text"), "{out}");
+    let saved = out.find("Saved 3 times").unwrap();
+    assert!(
+        out.find("Name: Ada Lovelace").unwrap() < saved,
+        "reading order: {out}"
+    );
+}
