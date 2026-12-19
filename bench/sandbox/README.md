@@ -29,7 +29,7 @@ Not here: voice (no microphone), Talk's show-me and pace, and jobs through Claud
 | File | What |
 | --- | --- |
 | `run-sandbox.ps1` | On the PC: writes the sandbox config, starts it, waits for `done.flag`, closes it |
-| `run-desktop.ps1` | The same tests on the real desktop: only after 180 s with no input, with Talk closed and no game running; takes the shared screen lock and always gives it back |
+| `run-desktop.ps1` | The same tests on the real desktop: only after 180 s with no input, with Talk closed and no game running; takes the shared screen lock and always gives it back; `guard.ps1` ends the run at the first real mouse or key event |
 | `inside.ps1` | In the sandbox: runs the checks. Also runs on any throwaway desktop: `inside.ps1 -Bin <folder> -Results <folder>` |
 | `testapp.ps1` | The test window, "HK Test Form": a name box, Save, Send, and a log of every click and change |
 

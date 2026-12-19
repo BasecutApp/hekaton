@@ -29,9 +29,22 @@ New-Item -ItemType Directory -Force (Split-Path $Lock) | Out-Null
 try { $fs = [IO.File]::Open($Lock, 'CreateNew', 'Write'); $b = [Text.Encoding]::UTF8.GetBytes("hk-integrate screen tests $(Get-Date -Format s)"); $fs.Write($b, 0, $b.Length); $fs.Close() }
 catch { throw "the screen lock is held by another session: $(Get-Content $Lock -ErrorAction SilentlyContinue)" }
 $run = Join-Path $Results ('desktop-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+New-Item -ItemType Directory -Force $run | Out-Null
+$stopped = Join-Path $run 'stopped.txt'
+$settingsBefore = [bool](Get-Process SystemSettings -ErrorAction SilentlyContinue)
 try {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'inside.ps1') -Bin $Bin -Results $run -Work (Join-Path $run 'work') -Port $Port
+    $tests = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'inside.ps1'), '-Bin', $Bin, '-Results', $run, '-Work', (Join-Path $run 'work'), '-Port', $Port -WindowStyle Hidden -PassThru
+    # real mouse or keyboard input during the run ends it at once (guard.ps1)
+    $guard = Start-Process powershell -ArgumentList '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'guard.ps1'), '-Watch', $tests.Id, '-Flag', $stopped -WindowStyle Hidden -PassThru
+    $tests.WaitForExit()
+    [void]$guard.WaitForExit(5000)
+    if (Test-Path $stopped) { Write-Warning (Get-Content $stopped) }
 } finally {
+    if ($guard -and -not $guard.HasExited) { Stop-Process -Id $guard.Id -Force -ErrorAction SilentlyContinue }
+    # the windows the tests open, if the run was cut short
+    (New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationURL -like "*$((Split-Path $run -Leaf))*" -or $_.LocationName -eq 'Downloads' } | ForEach-Object { $_.Quit() }
+    Get-Process | Where-Object { $_.MainWindowTitle -match 'hk-sandbox-test-4471' } | ForEach-Object { [void]$_.CloseMainWindow() }
+    if (-not $settingsBefore) { Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
     Add-Type -AssemblyName Microsoft.VisualBasic
     $png = Join-Path $env:USERPROFILE 'Downloads\hk-sandbox-test-4471.png'
     if (Test-Path $png) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($png, 'OnlyErrorDialogs', 'SendToRecycleBin') }
