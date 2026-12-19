@@ -114,9 +114,24 @@ def extra(cfg):
     return s
 
 
+def used(result, before=0.0):
+    """One job's use of the model, from Claude Code's result line: its usage is this job's, its cost is the session's so far."""
+    u = result.get("usage") or {}; cost = max(0.0, float(result.get("total_cost_usd") or 0) - before)
+    return (f"{result.get('num_turns', 0)} model calls, {u.get('input_tokens', 0) + u.get('cache_read_input_tokens', 0):,} tokens read, "
+            f"{u.get('cache_creation_input_tokens', 0):,} written, {u.get('output_tokens', 0):,} out, ${cost:.3f} at list price")
+
+
 def tie(p):
     """A model's process ends when Talk does, even if Talk crashes or is killed (Windows). What that process started itself is let go and ends by itself."""
     return plat.tie(p)
+
+
+# Tokens of context past which a long job goes on in a fresh Claude Code session (Claude.relay). Every model call reads
+# the whole session again, and each picture adds about 1,800 tokens: 2026-12-19, an 811 s Slay the Spire job grew
+# to 231,000 tokens a call (median 65,000). Claude Code drops no old pictures, and its own compaction starts at 100,000.
+RELAY_AT = 34000
+CARRY = ("[finished] Go on with the job below in this fresh session: the old one grew too long. Do not start over and do not undo anything: "
+         "the picture is the screen now, carry on from there.\nWhat the person asked, oldest first:\n{asked}\nYour last moves, newest last:\n{moves}")
 
 
 class Claude:
@@ -124,7 +139,7 @@ class Claude:
     live = True
 
     def __init__(self, cfg, show, work, env, hands=None, hand=None):
-        self.show, self.ready, self.busy, self.look, self.gone, self.last = show, threading.Event(), True, None, False, ""; self.cut = self.fresh = False
+        self.show, self.ready, self.busy, self.look, self.gone, self.last = show, threading.Event(), True, None, False, ""; self.cut = self.fresh = False; self.spent, self.week = 0.0, None
         work.mkdir(parents=True, exist_ok=True); self.session, self.real, self.apps = f"{'hand' if hand else 'talk'}-{uuid.uuid4().hex[:8]}", not hands, cfg["apps"]
         e = {**env, "HEKATON_ASK_FIRST": "1", "HEKATON_SETUP": "0", **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {"TALK_GAP": str(pace(cfg)["gap"]), "TALK_WAIT_MOST": str(pace(cfg)["wait"])})}
         server = hands or {"command": sys.executable.replace("pythonw", "python"), "args": [str(Path(__file__).with_name("bridge.py")), self.session, str(HEKATON), "mcp"], "env": e}
@@ -132,19 +147,26 @@ class Claude:
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC", "PYTHON", "VIRTUAL"))}
         clean.update(CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
         tools = "mcp__hands__computer" + ("" if hand else ",mcp__hands__show,mcp__hands__hands,mcp__hands__remember")
-        self.p = subprocess.Popen(
-            [claude_code(), "-p", "--model", MODELS[cfg["brain"]], "--effort", "low" if hand else pace(cfg)["effort"], "--tools", "", "--allowedTools", tools, "--restricted", "--strict-mcp-config", "--mcp-config", str(work / "mcp.json"),
-             "--disable-slash-commands", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", *([] if hand else ["--include-partial-messages"]), "--system-prompt", (HAND if hand else SYSTEM + HANDS + SHOWING + (" " + pace(cfg)["say"] if pace(cfg)["say"] else "")) + f"\n\nToday is {time.strftime('%A, %B %d, %Y')}." + extra(cfg)],
-            cwd=work, env=clean, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(work / "err.txt", "w"), text=True, encoding="utf-8", creationflags=QUIET)
-        tie(self.p); threading.Thread(target=self._read, daemon=True).start()
+        self.cmd, self.work, self.clean = [claude_code(), "-p", "--model", MODELS[cfg["brain"]], "--effort", "low" if hand else pace(cfg)["effort"], "--tools", "", "--allowedTools", tools, "--restricted", "--strict-mcp-config", "--mcp-config", str(work / "mcp.json"),
+             "--disable-slash-commands", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", *([] if hand else ["--include-partial-messages"]), "--system-prompt", (HAND if hand else SYSTEM + HANDS + SHOWING + (" " + pace(cfg)["say"] if pace(cfg)["say"] else "")) + f"\n\nToday is {time.strftime('%A, %B %d, %Y')}." + extra(cfg)], work, clean
+        self.asked, self.moves, self.ctx, self.spare, self.moving, self.relay_at = [], [], 0, None, False, RELAY_AT if self.real and not hand else 0
+        self.p = self._spawn(); threading.Thread(target=self._read, args=(self.p,), daemon=True).start()
         self.tell("[finished] " + hand["task"] if hand else "Take one screenshot now so you know the screen, then reply with a single dot and wait for me to talk." if self.real or hands else ".")
 
-    def _read(self):
+    def _spawn(self):
+        p = subprocess.Popen(self.cmd, cwd=self.work, env=self.clean, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(self.work / "err.txt", "a"), text=True, encoding="utf-8", creationflags=QUIET)
+        tie(p); return p
+
+    def _read(self, p):
         lines = said = 0
-        for line in self.p.stdout:
+        for line in p.stdout:
             if '"stream_event"' not in line[:60]: trace("from model", line)
             try: e = json.loads(line)
             except ValueError: continue
+            if p is not self.p: continue  # a session handed over: what it still says is not this job's
+            if e.get("type") == "rate_limit_event":
+                week = ((e.get("rate_limit_info") or {}).get("unifiedWindows") or {}).get("seven_day") or {}
+                if week.get("utilization") is not None and week["utilization"] != self.week: self.week = week["utilization"]; self.show("used", f"plan: {week['utilization'] * 100:.0f}% of the week")
             if e.get("type") == "stream_event":  # a long script takes a while to write: say how far it is
                 d = e["event"].get("delta", {})
                 if e["event"]["type"] == "content_block_start": lines = said = 0
@@ -152,18 +174,35 @@ class Claude:
                     lines += d["partial_json"].count("\\n")
                     if lines >= said + 5: said = lines; self.show("writing", lines)
             elif e.get("type") == "assistant":
+                u = e["message"].get("usage") or {}; n = u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
+                if n: self.ctx = n
+                if self.relay_at and self.ctx > self.relay_at * .7 and not self.spare: self.spare = self._spawn()  # started ahead, so the hand-over costs no start-up time
                 for b in e["message"]["content"]:
                     if b["type"] == "tool_use":
                         if self.last: self.show("plan", plan_line(self.last))  # the sentence before a call is what it is about to do, for the bar
-                        self.show("acts", b["input"].get("actions") or [{"action": b["name"].rsplit("__", 1)[-1], **b["input"]}]); self.last = ""
+                        acts = b["input"].get("actions") or [{"action": b["name"].rsplit("__", 1)[-1], **b["input"]}]; self.show("acts", acts)
+                        self.moves = (self.moves + [(plan_line(self.last) + ": " if self.last else "") + json.dumps(acts, ensure_ascii=False)[:300]])[-6:]; self.last = ""
                     elif b["type"] == "text" and b["text"].strip() not in (".", ""): self.last = b["text"].strip()
+            elif e.get("type") == "user" and self.relay_at and self.ctx > self.relay_at and self.busy and not self.cut and not self.moving and p is self.p:
+                self.moving = True; self._send({"type": "control_request", "request_id": uuid.uuid4().hex, "request": {"subtype": "interrupt"}})  # an answer came back: stop before the next call and go on fresh
             elif e.get("type") == "result":  # only the closing words are shown, not notes between two steps
+                self.show("used", used(e, self.spent)); self.spent = float(e.get("total_cost_usd") or self.spent)  # every job measures itself in talk.log
+                if self.moving: self.relay(); continue
                 if self.cut and self.fresh: self.cut = self.fresh = False; self.last = ""; continue  # that was the end of the work just cut off, the new words are still to be done
-                self.busy = self.cut = False; self.ready.set(); self.show("idle", "")
+                self.busy = self.cut = False; self.asked, self.moves = [], []; self.ready.set(); self.show("idle", "")
                 said, learned = lessons(self.last); self.last = ""
                 if learned: self.show("learned", learned)
                 if said: self.show("says", said)
-        self.gone = True; self.ready.set(); self.show("gone", "The model's session ended")
+        if p is self.p: self.gone = True; self.ready.set(); self.show("gone", "The model's session ended")
+
+    def relay(self):
+        """The job goes on in a fresh session that gets what was asked, the last moves and a fresh picture. The old one ends."""
+        old, size = self.p, self.ctx; self.p, self.spare, self.moving, self.ctx, self.spent = self.spare or self._spawn(), None, False, 0, 0.0
+        threading.Thread(target=self._read, args=(self.p,), daemon=True).start()
+        try: old.stdin.close()
+        except OSError: pass
+        self.show("used", f"went on in a fresh session at {size:,} tokens"); asked = self.asked[-8:]
+        self.busy = False; self.glance(); self.tell(CARRY.format(asked="\n".join(asked) or "(nothing)", moves="\n".join(self.moves) or "(none)")); self.asked = asked
 
     def glance(self):
         """Called the moment someone starts to talk: a fresh picture is ready before the first words are, which saves a reply."""
@@ -182,7 +221,7 @@ class Claude:
         except OSError: self.gone, self.busy = True, False
 
     def tell(self, text):
-        trace("to model", text)
+        trace("to model", text); self.asked.append(text[:600])
         content = [{"type": "text", "text": text}]
         if self.look:
             th, box = self.look; self.look = None; th.join(1.5)
@@ -193,8 +232,9 @@ class Claude:
         if self.busy: self.cut, self.fresh = True, False; self._send({"type": "control_request", "request_id": uuid.uuid4().hex, "request": {"subtype": "interrupt"}})
 
     def close(self):
-        try: self.p.stdin.close(); self.p.wait(3)
-        except Exception: plat.kill_tree(self.p.pid)
+        for p in filter(None, (self.spare, self.p)):
+            try: p.stdin.close(); p.wait(3)
+            except Exception: plat.kill_tree(p.pid)
 
 
 class Local:

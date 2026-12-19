@@ -217,6 +217,8 @@ assert row[1:] == [{"action": "wait"}, {"action": "wait"}, {"action": "wait", "e
 assert bridge.settle_waits({"action": "wait", "duration": 5, "session_id": "s"}, 3, True) == {"action": "wait", "timeout": 3, "session_id": "s"}
 assert bridge.settle_waits({"action": "wait", "duration": 2, "session_id": "s"}, 3) == {"session_id": "s", "actions": [{"action": "wait"}, {"action": "wait"}]}
 import brains
+assert brains.used({"num_turns": 15, "total_cost_usd": 0.1812, "usage": {"input_tokens": 30, "cache_read_input_tokens": 305685, "cache_creation_input_tokens": 28742, "output_tokens": 2137}}, 0.0143) == \
+    "15 model calls, 305,715 tokens read, 28,742 written, 2,137 out, $0.167 at list price", "a job's own use; the cost on the line is the session's so far"
 assert brains.pace({"pace": "fast"})["wait"] < brains.pace({})["wait"] < brains.pace({"pace": "careful"})["wait"] and "Never put a wait after a click" in brains.pace({"pace": "fast"})["say"]
 assert brains.plan_line("**Kill the slime** with two Strikes, then end the turn.") == "Kill the slime with two Strikes, then end the turn." and len(brains.plan_line("word " * 40)) <= 90
 assert brains.lessons("Won the fight.\nLearned: drag cards from their middle, the edge does not pick them up.\nlearned - End Turn stays visible in the enemy turn.\nLearned: three") == ("Won the fight.", ["drag cards from their middle, the edge does not pick them up.", "End Turn stays visible in the enemy turn."])
@@ -311,4 +313,20 @@ app.change("names", ""); assert app.cfg["names"] == "Hekaton" and not wake.wake(
 # opened by hand, Talk goes through the ear; tests, a named setting or a first request do not
 a = types.SimpleNamespace(**{**A, "wav": None, "fresh": False, "from_ear": False, "no_bar": False, "scene": None, "no_mic": False, "say": None, "record": None, "at": None, "film": False})
 assert not talk.through_ear(types.SimpleNamespace(**{**vars(a), "fresh": True})) and not talk.through_ear(types.SimpleNamespace(**{**vars(a), "brain": "opus"}))
+# a long job goes on in a fresh session past RELAY_AT, with what was asked and the last moves (2026-12-19: 65,000 tokens a call)
+import brains
+spawn, find = brains.Claude._spawn, brains.claude_code
+def fake(self):
+    p = subprocess.Popen([sys.executable, str(Path(__file__).with_name("fake_claude.py"))], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(self.work / "err.txt", "a"), text=True, encoding="utf-8"); brains.tie(p); return p
+brains.Claude._spawn, brains.claude_code = fake, lambda: "claude"
+try:
+    seen, work = [], Path(tempfile.mkdtemp()); c = brains.Claude({"brain": "opus", "apps": "", "pace": "fast"}, lambda k, v: seen.append((k, v)), work, {}); c.glance = lambda: None
+    assert c.ready.wait(10); c.ready.clear(); first = c.p
+    c.tell("[finished] Play the card game and win."); assert c.ready.wait(10), seen
+    assert c.p is not first and ("used", "went on in a fresh session at 38,000 tokens") in seen and seen[-1] == ("says", "Done."), seen
+    assert [k for k, v in seen].count("idle") == 2 and not c.busy and not c.gone, "the hand-over is not the end of the job"
+    carried = json.loads((work / "err.txt").read_text(encoding="utf-8").splitlines()[-1])["carried"]; assert "Play the card game and win." in carried and '"coordinate": [4, 4]' in carried, carried
+    assert any(k == "used" and v.startswith("3 model calls, 69,000 tokens read") for k, v in seen), seen
+    c.close()
+finally: brains.Claude._spawn, brains.claude_code = spawn, find
 print("all parts pass")
