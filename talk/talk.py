@@ -149,7 +149,7 @@ def listen(a, app, show, hear):
         for c in got:
             if c is None: return
             if app.muted and not app.asleep: keep, talking = [], False; continue
-            loud = float(np.sqrt(np.mean(c ** 2))) if len(c) else 0.0; show("loud", loud)
+            loud = float(np.sqrt(np.mean(c ** 2))) if len(c) else 0.0; app.asleep or show("loud", loud)  # the hidden bar needs no level
             if not talking: floor = 0.95 * floor + 0.05 * min(loud, 0.02)
             voiced = loud > max(0.008, floor * 3)
             keep.append(c); quiet = 0.0 if voiced else quiet + len(c) / RATE
