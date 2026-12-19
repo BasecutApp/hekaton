@@ -17,27 +17,48 @@ Built by [Jonathan Wiltshire](https://www.linkedin.com/in/jonathan-a-wiltshire).
 
 ## Install
 
-The downloads are prebuilt, so you don't need Rust or a build.
+One line installs everything. It puts Hekaton on the computer, adds it to the AI apps it finds (Claude Code, Claude Desktop, Codex and the ChatGPT desktop app, Hermes, Cursor), then shows the safety notice and asks four short questions. Say yes to voice and it also sets up the ear, so you can say "hey Hekaton" and then what you want. No admin rights, no Rust, no build.
 
-**macOS 14 or later.** Run this in Terminal:
+**Or ask your AI app to do it:** "Install Hekaton from github.com/basecutapp/hekaton." It runs the same line. The safety notice and the questions are yours to answer, so it tells you to run `hekaton acknowledge` afterwards.
 
-```bash
-curl -fsSL https://github.com/basecutapp/hekaton/releases/latest/download/install-mac.sh | bash
-```
-
-This puts `hekaton.app` in `~/Applications`. Then, once, open System Settings > Privacy & Security and switch Hekaton on under **Accessibility** and under **Screen & System Audio Recording**.
-
-**Windows 10 or 11.** Run this in PowerShell:
+**Windows 10 or 11.** In PowerShell:
 
 ```powershell
 irm https://github.com/basecutapp/hekaton/releases/latest/download/install-windows.ps1 | iex
 ```
 
-This puts `hekaton.exe` in `%LOCALAPPDATA%\Programs\Hekaton` and adds that folder to your PATH.
+**macOS 14 or later.** In Terminal:
 
-Both installers check each download against the release's `SHA256SUMS.txt`. That file comes from the same release as the download, so it only catches a broken download. For a check against a hash published apart from the release, copy the hash for your version from the table below into `HEKATON_SHA256` first; the installer then refuses a download that does not match it. Without it, the installer prints the hash so you can compare it yourself. They add Hekaton to the AI apps they find (Claude Code, Claude Desktop, Codex, Hermes, Cursor). To update later, run the same line again. To install a specific version, set `HEKATON_VERSION=v0.5.1` first.
+```bash
+curl -fsSL https://github.com/basecutapp/hekaton/releases/latest/download/install-mac.sh | bash
+```
 
-The program is not code-signed yet. The Windows installer no longer removes the "downloaded from the internet" mark, so Windows may warn the first time you start `hekaton.exe` yourself.
+On a Mac, switch Hekaton on once under System Settings > Privacy & Security > **Accessibility** and > **Screen & System Audio Recording**.
+
+Then open your AI app and ask it to do something on the computer.
+
+| Later | Command |
+| --- | --- |
+| Update (settings and answers stay; AI apps can stay open) | `hekaton update`, or the install line again |
+| Turn voice on or change an answer | `hekaton setup` |
+| Remove everything it added | `hekaton uninstall` (Windows: also Settings > Apps > Installed apps > Hekaton). Add `--remove-settings` to delete your settings and answers too |
+| Add an AI app installed later, or take Hekaton out of one | `hekaton connect`, `hekaton disconnect` |
+
+**What it puts on the computer** (measured on Windows):
+
+| Part | Download | On disk | When |
+| --- | --- | --- | --- |
+| Hekaton (program, ear, Talk) | 8 MB | 21 MB | always |
+| Python for voice (only if the computer has no Python 3.11 to 3.14) | 38 MB | 62 MB | voice on |
+| Speech packages | about 180 MB | 490 to 520 MB | voice on |
+| Small speech readers (tiny and base) | 216 MB | 216 MB | voice on |
+| Big speech reader (large-v3-turbo) | 1.6 GB | 1.6 GB | first wake, only when an NVIDIA graphics card has 2.5 GB free |
+
+On a fast connection the whole install with voice took 34 seconds; without voice, Hekaton is only the program and takes a few seconds. On Windows the ear starts when you sign in, asleep until it hears "hey Hekaton". On a Mac it is a LaunchAgent, and the Mac asks once for the microphone.
+
+**Checking the download.** Both installers check each download against the release's `SHA256SUMS.txt`. That file comes from the same release as the download, so it only catches a broken download. For a check against a hash published apart from the release, copy the hash for your version from the table below into `HEKATON_SHA256` first; the installer then refuses a download that does not match it. Without it, the installer prints the hash so you can compare it yourself. To install a specific version, set `HEKATON_VERSION=v0.5.1` first. `HEKATON_INSTALL_VOICE=1` (or `0`) sets up voice (or skips it) without asking; `HEKATON_INSTALL_QUIET=1` asks nothing.
+
+The program is not code-signed yet, so Windows and macOS may warn the first time you start it yourself.
 
 | Version | `hekaton-windows-x64.zip` SHA-256 | `hekaton-macos.zip` SHA-256 |
 | --- | --- | --- |
@@ -46,7 +67,7 @@ The program is not code-signed yet. The Windows installer no longer removes the 
 | v0.5.2 | `08bdfd9cd6cc25629a607477145418bc0730c7a7b60740d3c0d14e9a3fb92c22` | `8c8bdf80ef43db5e9b4290f31a119488fe2ca1f5fde018b722368225ac60fca8` |
 | v0.5.1 | `32fb2b4c2bb300d770ddf4e608bd5c9a5812f7c1bd55f1d1928f49a1c74fc1fc` | `9d35a559aaef595a0761b440d225b2d77739effd9873ebfa0ae946a40915d87c` |
 
-Last step, once on each computer: read and accept the safety notice. Right after, it asks which apps Hekaton may use. The list you give is a ceiling: a call can narrow it, never widen it. Press Enter to allow every app; `hekaton doctor` keeps warning until a list is set.
+If the questions were skipped (an AI app ran the line, or `HEKATON_INSTALL_QUIET=1`), run this once in a terminal. It shows the safety notice, then asks the four questions, including which apps Hekaton may use. That list is a ceiling: a call can narrow it, never widen it.
 
 ```bash
 hekaton acknowledge
@@ -54,7 +75,7 @@ hekaton acknowledge
 
 On macOS, unless you've put the app on your PATH, the full path is `~/Applications/hekaton.app/Contents/MacOS/hekaton`.
 
-Prefer to install by hand? Each [release](https://github.com/basecutapp/hekaton/releases) has `hekaton-windows-x64.zip` (unzip and run) and `hekaton-macos.zip` (the app plus its `install.sh`).
+Prefer to install by hand? Each [release](https://github.com/basecutapp/hekaton/releases) has `hekaton-windows-x64.zip` (unzip, then run `hekaton install` in that folder) and `hekaton-macos.zip` (the app plus its `install.sh`).
 
 ## Connect an AI agent
 
@@ -88,7 +109,7 @@ On Windows, the command is `C:\\Users\\you\\AppData\\Local\\Programs\\Hekaton\\h
 
 **An agent with a shell and no MCP** can use the command line instead: `hekaton hk computer action=screenshot`. Run `hekaton hk help` for the syntax.
 
-**An AI agent installing Hekaton for its user** runs the install line above for that operating system. It then tells the user about the two macOS permission switches and `hekaton acknowledge`, because only a person can do those.
+**An AI agent installing Hekaton for its user** runs the install line above for that operating system (with `HEKATON_INSTALL_QUIET=1`, since it cannot answer for the person). It then tells the user about the two macOS permission switches and `hekaton acknowledge`, because only a person can do those. `hekaton update` and `hekaton uninstall` work the same way when the user asks for them.
 
 ## First use
 

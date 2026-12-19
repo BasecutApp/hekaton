@@ -21,7 +21,7 @@ use crate::shim::{Activity, Shim, reaper_for, serve_stdio, start_reaper};
 use crate::start::Starter;
 
 /// The short usage line.
-pub const USAGE: &str = "usage: hekaton <acknowledge|setup|connect [app]|status|start|stop|pause|resume|job start|job end|lock|unlock|approve CODE|deny CODE|doctor|daemon|mcp|hk|--version|--build-info>";
+pub const USAGE: &str = "usage: hekaton <acknowledge|setup|connect [app]|disconnect [app]|update|uninstall|status|start|stop|pause|resume|job start|job end|lock|unlock|approve CODE|deny CODE|doctor|daemon|mcp|hk|--version|--build-info>";
 
 fn exe_path() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hekaton"))
@@ -153,6 +153,10 @@ pub fn main(args: Vec<String>) -> i32 {
         "acknowledge" => cmd_acknowledge(),
         "setup" => cmd_setup(),
         "connect" => cmd_connect(&rest),
+        "disconnect" => cmd_disconnect(&rest),
+        "update" => cmd_installer("update", &rest),
+        "uninstall" => cmd_installer("uninstall", &rest),
+        "install" => cmd_installer("install", &rest),
         "lock" => cmd_lock(&rest),
         "unlock" => cmd_unlock(),
         "approve" => cmd_answer(&rest, true),
@@ -539,6 +543,7 @@ fn cmd_acknowledge() -> i32 {
         &mut read_answer,
         &mut io::stdout(),
     ) {
+        Ok(0) if interactive => voice_after_answers(),
         Ok(code) => code,
         Err(e) => {
             eprintln!("hekaton: could not write the acknowledgement: {e}");
@@ -566,6 +571,7 @@ fn cmd_setup() -> i32 {
         }
     };
     match hekaton_core::setup::run_terminal(&cfg, &mut read_answer, &mut io::stdout(), true) {
+        Ok(0) => voice_after_answers(),
         Ok(code) => code,
         Err(e) => {
             eprintln!("hekaton: could not save the answers: {e}");
@@ -613,6 +619,178 @@ fn cmd_connect(rest: &[String]) -> i32 {
         );
     }
     i32::from(failed > 0)
+}
+
+/// `disconnect [app]`: take Hekaton out of an AI app; no app: every one it is in.
+fn cmd_disconnect(rest: &[String]) -> i32 {
+    use crate::connect::{APPS, Outcome, disconnect};
+    let apps: Vec<&str> = match rest.first().map(String::as_str) {
+        None | Some("all") => APPS.to_vec(),
+        Some(a) if APPS.contains(&a) => vec![a],
+        Some(a) => {
+            eprintln!(
+                "hekaton disconnect: unknown app {a:?}. Use one of: {}",
+                APPS.join(", ")
+            );
+            return 2;
+        }
+    };
+    let (mut done, mut failed) = (0, 0);
+    for app in &apps {
+        match disconnect(app) {
+            Outcome::Done(said) => {
+                done += 1;
+                println!("{said}");
+            }
+            Outcome::Missing => {}
+            Outcome::Failed(e) => {
+                failed += 1;
+                println!("{app}: not removed: {e}");
+            }
+        }
+    }
+    if done == 0 && failed == 0 {
+        println!("Hekaton was not in any AI app on this computer.");
+    }
+    i32::from(failed > 0)
+}
+
+/// Voice was just turned on at the terminal: set up the ear now, so "hey Hekaton" works without
+/// another step. Not while an installer asks the questions: it sets up voice itself right after.
+fn voice_after_answers() -> i32 {
+    let voice = Config::from_system().get("voice").as_bool() == Some(true);
+    if !voice || voice_ready() || std::env::var_os("HEKATON_INSTALL_RUNNING").is_some() {
+        return 0;
+    }
+    println!("Setting up voice. This happens once.");
+    cmd_installer("voice", &[])
+}
+
+/// Is the ear's Python set up? Windows: Talk's venv, which the ear shares. macOS: the ear's own.
+fn voice_ready() -> bool {
+    let venv = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("hekaton-talk"))
+    } else {
+        std::env::var_os("HOME")
+            .map(|h| PathBuf::from(h).join("Library/Application Support/hekaton-ear"))
+    };
+    venv.is_some_and(|v| v.join("venv").join("ready").is_file())
+}
+
+/// The install, update and uninstall steps live in scripts next to the program (Windows) or in the
+/// app (macOS), so a person, an AI app or the Settings app all run the same steps:
+/// - `update`: fetch the newest release and put it in place; settings and answers stay.
+/// - `uninstall`: take out everything the installer added. `--remove-settings` also deletes the
+///   settings and answers; `--keep-settings` keeps them without asking.
+/// - `install` (Windows): finish an install from the folder this program sits in (winget unpacks
+///   the release there and runs `hekaton install`).
+/// - `voice` (Windows): set up the ear and Talk now.
+fn cmd_installer(what: &str, rest: &[String]) -> i32 {
+    let exe = exe_path();
+    // Homebrew links bin/hekaton to the app: the scripts are next to the real file.
+    #[cfg(not(windows))]
+    let exe = exe.canonicalize().unwrap_or(exe);
+    let dir = exe.parent().map(PathBuf::from).unwrap_or_default();
+    let mut args: Vec<String> = Vec::new();
+    for a in rest {
+        match a.as_str() {
+            "--remove-settings" if what == "uninstall" => args.push("-RemoveSettings".into()),
+            "--keep-settings" if what == "uninstall" => args.push("-KeepSettings".into()),
+            "--yes" | "--quiet" => args.push("-Quiet".into()),
+            other => {
+                eprintln!("hekaton {what}: unknown option {other:?}");
+                return 2;
+            }
+        }
+    }
+    let status = if cfg!(windows) {
+        let (script, flag) = match what {
+            "uninstall" => ("uninstall-windows.ps1", None),
+            "install" => ("install-windows.ps1", Some("-Source")),
+            "voice" => ("install-windows.ps1", Some("-VoiceOnly")),
+            _ => ("install-windows.ps1", Some("-Update")),
+        };
+        let path = dir.join(script);
+        if !path.is_file() {
+            eprintln!(
+                "hekaton {what}: {} is missing. Run the install line from the README again.",
+                path.display()
+            );
+            return 1;
+        }
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&path);
+        match flag {
+            Some("-Source") => {
+                cmd.arg("-Source").arg(&dir);
+            }
+            Some(f) => {
+                cmd.arg(f);
+            }
+            None => {}
+        }
+        cmd.args(&args).status()
+    } else {
+        // macOS: hekaton.app/Contents/MacOS/hekaton; the scripts are in Contents/Resources.
+        let res = dir
+            .parent()
+            .map(|c| c.join("Resources"))
+            .unwrap_or_default();
+        let brew = std::process::Command::new("brew")
+            .args(["list", "--cask", "hekaton"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        match what {
+            "update" if brew => std::process::Command::new("brew")
+                .args(["upgrade", "--cask", "hekaton"])
+                .status(),
+            "update" => std::process::Command::new("/bin/bash")
+                .args([
+                    "-c",
+                    "curl -fsSL https://github.com/basecutapp/hekaton/releases/latest/download/install-mac.sh | bash",
+                ])
+                .status(),
+            "voice" => std::process::Command::new("/bin/bash")
+                .arg(res.join("voice.sh"))
+                .status(),
+            "uninstall" => {
+                let script = res.join("uninstall.sh");
+                if !script.is_file() {
+                    eprintln!("hekaton uninstall: {} is missing.", script.display());
+                    return 1;
+                }
+                let mut a = vec!["--everything".to_string()];
+                for x in &args {
+                    a.push(
+                        match x.as_str() {
+                            "-RemoveSettings" => "--purge-settings",
+                            "-KeepSettings" => "--keep-settings",
+                            _ => "--yes",
+                        }
+                        .into(),
+                    );
+                }
+                std::process::Command::new("/bin/bash")
+                    .arg(script)
+                    .args(a)
+                    .status()
+            }
+            _ => {
+                eprintln!("hekaton {what}: on a Mac, run the install line from the README.");
+                return 2;
+            }
+        }
+    };
+    match status {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("hekaton {what}: could not start the script: {e}");
+            1
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------ gaming lock

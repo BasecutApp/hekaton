@@ -1,0 +1,25 @@
+# Prepared for winget-pkgs. Not submitted: publishing needs Jon's yes. See packaging/winget/README.md.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: Basecut.Hekaton
+PackageVersion: 0.7.0
+PackageLocale: en-US
+Publisher: Basecut
+PublisherUrl: https://github.com/BasecutApp
+PublisherSupportUrl: https://github.com/BasecutApp/hekaton/issues
+PackageName: Hekaton
+PackageUrl: https://github.com/BasecutApp/hekaton
+License: MIT
+LicenseUrl: https://github.com/BasecutApp/hekaton/blob/main/LICENSE
+ShortDescription: Lets your AI app see and use this computer, and lets you talk to it.
+Description: |-
+  Hekaton gives any AI app (Claude, ChatGPT, Codex, Cursor, Hermes) one tool to see and use the desktop: screenshots, clicks, typing, reading windows and web pages. Installing it adds Hekaton to the AI apps it finds, shows a safety notice and asks four setup questions. If you want voice, it also sets up the ear, so you can say "hey Hekaton" and then what you want.
+Moniker: hekaton
+Tags:
+  - ai
+  - automation
+  - mcp
+  - computer-use
+  - voice
+ReleaseNotesUrl: https://github.com/BasecutApp/hekaton/releases
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

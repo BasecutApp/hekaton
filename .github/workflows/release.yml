@@ -2,7 +2,7 @@ name: release
 
 # Builds the ready-to-run downloads and publishes them as a GitHub release, so nobody has to install
 # Rust. Push a tag like v0.5.1 (or run it by hand with a tag name) and the release gets:
-#   hekaton-windows-x64.zip   hekaton.exe and hekatond.exe, unzip and run
+#   hekaton-windows-x64.zip   hekaton.exe, hekatond.exe, the ear, Talk and the install/uninstall scripts
 #   hekaton-macos.zip         hekaton.app (universal) plus the macOS install scripts
 #   install-mac.sh            one-line installer for macOS (downloads hekaton-macos.zip)
 #   install-windows.ps1       one-line installer for Windows (downloads hekaton-windows-x64.zip)
@@ -46,6 +46,14 @@ jobs:
           $out = 'hekaton-windows-x64'
           New-Item -ItemType Directory $out | Out-Null
           Copy-Item target\release\hekaton.exe, target\release\hekatond.exe, LICENSE $out
+          Copy-Item install\install-windows.ps1, install\uninstall-windows.ps1 $out
+          # The ear and Talk: Python files only. Their Python and speech readers are fetched by the
+          # installer when the person wants voice, so the zip stays small.
+          foreach ($d in 'ear', 'talk') {
+            Copy-Item -Recurse $d "$out\$d"
+            Get-ChildItem "$out\$d" -Recurse -Force -Include '__pycache__', 'test_*.py', '*.pyc', '*.log' |
+              Remove-Item -Recurse -Force
+          }
           & "$out\hekaton.exe" --version
           Compress-Archive -Path "$out\*" -DestinationPath "$out.zip"
       - uses: actions/upload-artifact@v4

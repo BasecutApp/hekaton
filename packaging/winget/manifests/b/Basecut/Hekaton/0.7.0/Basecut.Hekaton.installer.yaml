@@ -1,0 +1,37 @@
+# Prepared for winget-pkgs. Not submitted: publishing needs Jon's yes. See packaging/winget/README.md.
+# winget unpacks the release zip and runs `hekaton.exe install`, which runs install-windows.ps1 from
+# the same folder: the same steps as the one-line install, with no download. Uninstall uses the
+# Installed apps entry that script writes (ProductCode Hekaton).
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+PackageIdentifier: Basecut.Hekaton
+PackageVersion: 0.7.0
+Platform:
+  - Windows.Desktop
+MinimumOSVersion: 10.0.19041.0
+InstallerType: zip
+NestedInstallerType: exe
+NestedInstallerFiles:
+  - RelativeFilePath: hekaton.exe
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+InstallerSwitches:
+  Silent: install --quiet
+  SilentWithProgress: install --quiet
+  Interactive: install
+UpgradeBehavior: install
+ElevationRequirement: elevationProhibited
+ProductCode: Hekaton
+AppsAndFeaturesEntries:
+  - DisplayName: Hekaton
+    Publisher: Basecut
+    ProductCode: Hekaton
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/BasecutApp/hekaton/releases/download/v0.7.0/hekaton-windows-x64.zip
+    # Replace with the SHA-256 of the release's hekaton-windows-x64.zip (it is in SHA256SUMS.txt).
+    InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
+ManifestType: installer
+ManifestVersion: 1.10.0

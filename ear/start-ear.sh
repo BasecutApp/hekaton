@@ -4,6 +4,8 @@
 # The Mac asks once for the microphone (System Settings > Privacy & Security > Microphone, for the
 # terminal or app that starts this).
 set -euo pipefail
+# Inside hekaton.app nothing may be written next to the ear (it would break the app's signature).
+export PYTHONDONTWRITEBYTECODE=1
 here="$(cd "$(dirname "$0")" && pwd)"
 venv="$HOME/Library/Application Support/hekaton-ear/venv"
 if [ ! -f "$venv/ready" ]; then
