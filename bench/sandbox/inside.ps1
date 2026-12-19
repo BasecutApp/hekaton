@@ -155,7 +155,8 @@ try {
     $saved = @(App-Events | Where-Object what -eq 'save').Count - $before
     Record 'ask-first: Save goes through with no card' ($m.method -ne 'elicitation/create' -and $saved -eq 1) "Save pressed $saved times"
 } catch { Record 'ask-first' $false $_ }
-if ($mcp) { $mcp.StandardInput.Close(); [void]$mcp.WaitForExit(5000); Record 'bridge exits when its app hangs up' $mcp.HasExited "exit code $($mcp.ExitCode)" }
+# the MCP library gives a call still running up to 5 s to answer after the app hangs up
+if ($mcp) { $mcp.StandardInput.Close(); [void]$mcp.WaitForExit(8000); Record 'bridge exits when its app hangs up' $mcp.HasExited "exit code $($mcp.ExitCode)" }
 
 # ------------------------------------------------------------------------------ 3. a small job
 try {
