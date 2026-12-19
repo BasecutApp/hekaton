@@ -95,14 +95,14 @@ print(f"3. 'go on' that does not take passes: {last(app)}")
 # 4. paused from outside while Talk works, found by Talk's own heartbeat
 hk = Hekaton(); app = new(hk, watch=True); app.brain.busy = True; time.sleep(0.3)
 hk.pause("the stop key Shift+Esc"); t = time.time()
-while not app.stopped and time.time() - t < 4: time.sleep(0.05)
+while not (app.stopped and "the stop key" in last(app)) and time.time() - t < 4: time.sleep(0.05)  # the flag comes first, the bar a moment after
 took = time.time() - t
 assert app.stopped and app.brain.cut == 1 and "the stop key Shift+Esc" in last(app), (app.stopped, app.brain.cut, app.notes)
 print(f"4. paused from outside passes: Talk stopped {took:.1f} s later, the model cut once, the bar says: {last(app)}")
 
 # 5. let go from outside
 hk.paused = False; t = time.time()
-while app.stopped and time.time() - t < 4: time.sleep(0.05)
+while (app.stopped or last(app) != "Hekaton may act again.") and time.time() - t < 4: time.sleep(0.05)
 assert not app.stopped and last(app) == "Hekaton may act again.", (app.stopped, app.notes)
 print(f"5. let go from outside passes: Talk may act again {time.time() - t:.1f} s later")
 app.over = True
@@ -117,4 +117,20 @@ print("6. Talk's own short pause passes: not a stop")
 hk = Hekaton(); hk.names = False; hk.pause("x"); app = new(hk); app.opened_stopped()
 assert last(app) == 'Hekaton is stopped. Say "go on" to let it act.', last(app)
 print("7. an older Hekaton passes: 'Hekaton is stopped'")
+
+# 9. a hand-back while it works: the job stops, the next request lets it act again
+HAND_BACK = "taking back the mouse or keyboard while it acted"
+hk = Hekaton(); app = new(hk); app.brain.busy = True; hk.pause(HAND_BACK); app.watch_pause()
+assert app.stopped and app.brain.cut == 1 and last(app) == "Hekaton gave you the mouse back. Your next request lets it act again.", (app.stopped, app.brain.cut, app.notes)
+app.brain.busy = False; app.said("Open Spotify.")
+assert not hk.paused and not app.stopped and app.brain.out == ["[finished] The whole request was: Open Spotify."], (hk.paused, app.stopped, app.brain.out)
+hk = Hekaton(); app = new(hk); app.stop("Talk, when you took the mouse"); app.typed("open spotify")  # Talk's own hand-back (an older Hekaton), typed
+assert not app.stopped and app.brain.out[-1].endswith("The whole request was: open spotify"), app.brain.out
+print("9. a hand-back passes: the job stopped, the next request let it act again with no 'go on'")
+
+# 10. the stop key, a spoken stop and an unknown cause still need "go on"
+for by in ("the stop key Shift+Esc", "the stop key Control+Option+Shift+F12 or taking back the mouse", 'a spoken "stop"', None):
+    hk = Hekaton(); app = new(hk); hk.pause(by or "x"); hk.names = by is not None; app.watch_pause(); app.said("Open Spotify.")
+    assert hk.paused and app.stopped and not app.brain.out, (by, hk.paused, app.stopped, app.brain.out)
+print("10. the stop key, a spoken stop and an unknown cause pass: a request alone does not lift them")
 print("a stopped Hekaton: all pass")

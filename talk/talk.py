@@ -45,10 +45,16 @@ def addressed(text):
     return any(wake.is_name(w[:k]) for k in (1, 2, 3))
 
 
+def handed_back(by):
+    """Was it a hand-back: Hekaton paused because the person took the mouse or keyboard while it acted (not its stop key)."""
+    return bool(by) and "stop key" not in by and ("taking back the mouse" in by or "took the mouse" in by)
+
+
 def stopped_note(st, still=False):
     """What the bar says while Hekaton is paused: by what, how long ago, and how to let it act."""
     by = st.get("by") if st.get("by") not in (None, "", "unknown") else None
     at = st.get("at"); ago = st.get("ago") or (since(time.time() - at) if at else None)
+    if handed_back(by) and not still: return "Hekaton gave you the mouse back. Your next request lets it act again."
     why = (f" by {by}" if by else "") + (f", {ago} ago" if ago else "")
     key = "+".join(k.capitalize() for k in str(st.get("key") or "").split("+") if k)
     return f'Hekaton is still stopped{why}. Press {key} or say "go on" again.' if still and key else f'Hekaton is {"still " if still else ""}stopped{why}. Say "go on" to let it act.'
@@ -377,7 +383,7 @@ class App:
     def __init__(self, a, log):
         self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.asks, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, [], secrets.token_hex(16); self.asks_lock = threading.Lock()
         self.file = HOME / "settings.json"; self.planned = self.job_app = ""; self.showing = False; self.t0 = time.time(); self.gate = threading.Lock(); self.asleep, self.spotter, self.heard_at = False, None, time.time()
-        self.active_at, self.mic_users, self.mic_base, self.mic_read, self.mic_others, self.named_shown, self.pause_seen = time.time(), None, None, 0.0, set(), False, 0.0
+        self.active_at, self.mic_users, self.mic_base, self.mic_read, self.mic_others, self.named_shown, self.pause_seen, self.soft_stop = time.time(), None, None, 0.0, set(), False, 0.0, False
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
             if getattr(a, k) is not None: self.cfg[k] = getattr(a, k)
@@ -591,14 +597,16 @@ class App:
 
     def stop(self, by="Talk, on your stop", outside=False):
         """Hekaton stops: its hands, the reply being written, a question on the bar. outside: Hekaton was stopped already, by
-        something else (its stop key, a hand-back, another program); the bar then says by what."""
+        something else (its stop key, a hand-back, another program); the bar then says by what. A hand-back (the person took
+        the mouse or keyboard) is a soft stop: the person's next request lets it act again, with no "go on" first."""
         with self.gate: was, self.stopped = self.stopped, True; self.pause(by)
         if outside and was: return  # two looks found it stopped at once: one stop
         self.answer(False) if self.question else None
         if self.brain: self.brain.interrupt()
         st = self.pause_state() if outside else None
-        self.crew.interrupt(False); self.log("STOP", "hands stopped" + (f": stopped outside Talk, by {(st or {}).get('by') or 'something Hekaton does not name'}" if outside else "")); self.bar and self.bar.put("clear", 0)
-        self.show("note", stopped_note(st) if outside and st and st["paused"] else 'Stopped. Say "go on", or type.')
+        self.soft_stop = handed_back((st or {}).get("by") if outside else by)
+        self.crew.interrupt(False); self.log("STOP", "hands stopped" + (f": stopped outside Talk, by {(st or {}).get('by') or 'something Hekaton does not name'}" if outside else "") + (" (a hand-back: the next request goes on)" if self.soft_stop else "")); self.bar and self.bar.put("clear", 0)
+        self.show("note", stopped_note(st) if outside and st and st["paused"] else stopped_note({"by": by}) if self.soft_stop else 'Stopped. Say "go on", or type.')
 
     def pause(self, by):
         """Pause Hekaton and say who: `hekaton status` shows it until the resume (an older Hekaton ignores the name)."""
@@ -636,7 +644,7 @@ class App:
         if not st: return
         with self.gate:
             if st["paused"] == self.stopped or self.voice_paused or time.time() < self.turning or self.over: return  # Talk's own short pauses
-            if not st["paused"]: self.stopped = False
+            if not st["paused"]: self.stopped = self.soft_stop = False
         if st["paused"]: return self.stop("Talk, finding it stopped", outside=True)
         self.log("note", "Hekaton was let go outside Talk: it may act again"); self.show("note", "Hekaton may act again."); self.mood()
 
@@ -720,7 +728,7 @@ class App:
         """"go on": Hekaton may act again. False, with the reason on the bar, when it is still stopped after all (something else
         paused it again, or its daemon did not answer)."""
         with self.gate:
-            self.stopped = False
+            self.stopped = self.soft_stop = False
             if self.door_post("resume") is None: self.hekaton("resume")
         st = self.pause_state(slow=True)
         if st and st["paused"]:
@@ -732,7 +740,7 @@ class App:
         """Talk opens while Hekaton is paused (an older Talk's stop, its stop key): it says so at once, and it is stopped here too."""
         st = self.pause_state(slow=True)
         if not (st and st["paused"]): return False
-        with self.gate: self.stopped = True
+        with self.gate: self.stopped, self.soft_stop = True, handed_back(st.get("by"))
         self.log("STOP", f"Hekaton was stopped already when Talk opened: {st.get('by') or 'by something Hekaton does not name'}"); self.show("note", stopped_note(st)); return True
 
     def said(self, text):
@@ -740,6 +748,9 @@ class App:
         if self.cfg.get("wake", True) and wake.dismissed(text): return self.sleep("asked")
         if self.stopped:
             text = unnamed(text); m = GO.match(text)
+            if not m and self.soft_stop:  # the person took the mouse back: their next request is the go-ahead
+                if self.go(): self.tell("[finished] The whole request was: " + text)
+                return
             if not m: st = self.pause_state(); return self.show("note", stopped_note(st) if st and st["paused"] else 'Stopped. Say "go on" first, or type.')
             if not self.go(): return
             rest = text[m.end():].strip(); text = f"I stopped you. Now go on{', and: ' + rest if rest else ' where you were.'}"
@@ -749,8 +760,9 @@ class App:
         self.log("typed", text); self.heard_at = time.time()
         if self.brake(norm(text)): return
         if self.stopped:
+            soft = self.soft_stop
             if not self.go(): return
-            text = f"I stopped you earlier. {text}"
+            text = text if soft else f"I stopped you earlier. {text}"
         self.show("heard", text); self.glance(); self.tell("[finished] The whole request was: " + text)
 
     def learn(self, lines):
