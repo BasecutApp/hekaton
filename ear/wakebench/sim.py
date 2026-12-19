@@ -3,8 +3,8 @@ real time), and writes every read, wake and Talk opening with its place in the r
 
     python sim.py EAR_DIR OUT.json STREAM.wav [STREAM.wav ...] [--cache DIR] [--threads 4]
 
-EAR_DIR holds the ear.py and wake.py under test. Reads are cached by their exact sound, so a change
-to the name rules alone costs no new reading.
+EAR_DIR holds the ear.py and wake.py under test. WAKE_NAMES="Claude" tries other wake names.
+Reads are cached by their exact sound, so a change to the name rules alone costs no new reading.
 """
 import argparse, collections, ctypes, glob, hashlib, json, os, pickle, sys, time, types, wave
 from pathlib import Path
@@ -132,7 +132,7 @@ def main():
         feed = Feed()
         sieve = E.Sieve(feed)
         ns = types.SimpleNamespace(wav=[stream], no_sound=True, talk="off", awake=False, reader="cpu", pause=1.2,
-                                   awake_minutes=5, mic=None)
+                                   awake_minutes=5, mic=None, names=os.environ.get("WAKE_NAMES"))  # WAKE_NAMES="Claude"
         ear = E.Ear(ns, Daemon(), feed, sieve, None)
         ear.quick = ear.big = Reader()
         ear.talk, ear.talk_python = Path("talk.py"), Path("python")

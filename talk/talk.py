@@ -2,6 +2,7 @@
 
   Start-Talking.cmd        opens the bar. Ctrl+Alt+Space shows and hides it (a setting).
   "hey Hekaton"            shows it again by voice; "go away" or "ignore me" hides it. Hidden, it only listens for its name
+                           (Hekaton's ear does that, beside Talk: it costs next to nothing and starts at login if you like)
 
 Talk, or type in the bar. Speak up at any time while it works: the newest words win.
   "stop"                   Hekaton's hands stop at once, without asking the model
@@ -22,7 +23,7 @@ from crew import Crew
 RATE, HOME, HEKATON, QUIET = 16000, plat.HOME, brains.HEKATON, brains.QUIET
 BROWSERS = plat.BROWSERS  # Windows names programs by their file, a Mac by the name of the app
 REST = 600  # seconds with nothing asked: the model's session ends, and the first words after it start a new one
-CFG = {"brain": "sonnet", "pace": "normal", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "wake": True, "key": "ctrl+alt+space"}
+CFG = {"brain": "sonnet", "pace": "normal", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "wake": True, "key": "ctrl+alt+space", "names": "Hekaton", "quiet_minutes": 5}
 SHOW = re.compile(r"\b(show me|where (do|can|would|should) i|how (do|can|would|should) i|walk me through|guide me|point (me|out)|i need help (on|with|finding)|help me find)\b", re.I)  # the person wants to be shown, not to have it done
 TERMS = re.compile(r"\W*(?:(?:and|so|now|then|okay|ok)\W+)*(?:the (?:second|moment|minute|instant)|as soon as|when|whenever|once|if|every time|each time)\b", re.I)  # an order with a condition: only the whole of it is safe to act on
 CLOSING = re.compile(r"\b(save|send|submit|post|book|order|delete|close) (it|that|this|them)\b.{0,24}$|\b(that's it|that is it|that's all|go ahead|thank you|thanks)$", re.I)
@@ -30,6 +31,8 @@ GO = re.compile(r"^\W*(?:hekaton\W+)?(?:resume|go on|continue|keep going|carry o
 TURN = re.compile(r"^(no|nope|wait|hold on|hang on|actually|not that|never ?mind|scratch that|oops|sorry|i mean|instead|change that|undo)\b")
 YES, NO = {"yes", "yeah", "yep", "sure", "ok", "okay", "do it", "go ahead", "yes please", "press it", "yes do it", "yes go ahead"}, {"no", "nope", "stop", "dont", "cancel", "no stop", "wait", "no dont"}
 norm = lambda s: re.sub(r"[^a-z0-9 ]", "", s.lower()).split()
+EAR = Path(__file__).resolve().parent.parent / "ear" / "ear.py"  # Hekaton's ear: it listens for the name while Talk is closed
+EAR_HOME = HOME.parent / "hekaton-ear"
 VERB = {"left_click": "Clicking", "click_text": "Clicking", "press": "Pressing", "double_click": "Opening", "right_click": "Right-clicking", "type": "Typing", "fill": "Filling in the form", "key": "Pressing", "scroll": "Scrolling", "goto": "Going to", "open_app": "Opening", "open": "Opening",
         "screenshot": "Looking", "look": "Looking", "read": "Reading", "read_text": "Reading", "find_text": "Looking for", "left_click_drag": "Dragging", "wait_for_text": "Waiting for", "wait": "Waiting", "loop": "Watching", "if": "Checking", "show": "Marking it for you", "remember": "Remembering", "click_at": "Clicking", "window": "Moving a window", "zoom": "Looking closer"}
 
@@ -221,8 +224,9 @@ def listen(a, app, show, hear):
         if app.asleep:  # only its name wakes it; nothing else said goes anywhere, except a lone "stop"
             audio = np.concatenate(keep); ended = quiet >= a.pause or len(audio) > 25 * RATE
             if not looked and (quiet >= 0.5 or len(audio) >= 3 * RATE or ended):
-                looked = True; got = app.spot(audio)
-                if wake.wake(got)[0]: app.wake_up()
+                looked = True; got = app.spot(audio); woke = wake.wake(got)[0]
+                app.log("look", f'{chr(34) + got + chr(34) if woke or wake.after_name(got) is not None or "hey" in norm(got) else str(len(got.split())) + " words"} -> {"its name: wakes" if woke else "no name"}')  # the words only when they could be a wake: the log is no record of the room
+                if woke: app.wake_up()
                 elif wake.is_stop(got) and quiet >= 0.5: app.brake(["stop"])
             if app.asleep:
                 if ended: keep, talking = [], False
@@ -263,6 +267,7 @@ class App:
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
             if getattr(a, k) is not None: self.cfg[k] = getattr(a, k)
+        wake.use(self.cfg.get("names")); self.exit_code, self.testing = 0, False
         app = self
         class Asked(socketserver.StreamRequestHandler):
             def handle(self):
@@ -279,7 +284,7 @@ class App:
 
     live = property(lambda s: bool(s.brain and s.brain.live))
     working = property(lambda s: bool(s.brain and s.brain.busy) or s.crew.busy)
-    BROWSERS = BROWSERS; plain = staticmethod(plain)
+    BROWSERS, EAR = BROWSERS, EAR; plain = staticmethod(plain)
     hands_spec = property(lambda s: json.loads(s.a.hands) if s.a.hands else None)
     def put(self, kind, v): self.bar and self.bar.put(kind, v)
     def env(self): return {"TALK_PORT": str(self.server.server_address[1]), "TALK_KEY": self.key}
@@ -297,6 +302,7 @@ class App:
 
     def show(self, kind, v):
         if kind == "acts": self.acts += 1; self.acted = True
+        if kind in ("says", "acts", "doing", "plan", "heard", "partial", "writing", "mark"): self.heard_at = time.time()  # something happened: the quiet starts again
         if kind == "says": v = re.sub(r"[*`]+|^#+ ", "", v)  # the bar shows plain words, not Markdown
         if kind == "learned": return self.learn(v)
         if kind == "plan": self.planned = v
@@ -398,8 +404,18 @@ class App:
             time.sleep(.2 if self.working or self.jobs else 1); on = self.acted and self.working and not self.stopped  # a second apart while nothing works
             if self.jobs is not None and (on and time.time() - self.jobs > 20 or self.jobs and not self.working): self.job(on)
             if not self.working: self.acted = False
-            if self.cfg.get("wake", True) and not self.asleep and not self.muted and not self.working and not self.question and time.time() - self.heard_at > 300: self.sleep("5 quiet minutes")
+            if self.working or self.question or self.testing: self.heard_at = time.time()
+            why = self.drowsy()
+            if why: self.sleep(why)
             if self.brain and not self.working and not self.question and time.time() - self.used > REST: self.rest()
+
+    def drowsy(self):
+        """Why Talk should sleep now, or None. The quiet counts from the last thing that happened: words heard or typed,
+        words it said, a step it took, a question on the bar (from the person's last words only, it slept the moment an
+        811 s job ended, with the person watching). quiet_minutes is a setting; 0 is never."""
+        m = float(self.cfg.get("quiet_minutes", 5) or 0)
+        if not m or not self.cfg.get("wake", True) or self.asleep or self.muted or self.working or self.question or self.testing: return None
+        return f"{m:g} quiet minutes" if time.time() - self.heard_at > m * 60 else None
 
     def rest(self):
         """Nothing asked for a while: end the model's session, which frees its memory. The next words start a new one."""
@@ -487,7 +503,9 @@ class App:
         got = self.spotter(audio); self.asleep and wake.trim(); return got
     def save(self):
         if not self.a.fresh: HOME.mkdir(parents=True, exist_ok=True); self.file.write_text(json.dumps(self.cfg, indent=1), encoding="utf-8")
-    def change(self, key, value): self.cfg[key] = value; self.save(); self.restart() if key not in ("countdown", "key") else None
+    def change(self, key, value):
+        if key == "names": value = ", ".join(wake.use(value))
+        self.cfg[key] = value; self.save(); self.restart() if key not in ("countdown", "key", "names", "quiet_minutes") else None
     def forget(self): self.change("memory", "")
     def restart(self):
         """Start the model again with new settings. One start at a time: if one is under way, it starts over once it ends (hk-review: two models started, one leaked)."""
@@ -496,6 +514,39 @@ class App:
             self.waking = True
         threading.Thread(target=self.begin, daemon=True).start()
     def quit(self): self.bar.put("quit", 0) if self.bar else self.end()
+    def stop_listening(self):
+        """Talk closes and the ear with it: nothing listens until Talk is opened again (or the next login, when it starts then)."""
+        self.log("note", "stop listening: Talk and the ear close"); self.exit_code = 3; wake.knock(EAR_HOME, "stop"); self.quit()
+    def at_login(self): return plat.ear_at_login()  # does the ear start at each login?
+    def login(self, on):
+        if not EAR.is_file(): return self.show("note", "Hekaton's ear is not here, so nothing can start at login.")
+        r = subprocess.run([str(self.python()), str(EAR), "--at-login", "on" if on else "off"], capture_output=True, text=True, creationflags=QUIET)
+        self.show("note", (r.stdout or r.stderr or "").strip().splitlines()[-1][:120] if (r.stdout or r.stderr) else "Done.")
+    @staticmethod
+    def python():
+        py = Path(sys.executable); return py.with_name("python.exe") if py.name.lower() == "pythonw.exe" else py
+    def wake_test(self, secs=30, more=()):
+        """Settings: the ear's own listening on this microphone for 30 s, each look on the bar: what it read and whether it
+        would wake. Nothing opens, nothing is sent, nothing is kept, and Talk does not act on what is said meanwhile."""
+        if not EAR.is_file(): return self.show("note", "Hekaton's ear is not here, so the wake word cannot be tested.")
+        if self.testing: return
+        self.testing, was = True, self.muted; self.muted = True
+        cmd = [str(self.python()), "-u", str(EAR), "--test", str(secs), "--names", ", ".join(wake.NAMES)] + (["--mic", self.cfg["mic"]] if self.cfg.get("mic") else []) + list(more)  # more: a recording, for tests
+        def run():
+            looks = woke = 0
+            try:
+                p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", creationflags=QUIET); plat.tie(p)
+                self.put("caption", (f'Wake test, {secs} s: say "hey {wake.NAMES[0]}" and a request, a few times. Nothing is kept.', ""))
+                for line in p.stdout:
+                    line = line.strip().split(" ", 1)[-1]  # without the time
+                    if line.startswith("look") or line.startswith("heard its name"): looks += 1; woke += line.startswith("heard its name")
+                    if line.startswith(("look", "heard its name", "would open", "no look", "no microphone", "stop")): self.put("caption", (line, f"{woke} of {looks} looks would wake it"))
+                p.wait()
+            except Exception as e: self.put("caption", (f"The wake test did not run: {str(e)[:80]}", ""))
+            finally:
+                self.muted, self.testing = was, False; self.heard_at = time.time()
+                self.put("caption", (f"Wake test done: {woke} of {looks} looks would have woken it." if looks else "Wake test done: nothing was loud enough to look at. Speak up, or nearer the microphone.", ""))
+        threading.Thread(target=run, daemon=True).start()
     def end(self):
         """The bar is gone already: everything Talk started ends, at the same time, in a few seconds at most. Its model, its hands and their bridges with them."""
         t0 = time.time(); busy = self.working; self.over = True; self.answer(False) if self.question else None
@@ -524,6 +575,24 @@ class App:
         quiet or self.show("note", "Listening" if not self.muted else "Ready"); self.log("note", f"ready. May touch: {self.cfg['apps'] or 'any app'}")
 
 
+def through_ear(a):
+    """A person opened Talk and Hekaton's ear is beside it: the ear opens Talk instead (it starts first if it does not run),
+    so one of the two listens at a time and sleeping is the ear's job. Talk asleep held 1.9 GB and missed its name over game
+    sound; the ear asleep costs 0.2% of one core and 26 MB. True when the ear took it. Windows: there the ear opens Talk."""
+    if os.name != "nt" or len(sys.argv) > 1 or not EAR.is_file(): return False  # opened with options (a test, a first request, a setting): this start keeps them
+    if a.from_ear or a.no_bar or a.fresh or a.wav or a.scene or a.no_mic or a.say or a.hands or a.record or a.at or a.film: return False
+    if any(getattr(a, k) is not None for k in ("apps", "brain", "ear", "local_url", "instructions", "mic")): return False
+    try: cfg = {**CFG, **json.loads((HOME / "settings.json").read_text(encoding="utf-8"))}
+    except (OSError, ValueError): cfg = dict(CFG)
+    if not cfg.get("wake", True) or not (Path(os.environ.get("LOCALAPPDATA", ".")) / "hekaton-talk" / "venv" / "ready").exists(): return False  # the ear opens Talk only on Talk's own Python
+    if wake.knock(EAR_HOME, "open"): return True
+    py = Path(sys.executable); py = py.with_name("pythonw.exe") if py.with_name("pythonw.exe").is_file() else py
+    for flags in (0x01000000 | 0x8 | 0x200, 0x8 | 0x200):  # a process of its own that stays when this one ends (out of any job, where allowed)
+        try: subprocess.Popen([str(py), str(EAR), "--open"], cwd=str(EAR.parent), creationflags=flags, close_fds=True); return True
+        except OSError: continue
+    return False
+
+
 def main():
     if sys.argv[1:2] == ["--reader"]: return reader(sys.argv[2] if len(sys.argv) > 2 else "auto")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -533,6 +602,7 @@ def main():
     p.add_argument("--mode", default="live", choices=["live", "wait"], help="wait: start only when you have finished"); p.add_argument("--no-bar", action="store_true"); p.add_argument("--film", action="store_true", help="let screen recordings show the bar and the marks")
     t = p.add_argument_group("for tests"); t.add_argument("--wav"); t.add_argument("--scene"); t.add_argument("--at", help="x,y,scale of the bar"); t.add_argument("--browser", help="program and options the hands open pages with, split by |"); t.add_argument("--record", help="write what the bar shows to this file, for replay.py"); t.add_argument("--hands"); t.add_argument("--work", default=str(HOME / "work")); t.add_argument("--hold", type=float, default=0); t.add_argument("--hold-for", dest="hold_for", type=float, default=3); t.add_argument("--fresh", action="store_true", help="ignore and do not change saved settings"); t.add_argument("--no-mic", action="store_true"); t.add_argument("--notes", help="read app notes from this folder instead")
     a = p.parse_args(); HOME.mkdir(parents=True, exist_ok=True); t0 = time.time(); plat.guard()
+    if through_ear(a): return
     if sys.stdout is None: sys.stdout = sys.stderr = open(HOME / "talk.log", "w", encoding="utf-8", buffering=1)
     log = lambda k, s: print(f"{time.time() - t0:7.2f}  {k:6} {s}", flush=True); app = App(a, log); name = None
     if not a.no_bar:
@@ -551,7 +621,7 @@ def main():
         else: th.join()
     except KeyboardInterrupt: pass
     finally: app.end()
-    plat.reap(); os._exit(0)  # all is closed: leave now, so the microphone, the graphics card or Qt cannot hold the process at exit (Hekaton's ear waits for it to end)
+    plat.reap(); os._exit(app.exit_code)  # 3: Stop listening, so the ear that opened Talk ends too  # all is closed: leave now, so the microphone, the graphics card or Qt cannot hold the process at exit (Hekaton's ear waits for it to end)
 
 
 if __name__ == "__main__": main()

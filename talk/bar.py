@@ -199,7 +199,13 @@ class Bar:
         ap = sub("What it may touch")
         for label, key in (("Web browsers only", a.BROWSERS), ("Any app", "")): choice(ap, label, c["apps"] == key, lambda k=key: a.change("apps", k))
         ap.addSeparator(); ap.addAction("Choose...", lambda: self.edit("apps", f"Programs it may touch, for example: {plat.APPS_EG}")); choice(m, "Wait 3 seconds before Send, Buy or Delete", c["countdown"], lambda: a.change("countdown", not c["countdown"]))
-        m.addAction("My standing instructions...", lambda: self.edit("instructions", "What should it always know or do?", True)); m.addAction("Key that shows and hides me...", lambda: self.edit("key", "A key with Ctrl, Alt or Win (Control, Option or Command on a Mac), for example ctrl+alt+space. Used from the next start.")); m.addAction("Forget what it remembered", a.forget); m.addSeparator(); m.addAction("Start over", a.restart); m.addAction("Quit", a.quit)
+        m.addAction("My standing instructions...", lambda: self.edit("instructions", "What should it always know or do?", True)); m.addAction("Key that shows and hides me...", lambda: self.edit("key", "A key with Ctrl, Alt or Win (Control, Option or Command on a Mac), for example ctrl+alt+space. Used from the next start.")); m.addAction("Forget what it remembered", a.forget)
+        ls = sub("Listening")  # the wake word, the quiet time, the ear at login
+        ls.addAction("Wake name...", lambda: self.edit("names", "Names it wakes to, split by commas. Hekaton is the default. A short or common name (Claude, ChatGPT, computer) wakes it more often when a TV or a podcast says it."))
+        ls.addAction("Test the wake word (30 s)", a.wake_test); ls.addSeparator(); hq = ls.addMenu("Hide after quiet"); hq.setStyleSheet(MENU)
+        for label, mins in (("5 minutes", 5), ("15 minutes", 15), ("1 hour", 60), ("Never", 0)): choice(hq, label, float(c.get("quiet_minutes", 5) or 0) == mins, lambda v=mins: a.change("quiet_minutes", v))
+        ls.addSeparator(); on = a.at_login(); choice(ls, "Start at login, asleep", on, lambda: a.login(not on))
+        m.addSeparator(); m.addAction("Start over", a.restart); m.addAction("Stop listening", a.stop_listening) if a.EAR.is_file() else m.addAction("Quit", a.quit)
         self.busy = True; b = self.touch.b["gear"]; p = b.mapToGlobal(QPoint(0, 0)); m.exec(QPoint(p.x(), p.y() - m.sizeHint().height() - 8)); self.busy = False
 
     def edit(self, key, text, long=False):

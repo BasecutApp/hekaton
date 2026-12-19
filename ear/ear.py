@@ -27,6 +27,8 @@ import collections
 import json
 import os
 import queue
+import secrets
+import socket
 import subprocess
 import sys
 import threading
@@ -41,7 +43,8 @@ os.environ.setdefault("CT2_USE_MKL", "0")  # Intel's maths library keeps a 1 GB 
 os.environ.setdefault("KMP_BLOCKTIME", "0")  # the reader's threads sleep after a read instead of spinning (0.8 s of CPU)
 import numpy as np  # noqa: E402
 
-from wake import HINT, KEY, LOOK_HINT, after_end, after_name, alone, chord, dismissed, echoed, find, is_stop, may_dismiss, once, rest, wake  # noqa: E402
+import wake as rules  # noqa: E402  the names in use and their hints live here (a setting)
+from wake import DOOR, KEY, after_end, after_name, alone, chord, dismissed, echoed, find, is_stop, knock, may_dismiss, once, rest, wake, words  # noqa: E402
 
 RATE = 16000
 CHUNK = RATE // 10  # 100 ms
@@ -206,7 +209,7 @@ class Reader:
             self.load("base", "cpu", "int8")
 
     def __call__(self, audio, hint=False, most=None, whole=False):
-        prompt = (HINT if hint is True else hint) or None
+        prompt = (rules.HINT if hint is True else hint) or None
         if most and not whole and len(audio) <= SHORT:
             return self.short(audio, prompt, most)
         for _ in range(2):
@@ -460,6 +463,12 @@ class Mic:
         self.name, self.out, self.stream = name, out, None
 
     def open(self):
+        try:
+            self._open()
+        except Exception as e:  # no microphone: Talk's key still opens Talk
+            log(f"no microphone ({str(e)[:80]})")
+
+    def _open(self):
         import sounddevice as sd
         rate = int(sd.query_devices(self.name or None, "input")["default_samplerate"])
         grid = np.arange(CHUNK) * rate / RATE
@@ -512,6 +521,74 @@ def talk_key():
     except (OSError, ValueError, AttributeError):
         saved = None
     return chord(saved) or chord(KEY)
+
+
+def talk_names():
+    """The names it wakes to: Talk's saved setting ("names"), else Hekaton."""
+    try:
+        return json.loads((DATA / "hekaton-talk" / "settings.json").read_text(encoding="utf-8")).get("names")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+class Door:
+    """One ear at a time. A port on this computer only, written with a key to ear.json, so a second
+    start reaches this ear: Talk opened by hand asks it to open Talk ("open"), Talk's Stop listening
+    ends it ("stop"). Waiting for a knock costs nothing."""
+
+    def __init__(self, chunks, home=None):
+        self.chunks, self.file, self.key = chunks, Path(home or HOME) / DOOR, secrets.token_hex(16)
+        self.s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.s.bind(("127.0.0.1", 0))
+        self.s.listen(4)
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        self.file.write_text(json.dumps({"port": self.s.getsockname()[1], "key": self.key, "pid": os.getpid()}),
+                             encoding="utf-8")
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            try:
+                c, _ = self.s.accept()
+            except OSError:
+                return
+            with c:
+                try:
+                    c.settimeout(2)
+                    q = json.loads(c.makefile("rb").readline() or b"{}")
+                    if q.get("key") != self.key:
+                        continue
+                    if q.get("open"):
+                        self.chunks.put("key")
+                    elif q.get("stop"):
+                        self.chunks.put("stop listening")
+                    c.sendall(b"ok\n")
+                except (OSError, ValueError, AttributeError):
+                    pass
+
+    def close(self):
+        try:
+            if json.loads(self.file.read_text(encoding="utf-8")).get("pid") == os.getpid():
+                self.file.unlink()
+        except (OSError, ValueError, AttributeError):
+            pass
+        self.s.close()
+
+
+class Dry:
+    """The wake test's stand-in for the daemon: nothing is sent."""
+
+    def send(self, event, text=""):
+        return "not sent (wake test)"
+
+
+CALLS = {"hey", "hay", "hei", "hi", "hello", "hiya", "yo"}
+
+
+def could_wake(heard):
+    """Does a read look like a try at waking it ("hey", or a name)? Only then does the log keep its
+    words, so the log is no record of what is said near the computer."""
+    return any(w in CALLS for t in heard.split() for w in words(t)) or after_name(heard) is not None
 
 
 class Key:
@@ -587,13 +664,18 @@ class Ear:
     def __init__(self, a, daemon, chunks, sieve, mic):
         self.a, self.daemon, self.chunks, self.sieve, self.mic = a, daemon, chunks, sieve, mic
         self.sound = not a.wav and not a.no_sound
-        self.talk, self.talk_python = talk_script(a.talk) or (None, None)
+        self.dry = bool(getattr(a, "test", None))  # the wake test: every look is shown, nothing opens or is sent
+        self.words = self.dry  # the log keeps the words of every look only then
+        self.talk, self.talk_python = (Path("talk.py"), None) if self.dry else (talk_script(a.talk) or (None, None))
+        rules.use(getattr(a, "names", None) or (talk_names() if not a.wav else None))
         self.quick = Child("quick", 2)
         self.big = Child(a.reader, 8)
         self.awake, self.talking_to_talk, self.spoke, self.key = False, None, time.time(), None
         self.sounded = 0.0  # when sound last came
-        if self.talk and not a.wav:
+        if self.talk and not a.wav and not self.dry:
             self.key = Key(lambda: chunks.put("key"))
+        if rules.NAMES != rules.DEFAULT_NAMES:
+            log(f"wakes to: {', '.join(rules.NAMES)}")
         if a.awake and not self.talk:
             self.wake_up()
         else:
@@ -621,6 +703,9 @@ class Ear:
 
     def open_talk(self, first):
         """Talk takes over: it gets the microphone, the key and the first request."""
+        if self.dry:
+            log(f'would open Talk with: "{first}"' if first else "would open Talk")
+            return
         if self.talking_to_talk is not None:
             return
         if self.mic:
@@ -633,10 +718,12 @@ class Ear:
         self.talking_to_talk = p
         chime("wake", self.sound)
         log("Talk is open" + (f" with: {first}" if first else ""))
-        threading.Thread(target=lambda: (p.wait(), self.chunks.put("talk closed")), daemon=True).start()
+        threading.Thread(target=lambda: self.chunks.put(f"talk closed {p.wait()}"), daemon=True).start()
 
     def talk_closed(self):
         self.talking_to_talk = None
+        if not getattr(self.a, "names", None):
+            rules.use(talk_names())  # changed in Talk's menu, maybe
         if self.mic:
             self.mic.open()
         if self.key:
@@ -646,6 +733,8 @@ class Ear:
 
     def hear(self, reader, audio, **k):
         """What a reader makes of the sound; nothing when its process failed (it starts again next time)."""
+        if k.get("hint") is True:  # the names in use: the reader's own process knows only Hekaton
+            k["hint"] = rules.HINT
         try:
             return once(reader(audio, **k))
         except Exception as e:
@@ -659,6 +748,22 @@ class Ear:
                 self.quick.close()
             return rest(self.hear(self.big, audio))
         return rest(self.hear(self.quick, audio))
+
+    def gate(self, room, n, need, kind):
+        """Look only at a voice (0.4 s of it) clearly louder than the sound before it. A voice that is
+        not, at a sentence's start or nearly loud enough later on, goes in the log with the numbers."""
+        spoke, louder = room.spoke(n), room.louder(n)
+        if spoke >= 4 and louder >= need:
+            return True
+        if spoke >= 4 and (kind == "first" or louder >= 0.7 * need):
+            log(f"no look ({kind}): a voice {louder:.1f}x as loud as the sound before it (needs {need:g}x)")
+        return False
+
+    def saw(self, kind, heard, verdict):
+        """One line for each look: the time, what it read and what came of it. The words only when they
+        could be a try at waking it, or in the wake test."""
+        shown = f'"{heard}"' if self.words or could_wake(heard) else f"{len(heard.split())} words"
+        log(f"look ({kind}): {shown} -> {verdict}")
 
     # --- the loop
 
@@ -677,10 +782,13 @@ class Ear:
             if isinstance(c, tuple):  # how loud the quiet was that the sieve dropped
                 room.skipped(c[1])
                 continue
-            if isinstance(c, str):  # "key" or "talk closed"
+            if isinstance(c, str):  # "key", "talk closed <its exit code>" or "stop listening"
+                if c in ("stop listening", "talk closed 3"):  # Stop listening in Talk's menu
+                    log("asked to stop listening: the ear ends. Opening Talk starts it again.")
+                    return
                 if c == "key" and self.talk:
                     self.open_talk("")
-                elif c == "talk closed":
+                elif c.startswith("talk closed"):
                     self.talk_closed()
                 keep, talking = [], False
                 continue
@@ -711,7 +819,7 @@ class Ear:
                 keep = [audio]
             ended = quiet >= pause or len(audio) > 25 * RATE
             if not self.awake:
-                woke, heard = False, ""
+                woke, heard, kind, stopped = False, "", "", False
                 if not self.quick.running() and room.spoke(min(len(audio), LOOK)) >= 4 and \
                         room.louder(min(len(audio), LOOK)) >= HEAD_GATE:
                     self.quick.start()  # a voice that a look will read: the reader starts while it is said
@@ -721,19 +829,22 @@ class Ear:
                     # it is louder than the sound before it: after quiet, always; over a TV, a voice
                     # nearer the microphone than the TV
                     looked, fresh, wake_at = len(audio), False, 0
-                    if room.spoke(min(len(audio), LOOK)) >= 4 and room.louder(min(len(audio), LOOK)) >= HEAD_GATE:
-                        heard = self.hear(self.quick, audio[:LOOK], hint=LOOK_HINT, most=24)
+                    if self.gate(room, min(len(audio), LOOK), HEAD_GATE, "first"):
+                        heard, kind = self.hear(self.quick, audio[:LOOK], hint=rules.LOOK_HINT, most=24), "first"
                         woke, after = wake(heard)
+                        if not woke:  # over game sound the sentence began before the person did ("Okay, go. Hey Hekaton")
+                            woke, after = find(heard)
                         if not woke and alone(heard):
                             woke, after = True, ""
                         if not woke and is_stop(heard) and quiet >= 0.5:
+                            stopped = True
                             log(f"stop -> {self.daemon.send('done', 'stop')}")
                 elif not opening and fresh and looked and len(audio) - looked >= HOP:
                     # sound that goes on and on (a TV, a game, a talk): look again at its last seconds,
                     # so a name said in the middle of it is heard too, again only when louder
                     looked, fresh, wake_at = len(audio), False, max(0, len(audio) - LOOK)
-                    if room.spoke(LOOK) >= 4 and room.louder(LOOK) >= GATE:
-                        heard = self.hear(self.quick, audio[wake_at:], hint=LOOK_HINT, most=24)
+                    if self.gate(room, LOOK, GATE, "later"):
+                        heard, kind = self.hear(self.quick, audio[wake_at:], hint=rules.LOOK_HINT, most=24), "later"
                         woke, after = find(heard)
                         if not woke and alone(heard):
                             woke, after = True, ""
@@ -743,10 +854,13 @@ class Ear:
                     if after_name(again) is None:  # the short read lost it: once more, padded to 30 s
                         again = self.hear(self.quick, part, hint=True, most=24, whole=True)
                     if after_name(again) is None or echoed(heard):
-                        log(f"not its name after all: {heard} / {again}")
+                        self.saw(kind, heard, "the reader wrote its hint back, not what was said" if echoed(heard)
+                                 else f'not its name after all (read again: "{again}")')
                         woke = False
+                elif kind:
+                    self.saw(kind, heard, "stop: Hekaton pauses" if stopped else "no name")
                 if woke:
-                    log(f"heard its name: {heard}")
+                    log(f'heard its name ({kind} look): "{heard}"')
                     skip = len(heard.split()) - len(after.split())  # words up to and with the name
                     if self.talk:
                         opening = True  # Talk opens when the sentence ends, with the rest of it
@@ -757,6 +871,8 @@ class Ear:
                 if opening and (ended or len(audio) - wake_at > OPEN_BY or room.louder(int(pause * RATE)) < GONE):
                     said = self.hear(self.quick, audio[wake_at:], hint=True)
                     got, first = (wake if wake_at == 0 else find)(said)
+                    if not got and wake_at == 0:
+                        got, first = find(said)
                     if not got:  # "hey" or the name read differently this time
                         first = after_name(said)
                         if first is None:  # after a word that ends like the name, or as many words as before
@@ -820,6 +936,10 @@ def main():
                    "auto finds it beside the ear, off never opens it")
     p.add_argument("--no-sound", action="store_true", help="no chimes")
     p.add_argument("--at-login", choices=["on", "off"], help="start the ear at each login, or stop that, then exit")
+    p.add_argument("--open", action="store_true", help="open Talk at once (how Talk, opened by hand, starts the ear)")
+    p.add_argument("--names", help='names it wakes to, for example "Hekaton, Claude" (else Talk\'s setting)')
+    p.add_argument("--test", type=float, metavar="SECONDS", help="the wake test: listen this long and print each look, "
+                   "what it read and whether it would wake. Opens nothing, sends nothing, keeps nothing")
     a = p.parse_args()
     if a.at_login:
         print(at_login(a.at_login == "on"))
@@ -827,9 +947,15 @@ def main():
     if sys.stdout is None:  # started at login without a console
         HOME.mkdir(parents=True, exist_ok=True)
         sys.stdout = sys.stderr = open(HOME / "ear.log", "w", encoding="utf-8", buffering=1)
-    if not a.wav and login_wanted(a.state):
+    if a.test:
+        a.no_sound, a.talk = True, "off"
+    live = not a.wav and not a.test
+    if live and knock(HOME, "open" if a.open else "ping"):
+        log("an ear is already listening" + (": it opens Talk" if a.open else ", so this one ends"))
+        return
+    if live and login_wanted(a.state):
         log(at_login(True))
-    daemon = Daemon(a.port, a.state)
+    daemon = Dry() if a.test else Daemon(a.port, a.state)
     chunks = queue.Queue()
     sieve = Sieve(chunks)
     mic = None
@@ -837,8 +963,16 @@ def main():
         threading.Thread(target=recording, args=(a.wav, sieve), daemon=True).start()
     else:
         mic = Mic(a.mic, sieve)
-        mic.open()
+        if not a.open:  # with --open Talk takes the microphone first
+            mic.open()
     ear = Ear(a, daemon, chunks, sieve, mic)
+    door = Door(chunks) if live else None
+    if a.open:
+        chunks.put("key")
+    if a.test:
+        t = threading.Timer(a.test, chunks.put, args=(None,))
+        t.daemon = True
+        t.start()
 
     def hello():
         while True:
@@ -846,8 +980,9 @@ def main():
             if ear.awake:
                 daemon.send("ready")
 
-    threading.Thread(target=hello, daemon=True).start()
-    log("listening. Ctrl+C here stops the ear.")
+    if not a.test:
+        threading.Thread(target=hello, daemon=True).start()
+    log(f"wake test: {a.test:g} s" if a.test else "listening. Ctrl+C here stops the ear.")
     try:
         while True:
             try:
@@ -863,6 +998,10 @@ def main():
     finally:
         ear.close()
         daemon.send("bye")
+        if door:
+            door.close()
+        if a.test:
+            log("wake test over")
 
 
 if __name__ == "__main__":

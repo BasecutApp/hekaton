@@ -3,8 +3,14 @@
 While asleep the ear only looks for its name: a small speech reader on the processor reads a few
 seconds at a time and keeps nothing. What is said while it sleeps is never sent
 anywhere, except a lone "stop", which always pauses Hekaton.
+
+The names it wakes to are a setting ("names" in Talk's settings): Hekaton by default, with the ways
+it is said and read back ("Hackathon"), and any other name as written ("Claude", "ChatGPT").
 """
+import json
 import re
+import socket
+from pathlib import Path
 
 # Said as "Hekaton", "Hackathon", "heck a ton"; read back as "Hikitan", "Heckoton", "Hikatan"...
 NAME = re.compile(r"h?[aei]y?(?:ck|k|c|kk)[aeiou]?r?t+h?[aeiou]+n+e?")
@@ -20,12 +26,47 @@ TAIL = {"for", "now", "a", "bit", "while", "minute", "second", "please", "thanks
         "okay", "ok", "so", "just", "right", "away"}  # what may follow "go away": "for now", "for a bit, thanks"
 LEAD = re.compile(r"^\s*[\w'-]+(?:\s+[\w'-]+)?\s*[,.!?]+\s*(.+)$")
 STOP = {"stop", "stop stop", "stop now", "stop it", "stop that", "pause"}
-HINT = "Names: Hekaton, Hekaton Talk."  # leads the reader to write the name one way; "Hey Hekaton." made it skip the name when said
+HINT = "Names: Hekaton, Hekaton Talk."  # for other names see use(); leads the reader to write the name one way; "Hey Hekaton." made it skip the name when said
 # The sleeping ear's looks: with these words before it, the small reader wrote "hey Hekaton" whole for
 # 216 of 240 test wakes over noise, music and talk, against 157 with HINT. It also writes it into a game
 # shout or a talk now and then (5 of 360 windows), so a second read with HINT must hear the name too.
 LOOK_HINT = "Hekaton is an app. Hey Hekaton, open it."
-ECHO = re.compile(r"\bopen it\b|\bis an app\b", re.I)
+ECHO = re.compile(r"\bopen it\b|\bis an app\b|\bare apps\b", re.I)
+DEFAULT_NAMES = ["Hekaton"]
+NAMES, OTHER = list(DEFAULT_NAMES), []  # the names it wakes to; the ones besides Hekaton as letters only ("chatgpt")
+
+
+def letters_of(text):
+    return re.sub(r"[^a-z]", "", str(text).lower())
+
+
+def hints(names):
+    """The reader's hints for these names: HINT for the second read, LOOK_HINT for the looks.
+    For Hekaton alone they are the two above, which the bench tuned."""
+    first, talk = names[0], ["Hekaton Talk"] if "Hekaton" in names else []
+    look = (f"{first} is an app. " if len(names) == 1 else f"{' and '.join(names)} are apps. ") + f"Hey {first}, open it."
+    return f"Names: {', '.join(names + talk)}.", look
+
+
+def use(names):
+    """Wake to these names: a list, or one text with commas ("Hekaton, Claude"). Hekaton is heard
+    with its sound-alikes ("Hackathon" is Hekaton); any other name must be read as written, or one
+    letter off when it is 6 letters or longer. Nothing given: Hekaton. Returns the names in use."""
+    global NAMES, OTHER, HINT, LOOK_HINT
+    if isinstance(names, str):
+        names = names.split(",")
+    got = []
+    for n in names or []:
+        n = " ".join(str(n).split())
+        if not letters_of(n):
+            continue
+        n = "Hekaton" if _hekaton(letters_of(n)) else n
+        if n.lower() not in (g.lower() for g in got):
+            got.append(n)
+    NAMES = got or list(DEFAULT_NAMES)
+    OTHER = [letters_of(n) for n in NAMES if n != "Hekaton"]
+    HINT, LOOK_HINT = hints(NAMES)
+    return NAMES
 
 
 def echoed(text):
@@ -48,10 +89,28 @@ def once(text):
     return "".join(out).strip()
 
 
-def is_name(tokens):
-    s = "".join(t.replace("'", "") for t in tokens)
+def _hekaton(s):
     # "Acton" and "Akton" are names of their own: without the h, a vowel must follow the k sound
     return bool(NAME.fullmatch(s)) and (s[0] == "h" or bool(re.match(r"[aei]y?(?:ck|k|c|kk)[aeiou]", s)))
+
+
+def _one_off(a, b):
+    """One letter added, left out or changed."""
+    if abs(len(a) - len(b)) > 1:
+        return False
+    i = 0
+    while i < min(len(a), len(b)) and a[i] == b[i]:
+        i += 1
+    return a[i + 1:] == b[i + 1:] or a[i:] == b[i + 1:] or a[i + 1:] == b[i:]
+
+
+def is_name(tokens):
+    s = "".join(t.replace("'", "") for t in tokens)
+    if not s:
+        return False
+    if "Hekaton" in NAMES and _hekaton(s):
+        return True
+    return any(s == o or (len(o) >= 6 and _one_off(s, o)) for o in OTHER)
 
 
 def wake(text):
@@ -212,3 +271,24 @@ def chord(text):
         return None
     name = "+".join(p.capitalize() if len(p) > 1 else p.upper() for p in parts)
     return mods, key, name
+
+
+# How Talk, or the ear started a second time, reaches the ear that already runs: a port on this
+# computer only, with a key, in ear.json in the ear's folder. "open" opens Talk as its key does,
+# "stop" ends the ear (Stop listening in Talk's menu), "ping" only asks if one is there.
+DOOR = "ear.json"
+
+
+def knock(home, what="ping"):
+    """True when an ear runs and did `what`."""
+    try:
+        d = json.loads((Path(home) / DOOR).read_text(encoding="utf-8"))
+        with socket.create_connection(("127.0.0.1", int(d["port"])), timeout=1) as c:
+            c.settimeout(3)
+            c.sendall(json.dumps({"key": d["key"], what: True}).encode() + b"\n")
+            return c.makefile("rb").readline().strip() == b"ok"
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+use(DEFAULT_NAMES)

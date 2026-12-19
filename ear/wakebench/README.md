@@ -42,6 +42,11 @@ skip. `hint_exp.py` reads the same 600 windows with six reader hints. `realtime.
 the speed they were spoken, with the ear's real reader processes, and times the end of each sentence
 to the moment the ear hands Talk the words.
 
+`WAKE_NAMES="Claude"` before `sim.py` tries another wake name on recordings built with it (the
+positive lines say that name instead of Hekaton). `../test_asleep.py D:\wakebench` plays the first
+10 lines of P_game_10 in real time to the ear in its wake-test mode and to Talk's old in-process
+sleep, and passes when the ear wakes for at least 6 and twice as many.
+
 ## Results (December 2026)
 
 | Measure | Before | Now |
