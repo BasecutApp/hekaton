@@ -204,6 +204,8 @@ class Bar:
         ls.addAction("Wake name...", lambda: self.edit("names", "Names it wakes to, split by commas. Hekaton is the default. A short or common name (Claude, ChatGPT, computer) wakes it more often when a TV or a podcast says it."))
         ls.addAction("Test the wake word (30 s)", a.wake_test); ls.addSeparator(); hq = ls.addMenu("Hide after quiet"); hq.setStyleSheet(MENU)
         for label, mins in (("5 minutes", 5), ("15 minutes", 15), ("1 hour", 60), ("Never", 0)): choice(hq, label, float(c.get("quiet_minutes", 5) or 0) == mins, lambda v=mins: a.change("quiet_minutes", v))
+        nf = ls.addMenu("Its name first after"); nf.setStyleSheet(MENU)  # quiet after its last turn; then "Hekaton, ..." (also while another program records)
+        for label, secs in (("15 seconds", 15), ("30 seconds", 30), ("1 minute", 60), ("Never", 0)): choice(nf, label, float(c.get("follow_up", 30) or 0) == secs, lambda v=secs: a.change("follow_up", v))
         ls.addSeparator(); on = a.at_login(); choice(ls, "Start at login, asleep", on, lambda: a.login(not on))
         m.addSeparator(); m.addAction("Start over", a.restart); m.addAction("Stop listening", a.stop_listening) if a.EAR.is_file() else m.addAction("Quit", a.quit)
         self.busy = True; b = self.touch.b["gear"]; p = b.mapToGlobal(QPoint(0, 0)); m.exec(QPoint(p.x(), p.y() - m.sizeHint().height() - 8)); self.busy = False

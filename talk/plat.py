@@ -63,6 +63,7 @@ if IS_WIN:
     def scale(): return U.GetDpiForSystem() / 96
     def cursor(): p = w.POINT(); U.GetCursorPos(ctypes.byref(p)); return p.x, p.y
     def mouse_down(): return bool(U.GetAsyncKeyState(1) & 0x8000)
+    def stop_key_down(): return any(U.GetAsyncKeyState(k) & 0x8000 for k in (0x1B, 0x13))  # Esc or Pause: every stop key Hekaton offers
     def foreground(): return U.GetForegroundWindow() or 0
     def own(widget): return int(widget.winId())
     def focused(widget): return U.GetForegroundWindow() == int(widget.winId())
@@ -159,6 +160,54 @@ if IS_WIN:
             except OSError: return None
         return level
 
+    def mic_users():
+        """Which other programs take sound from a microphone right now (dictation, a call, a game's voice chat): a function that
+        returns their program paths, or None. From Windows' own list of recording sessions, the one behind its microphone icon;
+        about a millisecond. This process is left out."""
+        import ctypes, uuid
+        from ctypes import POINTER, WINFUNCTYPE, HRESULT, byref, c_int, c_uint, c_ulong, c_void_p, wintypes
+        class GUID(ctypes.Structure): _fields_ = [("b", ctypes.c_ubyte * 16)]
+        def guid(t): g = GUID(); ctypes.memmove(byref(g), uuid.UUID(t).bytes_le, 16); return g
+        def call(obj, i, types, *args): return WINFUNCTYPE(HRESULT, c_void_p, *types)(ctypes.cast(obj, POINTER(POINTER(c_void_p)))[0][i])(obj, *args)
+        def free(obj): obj and WINFUNCTYPE(c_ulong, c_void_p)(ctypes.cast(obj, POINTER(POINTER(c_void_p)))[0][2])(obj)
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True); k32.OpenProcess.restype = wintypes.HANDLE
+        k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, POINTER(wintypes.DWORD)]
+        def path(pid):
+            h = k32.OpenProcess(0x1000, False, pid)  # read its name only
+            if not h: return f"pid {pid}"
+            try: b, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024); return b.value if k32.QueryFullProcessImageNameW(h, 0, b, byref(n)) else f"pid {pid}"
+            finally: k32.CloseHandle(h)
+        ole, me = ctypes.OleDLL("ole32"), os.getpid()
+        def users():
+            try: ole.CoInitializeEx(None, 0)
+            except OSError: pass
+            en, col, found = c_void_p(), c_void_p(), []
+            try:
+                ole.CoCreateInstance(byref(guid("BCDE0395-E52F-467C-8E3D-C4579291692E")), None, 23, byref(guid("A95664D2-9614-4F35-A746-DE8DB63617E6")), byref(en))
+                call(en, 3, (c_int, c_uint, POINTER(c_void_p)), 1, 1, byref(col))  # every working microphone
+                n = c_uint(); call(col, 3, (POINTER(c_uint),), byref(n))
+                for i in range(n.value):
+                    dev, man, lst = c_void_p(), c_void_p(), c_void_p()
+                    try:
+                        call(col, 4, (c_uint, POINTER(c_void_p)), i, byref(dev))
+                        call(dev, 3, (c_void_p, c_uint, c_void_p, POINTER(c_void_p)), byref(guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F")), 23, None, byref(man))  # its sessions
+                        call(man, 5, (POINTER(c_void_p),), byref(lst)); m = c_int(); call(lst, 3, (POINTER(c_int),), byref(m))
+                        for j in range(m.value):
+                            ses, ses2 = c_void_p(), c_void_p()
+                            try:
+                                call(lst, 4, (c_int, POINTER(c_void_p)), j, byref(ses)); st = c_int(); call(ses, 3, (POINTER(c_int),), byref(st))
+                                if st.value != 1: continue  # only a session that records now
+                                call(ses, 0, (c_void_p, POINTER(c_void_p)), byref(guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D")), byref(ses2)); pid = c_ulong(); call(ses2, 14, (POINTER(c_ulong),), byref(pid))
+                                if pid.value not in (0, me): found.append(path(pid.value))
+                            except OSError: continue
+                            finally: free(ses2.value); free(ses.value)
+                    except OSError: continue
+                    finally: free(lst.value); free(man.value); free(dev.value)
+            except OSError: return None
+            finally: free(col.value); free(en.value)
+            return found
+        return users
+
     def ear_at_login():
         """Hekaton's ear starts at each login: its Run entry."""
         import winreg
@@ -189,6 +238,7 @@ else:
         except Exception: pass
     def scale(): return 1.0  # Qt reports points, and Hekaton's numbers are points too
     def cursor(): import Quartz; p = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None)); return round(p.x), round(p.y)
+    def stop_key_down(): return False  # the Mac's Hekaton has its hold: nothing to watch
     def mouse_down(): import Quartz; return bool(Quartz.CGEventSourceButtonState(Quartz.kCGEventSourceStateCombinedSessionState, Quartz.kCGMouseButtonLeft))
     def _all():
         import Quartz; return Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID) or []  # front to back
@@ -301,6 +351,7 @@ else:
         for s in (signal.SIGTERM, signal.SIGHUP): signal.signal(s, lambda *_: (reap(), os._exit(0)))
     def trim_memory(): pass  # a Mac gives back idle pages by itself (compressed memory); there is no call to ask for it
     def speaker_meter(): return None  # no meter without another library: on a Mac only a voice clearly louder than the room holds the hands
+    def mic_users(): return None  # not known on a Mac without another library: there only the follow-up time asks for the name
     def ear_at_login(): return (Path.home() / "Library/LaunchAgents/com.basecut.hekaton-ear.plist").exists()  # Hekaton's ear starts at each login: its LaunchAgent
     def browser():
         """The person's own default browser: its app name."""

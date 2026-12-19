@@ -23,7 +23,7 @@ from crew import Crew
 RATE, HOME, HEKATON, QUIET = 16000, plat.HOME, brains.HEKATON, brains.QUIET
 BROWSERS = plat.BROWSERS  # Windows names programs by their file, a Mac by the name of the app
 REST = 600  # seconds with nothing asked: the model's session ends, and the first words after it start a new one
-CFG = {"brain": "sonnet", "pace": "normal", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "wake": True, "key": "ctrl+alt+space", "names": "Hekaton", "quiet_minutes": 5}
+CFG = {"brain": "sonnet", "pace": "normal", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "wake": True, "key": "ctrl+alt+space", "names": "Hekaton", "quiet_minutes": 5, "follow_up": 30}
 SHOW = re.compile(r"\b(show me|where (do|can|would|should) i|how (do|can|would|should) i|walk me through|guide me|point (me|out)|i need help (on|with|finding)|help me find)\b", re.I)  # the person wants to be shown, not to have it done
 TERMS = re.compile(r"\W*(?:(?:and|so|now|then|okay|ok)\W+)*(?:the (?:second|moment|minute|instant)|as soon as|when|whenever|once|if|every time|each time)\b", re.I)  # an order with a condition: only the whole of it is safe to act on
 CLOSING = re.compile(r"\b(save|send|submit|post|book|order|delete|close) (it|that|this|them)\b.{0,24}$|\b(that's it|that is it|that's all|go ahead|thank you|thanks)$", re.I)
@@ -35,6 +35,33 @@ COMMENT = {"nice", "cool", "good", "great", "awesome", "perfect", "wow", "yes", 
 ADD = {"and", "also", "plus", "then"}  # an addition to the request it works on: it goes to the model and stops nothing
 DO = {"open", "close", "click", "press", "scroll", "go", "play", "type", "search", "find", "show", "end", "save", "select", "pick", "use", "start", "next", "back", "refresh", "reload", "mute", "skip", "zoom", "copy", "paste", "send"}
 HOLD_MS = 1200  # one hold on Hekaton's hands; Talk says it again every half second while the person talks
+
+
+def addressed(text):
+    """Said to Talk: its name first ("hey Hekaton, ...", "Hekaton, ...", fillers aside), not somewhere later in a sentence."""
+    if wake.wake(text)[0] or wake.alone(text): return True
+    w = [x for t in text.split() for x in wake.words(t)]
+    while w and w[0] in FILLERS: w = w[1:]
+    return any(wake.is_name(w[:k]) for k in (1, 2, 3))
+
+
+def unnamed(text):
+    """`text` without its name in front ("hey Hekaton, go on" -> "go on")."""
+    woke, after = wake.wake(text)
+    if woke: return after
+    w = text.split(); low = [" ".join(wake.words(t)) for t in w]; i = 0
+    while i < len(w) and low[i] in FILLERS: i += 1
+    for k in (3, 2, 1):
+        if i + k <= len(w) and wake.is_name([x for t in low[i:i + k] for x in t.split()]): return " ".join(w[i + k:]).lstrip(" ,.!?;:-")
+    return text
+
+
+def ours(path):
+    """A program that is part of Talk itself: its Python (the ear runs on it too) or Hekaton; or a mixer that holds the
+    microphone all day."""
+    p = os.path.normcase(str(path)); name = os.path.basename(p)
+    mine = {os.path.normcase(str(Path(x).with_name(n))) for x in (sys.executable, getattr(sys, "_base_executable", sys.executable)) for n in ("python.exe", "pythonw.exe", "python", "python3")}
+    return p in mine or name in ("hekaton.exe", "hekatond.exe") or any(k in p for k in ("wavelink", "voicemeeter", "nvidia broadcast", "krisp", "steelseries sonar"))
 
 
 def interrupting(words):
@@ -262,21 +289,25 @@ def listen(a, app, show, hear):
     threading.Thread(target=source, daemon=True).start()
     keep, talking, quiet, sent, prev, floor, last, breath, head, turned = [], False, 0.0, 0, [], 0.004, 0.0, None, "", None; looked = False
     onset = Onset(getattr(app, "meter", None) or (None if a.wav or a.scene else plat.speaker_meter()), lambda: not app.asleep and not app.muted)
+    gated = False  # this stretch of speech counts only if it opens with the name (needs_name)
     while True:
         got = [q.get()]
         while not q.empty(): got.append(q.get())
+        need = app.needs_name()
         for c in got:
             if c is None: return
             if app.muted and not app.asleep: keep, talking = [], False; continue
             loud = float(np.sqrt(np.mean(c ** 2))) if len(c) else 0.0; app.asleep or show("loud", loud)  # the hidden bar needs no level
-            if not app.asleep: app.voice(onset(loud))  # the hands wait from the first tenth of a second of the person's voice
+            if not app.asleep: app.voice(onset(loud) and not (gated if talking else need))  # the hands wait from the first tenth of a second of the person's voice, not for words that are not for Talk
             if not talking: floor = 0.95 * floor + 0.05 * min(loud, 0.02)
             voiced = loud > max(0.008, floor * 3)
             keep.append(c); quiet = 0.0 if voiced else quiet + len(c) / RATE
             if voiced: breath = None  # also when sound arrives in a lump after a busy moment, or its words would be lost
             if not talking:
                 keep = keep[-4:]
-                if voiced: talking, sent, prev, last, breath, head, turned = True, 0, [], time.time(), None, "", None; looked = False; app.heard_at = time.time(); app.asleep or app.glance()
+                if voiced:
+                    talking, sent, prev, last, breath, head, turned = True, 0, [], time.time(), None, "", None; looked = False; gated = need and not app.asleep
+                    if not gated: app.heard_at = time.time(); app.asleep or app.glance()
         if not talking or not keep: continue
         if app.asleep:  # only its name wakes it; nothing else said goes anywhere, except a lone "stop"
             audio = np.concatenate(keep); ended = quiet >= a.pause or len(audio) > 25 * RATE
@@ -288,6 +319,14 @@ def listen(a, app, show, hear):
             if app.asleep:
                 if ended: keep, talking = [], False
                 continue
+        if gated:  # the name first, or these words are not for Talk: one look once the person pauses, or after 2.5 s
+            audio = np.concatenate(keep)
+            if not (quiet >= 0.4 or len(audio) >= 2.5 * RATE): continue
+            got = hear(audio)
+            if addressed(got): gated = False; app.heard_at = app.active_at = time.time(); app.log("look", f'"{got[:60]}" -> its name: taken'); app.glance()
+            else:
+                if app.working and wake.is_stop(got): app.brake(["stop"])  # a lone "stop" still stops
+                keep, talking = [], False; continue  # the next words after a pause get a look of their own
         live = a.mode == "live" and app.live and not app.stopped and not app.question; audio = np.concatenate(keep)
         if quiet >= 0.4 and breath is None:  # a short silence: the words so far are settled, but the person may go on
             breath = hear(audio); words = breath.split()
@@ -324,11 +363,13 @@ class App:
     def __init__(self, a, log):
         self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.asks, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, [], secrets.token_hex(16); self.asks_lock = threading.Lock()
         self.file = HOME / "settings.json"; self.planned = self.job_app = ""; self.showing = False; self.t0 = time.time(); self.gate = threading.Lock(); self.asleep, self.spotter, self.heard_at = False, None, time.time()
+        self.active_at, self.mic_users, self.mic_base, self.mic_read, self.mic_others, self.named_shown = time.time(), None, None, 0.0, set(), False
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
             if getattr(a, k) is not None: self.cfg[k] = getattr(a, k)
         wake.use(self.cfg.get("names")); self.exit_code, self.testing = 0, False
-        self.frozen = self.voice_at = self.renewed = 0.0; self.over_job = self.cut_once = False; self.can_hold, self.door, self.holds = True, None, queue.Queue(); threading.Thread(target=self.holder, daemon=True).start()
+        self.frozen = self.voice_at = self.renewed = 0.0; self.over_job = self.cut_once = False; self.voice_paused, self.mouse, self.decision, self.decided_at, self.paused_at, self.decided = False, None, None, 0.0, 0.0, threading.Event()
+        self.can_hold, self.door, self.holds = True, None, queue.Queue(); threading.Thread(target=self.holder, daemon=True).start()
         app = self
         class Asked(socketserver.StreamRequestHandler):
             def handle(self):
@@ -394,6 +435,8 @@ class App:
             self.marked += 1; self.log("mark", str(q["mark"])); back = queue.Queue(); self.put("mark", (q["mark"], back))
             try: return {"empty": back.get(timeout=3)} if self.bar else {}
             except queue.Empty: return {}
+        if q.get("paused") and q.get("again") and (self.voice_paused or time.time() - self.decided_at < 3):  # the voice's own pause (no hold)
+            self.decided.wait(14); return {"again": True, "since": self.paused_at} if self.decision == "again" and not self.stopped else {}  # a freeze ends by 12 s
         if q.get("paused") and time.time() < self.turning and not self.held(): return {}  # Talk's own short pause for a correction, already lifted; a hand-back in that time still stops (hk-review 13)
         if q.get("paused") and not self.stopped: self.stop(); return {}  # the person took the mouse back or pressed the stop key: the reply being written goes too, not only the steps
         if "hands" in q: return {"told": self.crew.send(q["hands"])}
@@ -462,36 +505,74 @@ class App:
         if voiced: self.voice_at = now
         if not self.frozen:
             if voiced and not (self.stopped or self.testing or self.asleep or self.muted):
-                self.frozen = self.renewed = now; self.over_job, self.cut_once = self.working, False; self.holds.put(HOLD_MS)
+                self.frozen = self.renewed = now; self.over_job, self.cut_once = self.working, False; self.holds.put("start")
             return
         if self.stopped or now - self.voice_at >= self.settle() or now - self.frozen > 12:
-            self.holds.put(None)
+            self.holds.put("end")
             if self.over_job or self.cut_once: self.log("held", f"{now - self.frozen:.1f} s over a job, {'cut' if self.cut_once else 'it goes on'}")
             self.frozen = 0.0
-        elif now - self.renewed >= 0.5: self.renewed = now; self.holds.put(HOLD_MS)
+        elif now - self.renewed >= 0.5: self.renewed = now; self.holds.put("renew")
 
     def holder(self):
-        """Sends the holds one after another, the newest only, so the listening loop never waits for Hekaton."""
+        """Sends the holds one after another, so the listening loop never waits for Hekaton. An older Hekaton has no hold (on the
+        owner's PC, 2026-12-19, the newer one stayed blocked): its pause stands in for it (voice_pause, voice_resume)."""
         while True:
-            ms = self.holds.get()
-            while not self.holds.empty(): ms = self.holds.get()
-            self.send_hold(ms)
+            try: what = self.holds.get(timeout=0.02 if self.voice_paused else 1)
+            except queue.Empty:  # while the voice's pause is on, Hekaton cannot see its stop key: Talk watches for it
+                if self.voice_paused and not self.stopped and plat.stop_key_down(): self.log("note", "the stop key during the voice's pause: a stop"); self.stop()
+                if self.voice_paused and time.time() - self.paused_at > 13: self.voice_resume()  # the listening stopped mid-way (asleep)
+                continue
+            if what == "renew" and not self.holds.empty(): continue  # a newer word is waiting
+            if self.can_hold:
+                if self.send_hold(None if what == "end" else HOLD_MS) is not None or self.can_hold: continue
+            if what == "start": self.voice_pause()
+            elif what == "end": self.voice_resume()
+
+    def voice_pause(self):
+        """No hold: pause Hekaton as the stop key does. The running list fails before its next input; its answer says which steps ran
+        and which one it stopped before. The glow and the pointer go down until the pause is lifted."""
+        if not self.frozen or self.stopped or self.voice_paused or not self.working: return  # nothing running: nothing to hold
+        self.decision, self.voice_paused, self.paused_at = None, True, time.time(); self.decided.clear()
+        if self.door_post("pause") is None: self.hekaton("pause")
+        time.sleep(0.05); self.mouse = plat.cursor()  # where its pointer stopped
+
+    def voice_resume(self):
+        """The person settled. A correction already cut the work and lifted the pause (turn); a stop keeps it. A mouse moved during
+        the pause: the person took it back, which is a stop. Otherwise lift the pause, and the bridge sends the rest of the list again."""
+        if not self.voice_paused: return
+        moved = self.mouse and (lambda p: abs(p[0] - self.mouse[0]) + abs(p[1] - self.mouse[1]) > 8)(plat.cursor())
+        if self.cut_once or self.stopped: self.decision = "cut"
+        elif moved: self.decision = "cut"; self.log("note", "the mouse moved while the voice held the hands: a stop"); self.stop()
+        else:
+            self.decision = "again"
+            if self.door_post("resume") is None: self.hekaton("resume")
+            if self.working: self.job(True)
+        self.voice_paused, self.decided_at = False, time.time(); self.decided.set()
 
     def send_hold(self, ms):
-        """Hekaton's hold (its daemon's hold route, straight over its local port: about a millisecond, where starting hekaton.exe
-        takes tens): ms of waiting before the next input, or None to let go. An older Hekaton without it: the hands just do not wait."""
-        if self.a.hands or self.a.wav or not self.can_hold: return None
+        """Hekaton's hold: ms of waiting before the next input, or None to let go. None back when it could not be said; an older
+        Hekaton without the hold route answers 400 or 404, and then can_hold goes off for good."""
+        if not self.can_hold: return None
+        try: return self.door_post("hold", {"end": True} if ms is None else {"ms": ms}, strict=True)
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 404): return None  # a passing trouble, not a missing route
+            self.can_hold = False; self.log("note", f"this Hekaton has no hold ({e.code}): its pause holds the hands instead"); return None
+
+    def door_post(self, route, body=None, strict=False):
+        """One call to Hekaton's daemon straight over its local port (about a millisecond; starting hekaton.exe takes about 18 ms).
+        Its result, or None. In tests (a recording, fake hands) only a door the test set itself is used."""
+        if self.a.hands or self.a.wav and not self.door: return None
         for _ in (0, 1):
             self.door = self.door or plat.hekaton_door()
             if not self.door: return None
             port, token = self.door
             try:
-                body = json.dumps({"end": True} if ms is None else {"ms": ms}).encode()
-                r = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/hold", data=body, headers={"X-Hekaton-Token": token, "Content-Type": "application/json"}), timeout=1)
-                return json.loads(r.read() or b"{}").get("result")
+                r = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/{route}", data=json.dumps(body or {}).encode(), headers={"X-Hekaton-Token": token, "Content-Type": "application/json"}), timeout=1)
+                return json.loads(r.read() or b"{}").get("result") or "ok"
             except urllib.error.HTTPError as e:
-                if e.code == 401: self.door = None; continue  # the daemon started again, with a new key
-                self.can_hold = False; self.log("note", f"this Hekaton has no hold ({e.code}): its hands do not wait for the voice"); return None
+                if e.code == 401 and not self.a.wav: self.door = None; continue  # the daemon started again, with a new key
+                if strict: raise
+                return None
             except (OSError, ValueError): return None
 
     def stop(self):
@@ -505,7 +586,7 @@ class App:
         """Is Hekaton still paused, after Talk's own short pause has had time to end? Then the person stopped it."""
         for wait in (0, again):
             time.sleep(wait); r = self.hekaton("status")
-            if not (r and b"paused: true" in (r.stdout or b"")): return False
+            if not (r and b"paused: true" in (r.stdout or b"").lower()): return False  # Hekaton writes "paused: True"
         return True
     def job(self, on):
         """Tell Hekaton that a job runs, so its frame and its pointer stay up between two steps. Hekaton 0.6.0 does not know the word."""
@@ -517,10 +598,41 @@ class App:
             time.sleep(.2 if self.working or self.jobs else 1); on = self.acted and self.working and not self.stopped  # a second apart while nothing works
             if self.jobs is not None and (on and time.time() - self.jobs > 20 or self.jobs and not self.working): self.job(on)
             if not self.working: self.acted = False
-            if self.working or self.question or self.testing: self.heard_at = time.time()
+            if self.working or self.question or self.testing: self.heard_at = self.active_at = time.time()
+            need = self.needs_name()
+            if need and not self.named_shown and not self.asleep: self.log("note", "its name first now: " + ("another program records" if self.mic_others else f"{self.cfg.get('follow_up', 30):g} s since its last turn")); self.show("note", 'Say "Hekaton" first')
+            self.named_shown = need
             why = self.drowsy()
             if why: self.sleep(why)
             if self.brain and not self.working and not self.question and time.time() - self.used > REST: self.rest()
+
+    def needs_name(self):
+        """Talk takes words only with its name first ("hey Hekaton, ...", "Hekaton, ...") while another program records from the
+        microphone too (dictation into another app, a call), or once follow_up seconds (a setting, 30 by default, 0 never) have
+        passed since its last turn: the person's last request, its last step or reply, a question on the bar. It stays open and
+        ready meanwhile, so the name works at once. The owner, 2026-12-19: dictating a message into another app with Talk
+        awake, it took the dictation as speech for itself, held its hands twice and had to be stopped."""
+        if self.asleep or self.question or self.testing: return False
+        if self.elsewhere(): return True
+        if self.working: return False
+        f = float(self.cfg.get("follow_up", 30) or 0)
+        return bool(f) and time.time() - self.active_at > f
+
+    def elsewhere(self):
+        """Does another program record from a microphone now (Windows' own list, read at most once a second)? Programs already
+        recording when Talk began, and recording ever since, do not count: a mixer like Wave Link keeps the microphone open all
+        day. Talk's own Python, the ear and Hekaton do not count either."""
+        now = time.time()
+        if now - self.mic_read < 1: return bool(self.mic_others)
+        self.mic_read = now
+        if self.mic_users is None: self.mic_users = (None if self.a.wav or self.a.scene or not self.cfg.get("mic_check", True) else plat.mic_users()) or False
+        got = self.mic_users() if self.mic_users else None
+        if got is None: self.mic_others = set(); return False
+        got = {p for p in got if not ours(p)}
+        self.mic_base = got if self.mic_base is None else self.mic_base & got  # one that stops recording no longer counts as always on
+        others = got - self.mic_base
+        if others != self.mic_others: self.log("note", "another program records: " + ", ".join(sorted(Path(x).name for x in others)) if others else "no other program records now")
+        self.mic_others = others; return bool(others)
 
     def drowsy(self):
         """Why Talk should sleep now, or None. The quiet counts from the last thing that happened: words heard or typed,
@@ -550,7 +662,7 @@ class App:
         """A finished request from the voice."""
         if self.cfg.get("wake", True) and wake.dismissed(text): return self.sleep("asked")
         if self.stopped:
-            m = GO.match(text)
+            text = unnamed(text); m = GO.match(text)
             if not m: return self.show("note", 'Stopped. Say "go on" first, or type.')
             self.go(); rest = text[m.end():].strip(); text = f"I stopped you. Now go on{', and: ' + rest if rest else ' where you were.'}"
         self.tell("[finished] The whole request was: " + text)
@@ -585,7 +697,8 @@ class App:
         return "[show mode] " + text if self.showing else text
 
     def tell(self, text):
-        if not self.stopped and self.brain and not self.brain.busy: self.hekaton("resume")  # a new request: Hekaton may act again after the person used the mouse in between
+        self.active_at = time.time()
+        if not self.stopped and self.brain and not self.brain.busy and not self.voice_paused: self.hekaton("resume")  # a new request: Hekaton may act again after the person used the mouse in between
         text = self.with_notes(self.show_mode(text))
         self.used = time.time()
         if self.bar: self.bar.put("clear", 5)  # a mark made while this was still being said stays
@@ -610,7 +723,7 @@ class App:
         if getattr(self, "hear", None): self.hear.close()
         wake.trim()
     def wake_up(self):
-        self.asleep = self.muted = False; self.heard_at = time.time(); self.bar and self.bar.put("shown", True); self.log("note", "awake"); self.show("note", "Listening"); self.warm(); self.glance()
+        self.asleep = self.muted = False; self.heard_at = self.active_at = time.time(); self.bar and self.bar.put("shown", True); self.log("note", "awake"); self.show("note", "Listening"); self.warm(); self.glance()
     def spot(self, audio):
         if self.spotter is None: self.spotter = wake.Spotter()
         got = self.spotter(audio); self.asleep and wake.trim(); return got
@@ -618,7 +731,7 @@ class App:
         if not self.a.fresh: HOME.mkdir(parents=True, exist_ok=True); self.file.write_text(json.dumps(self.cfg, indent=1), encoding="utf-8")
     def change(self, key, value):
         if key == "names": value = ", ".join(wake.use(value))
-        self.cfg[key] = value; self.save(); self.restart() if key not in ("countdown", "key", "names", "quiet_minutes") else None
+        self.cfg[key] = value; self.save(); self.restart() if key not in ("countdown", "key", "names", "quiet_minutes", "follow_up") else None
     def forget(self): self.change("memory", "")
     def restart(self):
         """Start the model again with new settings. One start at a time: if one is under way, it starts over once it ends (hk-review: two models started, one leaked)."""

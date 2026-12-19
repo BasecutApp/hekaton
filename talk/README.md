@@ -19,6 +19,7 @@ A small bar rises at the bottom of the screen, with a Hekaton button on the task
 | anything | it gets ready while you talk (the model starts, it looks at the screen) and acts once you have settled: half a second of quiet at Pace fast, 0.7 s at normal, 1 s at careful. A short whole request ("open Spotify", "scroll down") goes at once |
 | anything, while it works | its hands wait from the first tenth of a second of your voice. A cough or a remark ("nice", "oh no"): they carry on about a second later. A correction or a new request: the steps it was taking are dropped and it changes course |
 | "wait", "hold on", "hold up", "hang on", "actually", "not that", "not yet", "don't", "one sec", "never mind", "scratch that", "back up", "undo", "whoa", "no" | a correction, also after "oh", "uh", "um", "okay", "so", "well" or "hey", anywhere in your first four words ("oh, actually wait") |
+| "Hekaton, ..." or "hey Hekaton, ..." (30 s after its last turn) | half a minute after your last request, its last step or its last reply, it takes words only with its name first, so talk in the room or a dictation into another app does not reach it. It stays open and ready, so the name works at once, in the same breath as the request. While another program records from the microphone (dictation, a call), it needs its name every time, and its hands do not wait for that voice. "Its name first after" in Listening changes the half minute |
 | "go away", "ignore me" | the bar hides, and Talk only listens for its name |
 | "hey Hekaton" (while hidden) | the bar comes back; say the rest in the same breath if you like: "hey Hekaton, show me where the settings are" |
 | "stop" | the mouse and keyboard stop at once, without asking the model, even while it is hidden |
@@ -30,7 +31,7 @@ A small bar rises at the bottom of the screen, with a Hekaton button on the task
 
 With several windows at work, what you say goes to all of them. "Make it Denver" changes every one.
 
-Its hands wait for a voice that is clearly louder than the room and than what your speakers play just then (Windows reads its own speaker meter for that), so a game, a TV or music does not hold them. On a Mac there is no speaker meter, and only a voice 4 times louder than the room holds them. With an older Hekaton, one without its short hold, the hands do not wait; corrections still work as before.
+Its hands wait for a voice that is clearly louder than the room and than what your speakers play just then (Windows reads its own speaker meter for that), so a game, a TV or music does not hold them. On a Mac there is no speaker meter, and only a voice 4 times louder than the room holds them. With an older Hekaton, one without its short hold, Talk pauses it instead: the glow and the pointer go down for that moment, and after a remark or a cough the rest of the list runs again from the step that stopped. A step that may have half happened (a click, a key, typing) is never sent twice; the model is told to look first. While that pause is on, Talk watches the stop key itself (Esc or Pause).
 
 Shift+Esc stops it too, and so does touching the mouse or keyboard while it works: it gives them back at once. Say "go on" to let it continue.
 
@@ -42,6 +43,7 @@ The Listening part of the menu:
 |---|---|
 | Wake name... | the names it wakes to, split by commas. Hekaton is the default and also answers to the ways it is said ("Hackathon"). A short or common name (Claude, ChatGPT, computer) wakes it more often when a TV or a podcast says it |
 | Test the wake word (30 s) | the ear listens on your microphone for 30 s and shows each look on the bar: what it read and whether it would wake. Nothing opens, nothing is sent, nothing is kept, and Talk does not act on what you say meanwhile |
+| Its name first after | 15 seconds, 30 seconds (the default), 1 minute or never: how long after its last turn it still takes words without its name |
 | Hide after quiet | 5 minutes (the default), 15 minutes, 1 hour or never. The quiet counts from the last thing that happened (your words, its words, a step it took, a question on the bar), so it never hides while it works or right after |
 | Start at login, asleep | the ear starts each time you log in, asleep, so "hey Hekaton" works with nothing open |
 
