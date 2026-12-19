@@ -77,6 +77,8 @@ pub(crate) struct Shared {
     end_ms: AtomicU64,
     /// The hold after the last step when no job runs, in ms ([`HOLD`]; tests may change it).
     hold_ms: AtomicU64,
+    /// How long a job lasts without a renewal, in ms ([`JOB_TTL`]; tests may change it).
+    ttl_ms: AtomicU64,
     /// How many times the sign went up and down (for the flicker count in tests).
     pub(crate) shows: AtomicU64,
     pub(crate) hides: AtomicU64,
@@ -117,7 +119,7 @@ impl Shared {
             self.job_ms.load(Ordering::Relaxed),
             self.end_ms.load(Ordering::Relaxed),
         );
-        if job > end && self.since_ms(&self.job_ms) <= JOB_TTL.as_millis() as u64 {
+        if job > end && self.since_ms(&self.job_ms) <= self.ttl_ms.load(Ordering::Relaxed) {
             return false;
         }
         if end > 0 && end >= last {
@@ -204,6 +206,7 @@ pub(crate) fn start(
                 job_ms: AtomicU64::new(0),
                 end_ms: AtomicU64::new(0),
                 hold_ms: AtomicU64::new(HOLD.as_millis() as u64),
+                ttl_ms: AtomicU64::new(JOB_TTL.as_millis() as u64),
                 shows: AtomicU64::new(0),
                 hides: AtomicU64::new(0),
                 showing: AtomicBool::new(false),
@@ -840,7 +843,8 @@ mod tests {
         let mut came_back = false;
         for (phase, look, hold_ms, job) in [
             ("before", SignLook::Hands, 1500u64, false),
-            ("after", SignLook::Glow, HOLD.as_millis() as u64, true),
+            // The shipped timings, not the short ones this test build compiles in.
+            ("after", SignLook::Glow, 6000, true),
         ] {
             if came_back {
                 break;
@@ -858,6 +862,7 @@ mod tests {
             )
             .expect("sign");
             shared.hold_ms.store(hold_ms, Ordering::Relaxed);
+            shared.ttl_ms.store(45_000, Ordering::Relaxed);
             let rec = clip_dir.as_ref().map(|d| {
                 let out = std::path::Path::new(d).join(format!("{phase}.mp4"));
                 std::process::Command::new("ffmpeg")
