@@ -56,6 +56,26 @@ pub(crate) struct Input {
     epoch: Instant,
     /// When the last event was posted, in ms since `epoch` (hand-back tells ours from the person's).
     last_post_ms: AtomicU64,
+    /// When the last mouse event (move, click, drag) was posted, in ms since `epoch`. Keys do not
+    /// count: hand-back must still see the person's mouse while Hekaton types.
+    last_mouse_ms: AtomicU64,
+    /// Where Hekaton last put the pointer: x in the high 32 bits, y in the low ones
+    /// ([`NOWHERE`] = never).
+    placed: AtomicU64,
+}
+
+/// [`Input::placed`] before Hekaton has moved the pointer.
+const NOWHERE: u64 = u64::MAX;
+
+fn pack(p: Point) -> u64 {
+    (u64::from(p.x as u32) << 32) | u64::from(p.y as u32)
+}
+
+fn unpack(v: u64) -> Option<Point> {
+    (v != NOWHERE).then_some(Point {
+        x: (v >> 32) as u32 as i32,
+        y: v as u32 as i32,
+    })
 }
 
 fn button_index(b: MouseButton) -> usize {
@@ -128,6 +148,8 @@ impl Input {
             events: AtomicU64::new(0),
             epoch: Instant::now(),
             last_post_ms: AtomicU64::new(0),
+            last_mouse_ms: AtomicU64::new(0),
+            placed: AtomicU64::new(NOWHERE),
         }
     }
 
@@ -144,6 +166,22 @@ impl Input {
         self.events.fetch_add(1, Ordering::Relaxed);
         let now = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
         self.last_post_ms.store(now, Ordering::Relaxed);
+    }
+
+    /// Time since this backend last posted a mouse event (start-up counts as long ago).
+    pub(crate) fn since_mouse_post(&self) -> Duration {
+        let last = self.last_mouse_ms.load(Ordering::Relaxed);
+        if last == 0 {
+            return Duration::from_secs(3600);
+        }
+        self.epoch
+            .elapsed()
+            .saturating_sub(Duration::from_millis(last))
+    }
+
+    /// Where Hekaton last put the pointer, if it ever has.
+    pub(crate) fn placed(&self) -> Option<Point> {
+        unpack(self.placed.load(Ordering::Relaxed))
     }
 
     /// Time since this backend last posted an event (start-up counts as long ago).
@@ -217,7 +255,10 @@ impl Input {
         flags: u64,
     ) -> BackendResult<()> {
         let ev = self.build_mouse_event(kind, at, button, click_state, flags)?;
+        self.placed.store(pack(at), Ordering::Relaxed);
         self.post(&ev);
+        self.last_mouse_ms
+            .store(self.last_post_ms.load(Ordering::Relaxed), Ordering::Relaxed);
         if matches!(
             kind,
             CGEventType::LeftMouseDown | CGEventType::RightMouseDown | CGEventType::OtherMouseDown

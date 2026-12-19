@@ -518,8 +518,16 @@ impl Backend for MacBackend {
         }
         if sign.hand_back && self.hand_back.get().is_none() {
             let input = Arc::clone(&self.input);
-            let probe: crate::handback::Probe =
-                Box::new(move || Some((input.mouse_idle(), input.since_post())));
+            let probe: crate::handback::Probe = Box::new(move || {
+                let now = input.cursor().ok()?;
+                Some(crate::handback::Sample {
+                    person: input.mouse_idle(),
+                    ours: input.since_mouse_post(),
+                    moved: input
+                        .placed()
+                        .is_some_and(|p| crate::handback::moved_away(p, now)),
+                })
+            });
             let hb = crate::handback::HandBack::start(probe, Arc::clone(&on_stop))
                 .map_err(|e| BackendError::Os(format!("could not start hand-back: {e}")))?;
             let _ = self.hand_back.set(hb);
