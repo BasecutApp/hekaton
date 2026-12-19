@@ -179,7 +179,8 @@ threading.Thread(target=lambda: b.put("shown", True)).start(); time.sleep(.1); q
 b.timer.stop(); b.put("state", "ready"); b.sleep(); assert not b.asleep and b.timer.isActive(), "something put just before sleeping is not stranded"
 b.timer.stop()
 # quitting ends the model and the hands at the same time, and stops a rule Hekaton still runs (footprint, 2026-12-18)
-app = new(); ran.clear(); shut = []; app.brain.close = lambda: (time.sleep(.3), shut.append("brain")); def gone(): x = threading.Thread(target=lambda: (time.sleep(.3), shut.append("hand"))); x.start(); return [x]
+app = new(); ran.clear(); shut = []; app.brain.close = lambda: (time.sleep(.3), shut.append("brain"))
+def gone(): x = threading.Thread(target=lambda: (time.sleep(.3), shut.append("hand"))); x.start(); return [x]
 app.crew.away = gone
 t0 = time.time(); app.end(); assert sorted(shut) == ["brain", "hand"] and time.time() - t0 < .55 and ran[:2] == ["pause", "resume"] and app.brain is None, (shut, time.time() - t0, ran)
 app = new(); app.brain.busy = False; ran.clear(); app.end(); assert "pause" not in ran, "an idle Talk has nothing to stop"
