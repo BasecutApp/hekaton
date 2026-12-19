@@ -63,6 +63,20 @@ impl PauseFlag {
         self.0.load(Ordering::SeqCst) >> 1
     }
 
+    /// What a refused call says. The first line stays "paused by user hotkey" (Talk and other
+    /// programs read it); a pause by a hand-back adds a line that says what happened and what lets
+    /// it go (2026-12-19: a hand-back left Hekaton paused, and the next program was told only
+    /// "user hotkey").
+    pub fn refusal(&self) -> String {
+        let base = "paused by user hotkey";
+        match self.why() {
+            Some((who, _)) if who.starts_with("taking back the mouse") => format!(
+                "{base}\nwhy: the person took back the mouse or keyboard while Hekaton acted. It stays paused until they let it go on (\"go on\" in Talk, a new request there, or `hekaton resume`): ask them, do not work round it."
+            ),
+            _ => base.to_string(),
+        }
+    }
+
     /// Who paused it and when (Unix seconds), while it is paused. A pause that said no one reads
     /// as "unknown".
     pub fn why(&self) -> Option<(String, u64)> {

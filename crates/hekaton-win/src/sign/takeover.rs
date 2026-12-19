@@ -19,6 +19,14 @@
 //! - with `hand_back = all`, a key press, except modifier keys on their own and chords with Ctrl, Alt or Win, so the talk
 //!   bar's own keys (Ctrl+Shift+Space) and the stop key's Shift+Esc keep their own meaning.
 //!
+//! Input Windows sends on Hekaton's behalf is Hekaton's too (2026-12-19, TurboCASH's language list):
+//! an accessibility action such as a classic list item's default action "Double Click" makes
+//! Windows' accessibility layer move the pointer and click by itself, injected and without
+//! Hekaton's tag. So injected input that arrives while Hekaton's own accessibility call runs, or
+//! within [`OWN_CALL_GRACE`] after it, counts as Hekaton's ([`own_call`]). Input that is not injected
+//! (a real mouse or keyboard) always counts as a person, also during such a call; injected input
+//! outside it (Parsec, a remote person) still counts as a person, as before.
+//!
 //! The stop runs on this thread, outside the hook: it lets go of anything Hekaton holds, which sends
 //! input, and no input may be sent from inside a hook.
 
@@ -39,9 +47,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
-    MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_KEYDOWN,
-    WM_KEYUP, WM_MOUSEMOVE, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW,
+    PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_MOUSEMOVE, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 use windows::core::PCWSTR;
 
@@ -53,6 +61,55 @@ pub(crate) const HOLD: Duration = Duration::from_secs(20);
 
 /// The pointer must be more than this far (in pixels, either axis) from where Hekaton put it.
 pub(crate) const MOVE_PX: i32 = 3;
+
+/// Injected input this soon after Hekaton's own accessibility call is still that call's: Windows
+/// delivers the events to the hook a little after the call returns.
+pub(crate) const OWN_CALL_GRACE: Duration = Duration::from_millis(500);
+
+/// Hekaton's own accessibility calls in flight, and until when (ms on [`own_clock`]) the last one's
+/// grace lasts. Set by `uia_ops::perform`, read by the hooks.
+static OWN_CALLS: AtomicU64 = AtomicU64::new(0);
+static OWN_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+fn own_clock() -> u64 {
+    static BASE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    u64::try_from(
+        BASE.get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_millis(),
+    )
+    .unwrap_or(u64::MAX)
+}
+
+/// Marks Hekaton's own accessibility call while it lives: input Windows injects for it is
+/// Hekaton's. Ends with [`OWN_CALL_GRACE`] to spare.
+pub(crate) struct OwnCall;
+
+/// Start marking one accessibility call (see [`OwnCall`]).
+pub(crate) fn own_call() -> OwnCall {
+    OWN_CALLS.fetch_add(1, Ordering::SeqCst);
+    OwnCall
+}
+
+impl Drop for OwnCall {
+    fn drop(&mut self) {
+        let until =
+            own_clock().saturating_add(u64::try_from(OWN_CALL_GRACE.as_millis()).unwrap_or(0));
+        OWN_UNTIL_MS.fetch_max(until, Ordering::SeqCst);
+        OWN_CALLS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Is an own accessibility call running, or did one end within its grace?
+pub(crate) fn own_call_now() -> bool {
+    OWN_CALLS.load(Ordering::SeqCst) > 0 || own_clock() < OWN_UNTIL_MS.load(Ordering::SeqCst)
+}
+
+/// Is this input Hekaton's: tagged by Hekaton, or injected while Hekaton's own accessibility call
+/// runs. Real (not injected) input is never Hekaton's.
+pub(crate) fn is_ours(tagged: bool, injected: bool, own_call: bool) -> bool {
+    tagged || (injected && own_call)
+}
 
 const WM_ARM: u32 = WM_APP + 21;
 const WM_DISARM: u32 = WM_APP + 22;
@@ -171,7 +228,11 @@ extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRES
         } else {
             Event::Button
         };
-        feed(event, m.dwExtraInfo == OURS);
+        let injected = m.flags & LLMHF_INJECTED != 0;
+        feed(
+            event,
+            is_ours(m.dwExtraInfo == OURS, injected, injected && own_call_now()),
+        );
     }
     // SAFETY: passes the event on unchanged, as every hook must.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -184,9 +245,10 @@ extern "system" fn key_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
         let msg = wparam.0 as u32;
         let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         if down || msg == WM_KEYUP || msg == WM_SYSKEYUP {
+            let injected = k.flags.0 & LLKHF_INJECTED.0 != 0;
             feed(
                 Event::Key(u16::try_from(k.vkCode).unwrap_or(0), down),
-                k.dwExtraInfo == OURS,
+                is_ours(k.dwExtraInfo == OURS, injected, injected && own_call_now()),
             );
         }
     }
@@ -319,6 +381,64 @@ mod tests {
         let mut d = Detector::default();
         d.reset(Some((500, 500)));
         d
+    }
+
+    /// TurboCASH's "Choose a language" list (2026-12-19 16:57): pressing a list item ran its
+    /// default action "Double Click", and Windows' accessibility layer moved the pointer 600 px and
+    /// clicked twice, injected, without Hekaton's tag. The old rule (only the tag is Hekaton's) took
+    /// that for a person and paused Hekaton before its next step.
+    fn accessibility_double_click(d: &mut Detector, own: bool) -> bool {
+        let events = [
+            Event::Move(1110, 652),
+            Event::Button,
+            Event::Button,
+            Event::Button,
+            Event::Button,
+        ];
+        let mut took = false;
+        for e in events {
+            took |= d.on(e, is_ours(false, true, own));
+        }
+        took
+    }
+
+    #[test]
+    fn windows_input_for_hekatons_own_accessibility_call_is_not_a_person() {
+        let mut old = armed();
+        let mut took_old = false;
+        for e in [Event::Move(1110, 652), Event::Button] {
+            took_old |= old.on(e, false);
+        }
+        assert!(took_old, "the old rule paused here: the bug");
+        let mut d = armed();
+        assert!(!accessibility_double_click(&mut d, true));
+        // the pointer is where Windows left it: a real move from there still counts
+        assert!(d.on(Event::Move(1200, 652), is_ours(false, false, true)));
+    }
+
+    #[test]
+    fn injected_input_outside_an_own_call_is_still_a_person() {
+        // Parsec and other remote tools inject: a remote person must still be able to take over
+        let mut d = armed();
+        assert!(accessibility_double_click(&mut d, false));
+    }
+
+    #[test]
+    fn real_input_during_an_own_call_is_a_person() {
+        let mut d = armed();
+        assert!(d.on(Event::Button, is_ours(false, false, true)));
+        let mut d = armed();
+        assert!(d.on(Event::Move(560, 500), is_ours(false, false, true)));
+    }
+
+    #[test]
+    fn an_own_call_counts_while_it_runs_and_for_its_grace() {
+        let call = own_call();
+        assert!(own_call_now());
+        drop(call);
+        assert!(own_call_now(), "inside the grace");
+        std::thread::sleep(OWN_CALL_GRACE + Duration::from_millis(60));
+        assert!(!own_call_now());
     }
 
     #[test]

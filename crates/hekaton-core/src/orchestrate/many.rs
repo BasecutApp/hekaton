@@ -1841,7 +1841,7 @@ impl Computer {
         let release = map.get("action").and_then(Value::as_str) == Some("left_mouse_up")
             && !map.contains_key("actions");
         if self.pause.is_paused() && !release {
-            return self.fail(&args, &StepError::permission("paused by user hotkey"));
+            return self.fail(&args, &StepError::permission(self.pause.refusal()));
         }
         if !release && !only_observes(&args) {
             if let Some(why) = self.game_lock() {

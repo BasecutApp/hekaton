@@ -130,7 +130,7 @@ impl<'a> Ctx<'a> {
     pub(crate) fn check_stopped(&self) -> StepResult<()> {
         loop {
             if self.c.pause.is_paused() || self.c.pause.generation() != self.o.cancel_generation {
-                return Err(super::error::StepError::permission("paused by user hotkey"));
+                return Err(super::error::StepError::permission(self.c.pause.refusal()));
             }
             let now = self.clock().now();
             if self.o.deadline.is_some_and(|deadline| now >= deadline) {

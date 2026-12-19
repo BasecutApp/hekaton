@@ -22,7 +22,7 @@ pub(crate) mod draw;
 mod font;
 mod glow;
 mod stop;
-mod takeover;
+pub(crate) mod takeover;
 mod view;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};

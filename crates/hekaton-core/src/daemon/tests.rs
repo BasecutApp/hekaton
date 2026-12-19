@@ -1468,3 +1468,37 @@ fn the_stop_key_and_a_hand_back_say_which_they_were() {
     assert_eq!(crate::state::take_stop_cause(), Some("a hand-back"));
     assert_eq!(crate::state::take_stop_cause(), None);
 }
+
+#[test]
+fn a_hand_back_pause_tells_the_next_caller_what_happened_and_what_lets_it_go() {
+    let flag = crate::state::PauseFlag::new();
+    flag.set(true);
+    assert_eq!(
+        flag.refusal(),
+        "paused by user hotkey",
+        "no cause: as before"
+    );
+    flag.set(false);
+    flag.set(true);
+    flag.note("the stop key Shift+Esc");
+    assert_eq!(
+        flag.refusal(),
+        "paused by user hotkey",
+        "the stop key: as before"
+    );
+    flag.set(false);
+    flag.set(true);
+    flag.note("taking back the mouse or keyboard while it acted");
+    let said = flag.refusal();
+    let mut lines = said.lines();
+    assert_eq!(
+        lines.next(),
+        Some("paused by user hotkey"),
+        "Talk reads the first line"
+    );
+    let why = lines.next().unwrap_or_default();
+    assert!(
+        why.contains("took back the mouse") && why.contains("hekaton resume"),
+        "{why}"
+    );
+}

@@ -290,6 +290,9 @@ pub(crate) fn perform(id: &ElementId, action: ElementAction) -> BackendResult<bo
         if Instant::now() >= deadline {
             return Err(BackendError::Timeout);
         }
+        // Windows' accessibility layer may click or type for this call (a list item's "Double
+        // Click"): that input is Hekaton's, not a person taking over (sign::takeover).
+        let _own = crate::sign::takeover::own_call();
         match action {
             ElementAction::Press => press(&el, deadline),
             ElementAction::Focus => {

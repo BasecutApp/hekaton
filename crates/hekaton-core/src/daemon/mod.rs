@@ -696,7 +696,7 @@ impl Daemon {
         };
         let c = &self.computer;
         if c.pause_flag().is_paused() && !legacy::READ_ONLY_ROUTES.contains(&path) {
-            return Err("paused by user hotkey".into());
+            return Err(c.pause_flag().refusal());
         }
         ack::check_acknowledged(c.config(), path, args).map_err(|e| e.0)?;
         if !self.rate.check(c.clock.as_ref()) {
