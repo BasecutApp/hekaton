@@ -52,6 +52,65 @@ HOME = DATA / "hekaton-ear"
 QUICK_IDLE = 60  # seconds without speech before the quick reader's process ends
 
 
+# ---------------------------------------------------------------- starting at login
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NAME = "Hekaton ear"
+PLIST = Path.home() / "Library" / "LaunchAgents" / "com.basecut.hekaton-ear.plist"
+
+
+def login_command():
+    """This ear, on the Python it runs on now, without a console window on Windows."""
+    py = Path(sys.executable)
+    if os.name == "nt" and py.with_name("pythonw.exe").is_file():
+        py = py.with_name("pythonw.exe")
+    return [str(py), str(HERE / "ear.py")]
+
+
+def at_login(on, mac=MAC, run_key=RUN_KEY, plist=PLIST, home=None):
+    """Start the ear at each login, or stop doing so. Only for this user: a Run entry on Windows,
+    a LaunchAgent on a Mac. The choice is kept, so the ear never adds itself back after an off."""
+    home = Path(home or HOME)
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "login.json").write_text(json.dumps({"at_login": bool(on)}), encoding="utf-8")
+    cmd = login_command()
+    if mac:
+        plist = Path(plist)
+        if not on:
+            plist.unlink(missing_ok=True)
+            return "The ear no longer starts at login."
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        args = "".join(f"<string>{a}</string>" for a in cmd)
+        plist.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+            f'<plist version="1.0"><dict><key>Label</key><string>{plist.stem}</string>'
+            f"<key>ProgramArguments</key><array>{args}</array>"
+            "<key>RunAtLoad</key><true/></dict></plist>\n", encoding="utf-8")
+        return "The ear starts at each login (turn off: start-ear.sh --at-login off)."
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, run_key) as k:
+        if on:
+            winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_SZ, subprocess.list2cmdline(cmd))
+        else:
+            try:
+                winreg.DeleteValue(k, RUN_NAME)
+            except FileNotFoundError:
+                pass
+    return ("The ear starts at each login (turn off: Start-Ear.cmd --at-login off)." if on
+            else "The ear no longer starts at login.")
+
+
+def login_wanted(state, home=None):
+    """Yes in Hekaton's setup ("listen for hey Hekaton"), and no earlier on or off for login."""
+    if (Path(home or HOME) / "login.json").exists():
+        return False
+    try:
+        return json.loads((Path(state) / "config.json").read_text(encoding="utf-8")).get("voice") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def log(line):
     print(time.strftime("%H:%M:%S"), line, flush=True)
 
@@ -589,7 +648,16 @@ def main():
     p.add_argument("--talk", default="auto", help="Hekaton Talk's talk.py to open at the wake word; "
                    "auto finds it beside the ear, off never opens it")
     p.add_argument("--no-sound", action="store_true", help="no chimes")
+    p.add_argument("--at-login", choices=["on", "off"], help="start the ear at each login, or stop that, then exit")
     a = p.parse_args()
+    if a.at_login:
+        print(at_login(a.at_login == "on"))
+        return
+    if sys.stdout is None:  # started at login without a console
+        HOME.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(HOME / "ear.log", "w", encoding="utf-8", buffering=1)
+    if not a.wav and login_wanted(a.state):
+        log(at_login(True))
     daemon = Daemon(a.port, a.state)
     chunks = queue.Queue()
     sieve = Sieve(chunks)
