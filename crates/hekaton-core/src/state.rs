@@ -80,6 +80,43 @@ impl PauseFlag {
     }
 }
 
+/// The longest a hold may last, in milliseconds. A caller that needs more says it again.
+pub const MAX_HOLD_MS: u64 = 5000;
+
+/// A short hold on Hekaton's hands: the running call waits before its next input until the hold
+/// ends or runs out, then carries on where it was. Unlike a pause, nothing fails. The deadline is
+/// a moment on the call's clock; zero means no hold.
+#[derive(Debug, Default)]
+pub struct HoldFlag(AtomicU64);
+
+impl HoldFlag {
+    /// No hold.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Hold for `ms` from `now` (at most [`MAX_HOLD_MS`]); a new hold replaces the old deadline.
+    /// Returns the milliseconds held.
+    pub fn set(&self, now: Duration, ms: u64) -> u64 {
+        let ms = ms.min(MAX_HOLD_MS);
+        let deadline = now.saturating_add(Duration::from_millis(ms));
+        let nanos = u64::try_from(deadline.as_nanos()).unwrap_or(u64::MAX);
+        self.0.store(nanos, Ordering::SeqCst);
+        ms
+    }
+
+    /// Lift the hold.
+    pub fn end(&self) {
+        self.0.store(0, Ordering::SeqCst);
+    }
+
+    /// Is a hold on at this moment?
+    pub fn active(&self, now: Duration) -> bool {
+        let nanos = self.0.load(Ordering::SeqCst);
+        nanos != 0 && u128::from(nanos) > now.as_nanos()
+    }
+}
+
 /// The idle-shutdown countdown: `touch()` on every handled call, `expired()` once nothing has
 /// arrived for the timeout.
 pub struct IdleTimer {

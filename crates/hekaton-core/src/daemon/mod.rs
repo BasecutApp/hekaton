@@ -14,6 +14,7 @@
 //! | `POST /batch` | up to 50 `{tool, args}` members, `stop_on_error`, `step N tool: ...` lines |
 //! | `POST /shutdown` | `{"ok": true, "result": "shutting down"}`, then the server stops |
 //! | `POST /pause`, `/resume` | new in the Rust build: set or clear the pause flag |
+//! | `POST /hold` | a short hold on the hands: `{"ms": N}` (0 to 5000) or `{"end": true}`; the running call waits before its next input and then goes on |
 //! | `POST /job` | a job starts or goes on (`{}`) or is over (`{"end": true}`): the driving sign stays up for it |
 //! | `windows`, `snapshot`, `files`, `screenshot` | read routes, answered from the core directly |
 //! | `click`, `type`, `key`, `scroll`, `drag`, `hover`, `open` | adapters onto `computer` actions, see [`legacy`] |
@@ -451,6 +452,25 @@ impl Daemon {
                     &json!({"ok": true, "result": if ends { "job over" } else { "job runs" }}),
                 )
             }
+            // A short hold on the hands (`hekaton hold 1500`, `hekaton hold end`): the running call
+            // waits before its next input, then carries on. Not a pause: nothing fails.
+            "hold" => {
+                if args.get("end").is_some_and(crate::config::truthy) {
+                    Response::json(
+                        200,
+                        &json!({"ok": true, "result": self.computer.end_hold()}),
+                    )
+                } else if let Some(ms) = args.get("ms").and_then(Value::as_f64) {
+                    // a fraction of a millisecond or a negative number is no hold at all
+                    let ms = ms.clamp(0.0, crate::state::MAX_HOLD_MS as f64) as i64;
+                    Response::json(200, &json!({"ok": true, "result": self.computer.hold(ms)}))
+                } else {
+                    Response::json(
+                        400,
+                        &json!({"ok": false, "error": "hold needs {\"ms\": N} or {\"end\": true}"}),
+                    )
+                }
+            }
             // What the person says aloud, from an ear (see `crate::voice`). Its own lane, so the
             // words arrive while a call runs: that call stops before its next input.
             "voice" => {
@@ -504,6 +524,7 @@ impl Daemon {
         json!({
             "elevated": elevated,
             "paused": self.computer.pause_flag().is_paused(),
+            "held": self.computer.is_held(),
             "read_only": truthy(&cfg.get("read_only")),
             "safety_profile": cfg.profile().name(),
             "game_lock": self.computer.game_lock(),

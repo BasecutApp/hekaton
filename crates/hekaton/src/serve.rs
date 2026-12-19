@@ -109,7 +109,7 @@ fn control_route(method: &str, path: &str) -> bool {
         || (method == "POST"
             && matches!(
                 path.trim_matches('/'),
-                "pause" | "resume" | "job" | "shutdown" | "voice"
+                "pause" | "resume" | "job" | "shutdown" | "voice" | "hold"
             ))
 }
 

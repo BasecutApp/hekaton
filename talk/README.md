@@ -16,8 +16,9 @@ A small bar rises at the bottom of the screen, with a Hekaton button on the task
 
 | Say | What happens |
 | --- | --- |
-| anything | it starts, often before you finish the sentence |
-| something new while it works | it changes course |
+| anything | it gets ready while you talk (the model starts, it looks at the screen) and acts once you have settled: half a second of quiet at Pace fast, 0.7 s at normal, 1 s at careful. A short whole request ("open Spotify", "scroll down") goes at once |
+| anything, while it works | its hands wait from the first tenth of a second of your voice. A cough or a remark ("nice", "oh no"): they carry on about a second later. A correction or a new request: the steps it was taking are dropped and it changes course |
+| "wait", "hold on", "hold up", "hang on", "actually", "not that", "not yet", "don't", "one sec", "never mind", "scratch that", "back up", "undo", "whoa", "no" | a correction, also after "oh", "uh", "um", "okay", "so", "well" or "hey", anywhere in your first four words ("oh, actually wait") |
 | "go away", "ignore me" | the bar hides, and Talk only listens for its name |
 | "hey Hekaton" (while hidden) | the bar comes back; say the rest in the same breath if you like: "hey Hekaton, show me where the settings are" |
 | "stop" | the mouse and keyboard stop at once, without asking the model, even while it is hidden |
@@ -28,6 +29,8 @@ A small bar rises at the bottom of the screen, with a Hekaton button on the task
 | "the second this says click, click it, five times" | it waits for your whole sentence, then reacts by itself in about a tenth of a second |
 
 With several windows at work, what you say goes to all of them. "Make it Denver" changes every one.
+
+Its hands wait for a voice that is clearly louder than the room and than what your speakers play just then (Windows reads its own speaker meter for that), so a game, a TV or music does not hold them. On a Mac there is no speaker meter, and only a voice 4 times louder than the room holds them. With an older Hekaton, one without its short hold, the hands do not wait; corrections still work as before.
 
 Shift+Esc stops it too, and so does touching the mouse or keyboard while it works: it gives them back at once. Say "go on" to let it continue.
 

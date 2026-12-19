@@ -13,6 +13,18 @@ APPS_EG, APPS_ARG = ("msedge.exe, spotify.exe", "msedge.exe,spotify.exe") if IS_
 UI = "'Segoe UI Variable Text'" if IS_WIN else "'-apple-system', 'SF Pro Text', 'Helvetica Neue'"  # font families, as a style sheet writes them
 ICON = "'Segoe Fluent Icons', 'Segoe MDL2 Assets'" if IS_WIN else "'-apple-system', 'Apple Symbols', 'Arial Unicode MS'"
 GLYPH = {"mic": "\ue720", "stop": "\ue71a", "gear": "\ue713", "hide": "\ue70d", "muted": "\uf781"} if IS_WIN else {"mic": "\u25cf", "stop": "\u25a0", "gear": "\u2699", "hide": "\u2304", "muted": "\u25cb"}  # the Mac has no icon font: plain shapes
+def hekaton_door():
+    """Where Hekaton's daemon listens and the key it wants: (port, token), or None. The token is rewritten at each daemon start."""
+    data = Path(os.environ["LOCALAPPDATA"]) / "hekaton" if IS_WIN else Path.home() / "Library/Application Support/hekaton"
+    try: token = (data / "token").read_text(encoding="utf-8").strip()
+    except OSError: return None
+    port = os.environ.get("HEKATON_PORT")
+    if not port:
+        try: port = __import__("json").loads((data / "config.json").read_text(encoding="utf-8")).get("port")
+        except (OSError, ValueError, AttributeError): port = None
+    return int(port or 47811), token
+
+
 PATH_RE = r"[A-Za-z]:[^\n\"]+?\.(?:png|jpe?g|webp)" if IS_WIN else r"(?<![\w:/.])/[^\n\"]+?\.(?:png|jpe?g|webp)"  # a picture file named in Hekaton's answer
 
 
@@ -126,6 +138,27 @@ if IS_WIN:
     def kill_tree(pid): subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, creationflags=QUIET)
     def reap(): pass
     def guard(): pass
+    def speaker_meter():
+        """How loud the speakers play right now (0 to 1, the peak), from Windows' own meter on the default output: a function
+        that reads it (about 60 microseconds), or None. Lets Talk tell a voice in the room from a game, a TV or music playing."""
+        import ctypes, uuid
+        from ctypes import POINTER, WINFUNCTYPE, HRESULT, byref, c_float, c_int, c_uint, c_void_p
+        class GUID(ctypes.Structure): _fields_ = [("b", ctypes.c_ubyte * 16)]
+        def guid(t): g = GUID(); ctypes.memmove(byref(g), uuid.UUID(t).bytes_le, 16); return g
+        def call(obj, i, types, *args): return WINFUNCTYPE(HRESULT, c_void_p, *types)(ctypes.cast(obj, POINTER(POINTER(c_void_p)))[0][i])(obj, *args)
+        try:
+            ole = ctypes.OleDLL("ole32"); ole.CoInitializeEx(None, 0)
+            en, dev, meter = c_void_p(), c_void_p(), c_void_p()
+            ole.CoCreateInstance(byref(guid("BCDE0395-E52F-467C-8E3D-C4579291692E")), None, 23, byref(guid("A95664D2-9614-4F35-A746-DE8DB63617E6")), byref(en))  # the device list
+            call(en, 4, (c_int, c_int, POINTER(c_void_p)), 0, 1, byref(dev))  # the default output, for media
+            call(dev, 3, (c_void_p, c_uint, c_void_p, POINTER(c_void_p)), byref(guid("C02216F6-8C67-4B5B-9D00-D008E73E0064")), 23, None, byref(meter))  # its peak meter
+        except OSError: return None
+        def level():
+            v = c_float()
+            try: call(meter, 3, (POINTER(c_float),), byref(v)); return v.value
+            except OSError: return None
+        return level
+
     def ear_at_login():
         """Hekaton's ear starts at each login: its Run entry."""
         import winreg
@@ -267,6 +300,7 @@ else:
         atexit.register(reap)
         for s in (signal.SIGTERM, signal.SIGHUP): signal.signal(s, lambda *_: (reap(), os._exit(0)))
     def trim_memory(): pass  # a Mac gives back idle pages by itself (compressed memory); there is no call to ask for it
+    def speaker_meter(): return None  # no meter without another library: on a Mac only a voice clearly louder than the room holds the hands
     def ear_at_login(): return (Path.home() / "Library/LaunchAgents/com.basecut.hekaton-ear.plist").exists()  # Hekaton's ear starts at each login: its LaunchAgent
     def browser():
         """The person's own default browser: its app name."""

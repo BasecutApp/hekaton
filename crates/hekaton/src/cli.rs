@@ -21,7 +21,7 @@ use crate::shim::{Activity, Shim, reaper_for, serve_stdio, start_reaper};
 use crate::start::Starter;
 
 /// The short usage line.
-pub const USAGE: &str = "usage: hekaton <acknowledge|setup|connect [app]|disconnect [app]|update|uninstall|status|start|stop|pause|resume|job start|job end|lock|unlock|approve CODE|deny CODE|doctor|daemon|mcp|hk|--version|--build-info>";
+pub const USAGE: &str = "usage: hekaton <acknowledge|setup|connect [app]|disconnect [app]|update|uninstall|status|start|stop|pause|resume|job start|job end|hold MS|hold end|lock|unlock|approve CODE|deny CODE|doctor|daemon|mcp|hk|--version|--build-info>";
 
 fn exe_path() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hekaton"))
@@ -145,6 +145,18 @@ pub fn main(args: Vec<String>) -> i32 {
             Some("end") => cmd_control("/job", r#"{"end": true}"#),
             _ => {
                 eprintln!("usage: hekaton job start|end (say start again at least once a minute)");
+                2
+            }
+        },
+        "hold" => match rest.first().map(String::as_str) {
+            Some("end") => cmd_control("/hold", r#"{"end": true}"#),
+            Some(ms) if ms.parse::<u32>().is_ok() => {
+                cmd_control("/hold", &format!(r#"{{"ms": {ms}}}"#))
+            }
+            _ => {
+                eprintln!(
+                    "usage: hekaton hold MS|end (MS is 0 to 5000; a hold makes the running call wait, then go on)"
+                );
                 2
             }
         },

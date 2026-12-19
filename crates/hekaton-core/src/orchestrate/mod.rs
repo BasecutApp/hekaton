@@ -82,6 +82,8 @@ mod tests_guard;
 #[cfg(test)]
 mod tests_hidden;
 #[cfg(test)]
+mod tests_hold;
+#[cfg(test)]
 mod tests_hover;
 #[cfg(test)]
 mod tests_improvements;
@@ -287,6 +289,9 @@ pub struct Computer {
     pub(crate) voice: Arc<crate::voice::Voice>,
     /// The pause a spoken "stop" made (its generation), the only one a spoken "go on" may lift.
     pub(crate) voice_stop: std::sync::atomic::AtomicU64,
+    /// A short hold on the hands: the running call waits before its next input (see
+    /// [`Ctx::check_stopped`]).
+    pub(crate) hold: Arc<crate::state::HoldFlag>,
 }
 
 /// See [`Computer::last_view`].
@@ -426,6 +431,7 @@ impl Computer {
             last_left: Mutex::new(None),
             voice: Arc::default(),
             voice_stop: std::sync::atomic::AtomicU64::new(u64::MAX),
+            hold: Arc::default(),
         }
     }
 

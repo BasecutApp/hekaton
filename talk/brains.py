@@ -75,13 +75,14 @@ def claude_code():
     return found[max(found)]
 
 
-# How fast it acts, apart from which model thinks. gap: seconds of rest after each acting step (Talk puts a wait there). most: acting steps per list.
+# How fast it acts, apart from which model thinks. settle: seconds of quiet after the person's voice before the hands act (they wait while the
+# person talks; the owner, 2026-12-19: "it kind of just jumps the gun a little bit sometimes"). gap: seconds of rest after each acting step (Talk puts a wait there). most: acting steps per list.
 # wait: the longest a wait the model wrote itself may take; it ends sooner when the screen is still (bridge.settle_waits).
 # effort: how long the model thinks before each round. Careful is for jobs where a rushed move costs (2026-12-18: Slay the Spire, "too fast for its own thinking").
 PACES = {
-    "careful": {"gap": 0.6, "most": 4, "wait": 12, "effort": "medium", "say": "Pace: careful. The person wants it slow and right. Put at most 4 acting steps in one list, check each move in its answer before the next round, and take the time to read every value that matters."},
-    "normal": {"gap": 0.15, "most": 10, "wait": 6, "effort": "low", "say": ""},
-    "fast": {"gap": 0.0, "most": 25, "wait": 3, "effort": "low", "say": (
+    "careful": {"settle": 1.0, "gap": 0.6, "most": 4, "wait": 12, "effort": "medium", "say": "Pace: careful. The person wants it slow and right. Put at most 4 acting steps in one list, check each move in its answer before the next round, and take the time to read every value that matters."},
+    "normal": {"settle": 0.7, "gap": 0.15, "most": 10, "wait": 6, "effort": "low", "say": ""},
+    "fast": {"settle": 0.5, "gap": 0.0, "most": 25, "wait": 3, "effort": "low", "say": (
         "Pace: fast. Plan the whole turn and send it as one list, for example play three cards and end the turn in one call, with expect or if on a step that may not work. "
         "When you can tell what the next screen will be, put the click you will make there in the same list. Never put a wait after a click: every step already waits until the screen is still, "
         "and wait_for_text or expect waits for a sign. The picture after a list is all you need for the next move, so never spend a call on only a screenshot or a wait.")}}
