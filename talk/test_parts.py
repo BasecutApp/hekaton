@@ -190,6 +190,8 @@ assert wake.rest("Hey Hekaton, show me the settings.") == "show me the settings.
 assert wake.wake("Hey, Hikitan! Show me")[0] and not wake.wake("A hackathon is next week")[0] and not wake.wake("Hekaton, open mail")[0] and not wake.wake("Hey, can you hand me that cup?")[0]
 assert wake.dismissed("All right, go away") and wake.dismissed("Ignor me until I say hey Hekaton again.") and not wake.dismissed("go to the settings")
 assert wake.may_dismiss("Go") and not wake.may_dismiss("Stop") and wake.is_stop("Hey Hekaton, stop!") and not wake.is_stop("stop the music")
+assert wake.chord(wake.KEY) == (0x3, 0x20, "Ctrl+Alt+Space") and wake.chord("Ctrl-Alt-H") == (0x3, 0x48, "Ctrl+Alt+H") and wake.chord("win+shift+f9")[1] == 0x78
+assert wake.chord("shift+a") is None and wake.chord("space") is None and wake.chord("ctrl+nope") is None and wake.chord(None) is None, "Shift alone, no modifier or an unknown key is not a key"
 # the model's sentence on what it is doing is the bar's line, and each step goes under it until the next sentence or the answer
 class Shown:
     def __init__(s): s.got = []

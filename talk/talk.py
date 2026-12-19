@@ -1,6 +1,6 @@
 """Talk to your computer, and Hekaton does it while you are still speaking. Windows.
 
-  Start-Talking.cmd        opens the bar. Ctrl+Shift+Space shows and hides it.
+  Start-Talking.cmd        opens the bar. Ctrl+Alt+Space shows and hides it (a setting).
   "hey Hekaton"            shows it again by voice; "go away" or "ignore me" hides it. Hidden, it only listens for its name
 
 Talk, or type in the bar. Speak up at any time while it works: the newest words win.
@@ -22,7 +22,7 @@ from crew import Crew
 RATE, HOME, HEKATON, QUIET = 16000, Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk", brains.HEKATON, brains.QUIET
 BROWSERS = "brave.exe,chrome.exe,msedge.exe,firefox.exe"
 REST = 600  # seconds with nothing asked: the model's session ends, and the first words after it start a new one
-CFG = {"brain": "sonnet", "pace": "normal", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "wake": True}
+CFG = {"brain": "sonnet", "pace": "normal", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "wake": True, "key": "ctrl+alt+space"}
 SHOW = re.compile(r"\b(show me|where (do|can|would|should) i|how (do|can|would|should) i|walk me through|guide me|point (me|out)|i need help (on|with|finding)|help me find)\b", re.I)  # the person wants to be shown, not to have it done
 TERMS = re.compile(r"\W*(?:(?:and|so|now|then|okay|ok)\W+)*(?:the (?:second|moment|minute|instant)|as soon as|when|whenever|once|if|every time|each time)\b", re.I)  # an order with a condition: only the whole of it is safe to act on
 CLOSING = re.compile(r"\b(save|send|submit|post|book|order|delete|close) (it|that|this|them)\b.{0,24}$|\b(that's it|that is it|that's all|go ahead|thank you|thanks)$", re.I)
@@ -411,7 +411,7 @@ class App:
         got = self.spotter(audio); self.asleep and wake.trim(); return got
     def save(self):
         if not self.a.fresh: HOME.mkdir(parents=True, exist_ok=True); self.file.write_text(json.dumps(self.cfg, indent=1), encoding="utf-8")
-    def change(self, key, value): self.cfg[key] = value; self.save(); self.restart() if key != "countdown" else None
+    def change(self, key, value): self.cfg[key] = value; self.save(); self.restart() if key not in ("countdown", "key") else None
     def forget(self): self.change("memory", "")
     def restart(self): threading.Thread(target=self.begin, daemon=True).start()
     def quit(self): self.bar.put("quit", 0) if self.bar else self.end()
@@ -454,7 +454,7 @@ def main():
     if not a.no_bar:
         from bar import Bar, first, hotkey
         if not a.fresh and not first(): return
-        app.bar = Bar(app, a.film, a.at and [float(v) for v in a.at.split(",")], a.record); name = hotkey(app.toggle); log("note", f"bar open, key: {name}")
+        app.bar = Bar(app, a.film, a.at and [float(v) for v in a.at.split(",")], a.record); name = hotkey(app.toggle, app.cfg.get("key")); log("note", f"bar open, key: {name}")
     def work():
         if a.no_mic or a.wav or a.scene: app.begin()  # tests and recordings talk at once; a person starts the model by talking or typing
         else: app.show("note", "Getting ready...")

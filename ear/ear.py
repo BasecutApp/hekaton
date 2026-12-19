@@ -10,7 +10,7 @@ minutes. Asleep, it only listens for its name, and nothing said is sent anywhere
 "stop", which always pauses Hekaton. --awake keeps it awake from the start.
 
 With Hekaton Talk beside it (talk\\talk.py), the wake word opens Talk instead, with the rest of the
-sentence as your first request, and Ctrl+Shift+Space opens it too. Talk then listens until you send
+sentence as your first request, and Ctrl+Alt+Space (Talk's key setting) opens it too. Talk then listens until you send
 it away; the ear waits and takes over again when Talk closes.
 
 Without Talk, what you say is turned into words on this computer (Whisper) and sent to the Hekaton
@@ -39,7 +39,7 @@ from pathlib import Path
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy's maths threads hold 740 MB the ear never needs
 import numpy as np  # noqa: E402
 
-from wake import HINT, dismissed, is_stop, may_dismiss, rest, trim, wake  # noqa: E402
+from wake import HINT, KEY, chord, dismissed, is_stop, may_dismiss, rest, trim, wake  # noqa: E402
 
 RATE = 16000
 CHUNK = RATE // 10  # 100 ms
@@ -328,11 +328,22 @@ def recording(paths, out):
     out.put(None)
 
 
+def talk_key():
+    """The key Talk shows and hides itself with: Talk's saved setting, else Ctrl+Alt+Space."""
+    try:
+        saved = json.loads((DATA / "hekaton-talk" / "settings.json").read_text(encoding="utf-8")).get("key")
+    except (OSError, ValueError, AttributeError):
+        saved = None
+    return chord(saved) or chord(KEY)
+
+
 class Key:
-    """Ctrl+Shift+Space while Talk is closed opens it. Talk holds the key itself while it runs."""
+    """Talk's key (Ctrl+Alt+Space unless changed) while Talk is closed opens it. Talk holds the key
+    itself while it runs."""
 
     def __init__(self, press):
         self.press, self.tid, self.up = press, None, threading.Event()
+        self.mods, self.code, self.name = talk_key()
         threading.Thread(target=self.run, daemon=True).start()
         self.up.wait(2)
 
@@ -341,9 +352,9 @@ class Key:
         from ctypes import wintypes
         u, k = ctypes.windll.user32, ctypes.windll.kernel32
         self.tid = k.GetCurrentThreadId()
-        held = bool(u.RegisterHotKey(None, 1, 0x2 | 0x4 | 0x4000, 0x20))
+        held = bool(u.RegisterHotKey(None, 1, self.mods | 0x4000, self.code))
         if not held:
-            log("Ctrl+Shift+Space is taken by another program; the wake word still works")
+            log(f"{self.name} is taken by another program; the wake word still works")
         self.up.set()
         m = wintypes.MSG()
         while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
@@ -352,7 +363,7 @@ class Key:
             elif m.message == 0x8001 and held:
                 held = not u.UnregisterHotKey(None, 1)
             elif m.message == 0x8002 and not held:
-                held = bool(u.RegisterHotKey(None, 1, 0x2 | 0x4 | 0x4000, 0x20))
+                held = bool(u.RegisterHotKey(None, 1, self.mods | 0x4000, self.code))
 
     def _post(self, msg):
         if self.tid:

@@ -20,7 +20,7 @@ The ear starts asleep and can stay on all day.
 
 ## With Hekaton Talk
 
-When Talk sits beside the ear (`talk\talk.py` next to `ear\`), "hey Hekaton" opens Talk instead, and the rest of the sentence is your first request: "hey Hekaton, show me where the settings are". Ctrl+Shift+Space opens it too. While Talk is open it has the microphone and the key; "go away", "ignore me" or 5 quiet minutes close it, and the ear listens for its name again. `--talk off` keeps the ear on its own.
+When Talk sits beside the ear (`talk\talk.py` next to `ear\`), "hey Hekaton" opens Talk instead, and the rest of the sentence is your first request: "hey Hekaton, show me where the settings are". Ctrl+Alt+Space (or the key set in Talk's menu) opens it too. While Talk is open it has the microphone and the key; "go away", "ignore me" or 5 quiet minutes close it, and the ear listens for its name again. `--talk off` keeps the ear on its own.
 
 ## What happens when you talk
 

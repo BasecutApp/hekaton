@@ -208,7 +208,7 @@ class Bar:
         ap = sub("What it may touch")
         for label, key in (("Web browsers only", a.BROWSERS), ("Any app", "")): choice(ap, label, c["apps"] == key, lambda k=key: a.change("apps", k))
         ap.addSeparator(); ap.addAction("Choose...", lambda: self.edit("apps", "Programs it may touch, for example: msedge.exe, spotify.exe")); choice(m, "Wait 3 seconds before Send, Buy or Delete", c["countdown"], lambda: a.change("countdown", not c["countdown"]))
-        m.addAction("My standing instructions...", lambda: self.edit("instructions", "What should it always know or do?", True)); m.addAction("Forget what it remembered", a.forget); m.addSeparator(); m.addAction("Start over", a.restart); m.addAction("Quit", a.quit)
+        m.addAction("My standing instructions...", lambda: self.edit("instructions", "What should it always know or do?", True)); m.addAction("Key that shows and hides me...", lambda: self.edit("key", "A key with Ctrl, Alt or Win, for example ctrl+alt+space. Used from the next start.")); m.addAction("Forget what it remembered", a.forget); m.addSeparator(); m.addAction("Start over", a.restart); m.addAction("Quit", a.quit)
         self.busy = True; b = self.touch.b["gear"]; p = b.mapToGlobal(QPoint(0, 0)); m.exec(QPoint(p.x(), p.y() - m.sizeHint().height() - 8)); self.busy = False
 
     def edit(self, key, text, long=False):
@@ -217,9 +217,10 @@ class Bar:
         self.busy = False
 
 
-def hotkey(press, choices=((0x2 | 0x4, 0x20, "Ctrl+Shift+Space"), (0x2 | 0x1, 0x48, "Ctrl+Alt+H"), (0x8 | 0x4, 0x48, "Win+Shift+H"))):
-    """Register the first free key and call `press` each time. Runs in its own thread; returns the name of the key."""
-    named = queue.Queue()
+def hotkey(press, key=None, more=((0x2 | 0x1, 0x48, "Ctrl+Alt+H"), (0x8 | 0x4, 0x48, "Win+Shift+H"))):
+    """Register the saved key, or else the first free fallback, and call `press` each time. Runs in its own thread; returns the name of the key."""
+    import wake
+    choices = [c for c in (wake.chord(key), wake.chord(wake.KEY)) if c] + list(more); named = queue.Queue()
     def run():
         for mod, key, name in choices:
             if U.RegisterHotKey(None, 1, mod | 0x4000, key): named.put(name); break

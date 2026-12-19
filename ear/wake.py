@@ -101,3 +101,28 @@ def trim():
         psapi.EmptyWorkingSet(k32.GetCurrentProcess())
     except Exception:
         pass
+
+# The key that opens and hides Talk. Ctrl+Shift+Space is ChatGPT's own key on Windows, so Talk
+# keeps off it. Saved as text in Talk's settings ("key"), read by Talk and the ear alike.
+KEY = "ctrl+alt+space"
+MODS = {"ctrl": 0x2, "control": 0x2, "alt": 0x1, "opt": 0x1, "option": 0x1, "shift": 0x4,
+        "win": 0x8, "cmd": 0x8}
+NAMED = {"space": 0x20, "enter": 0x0D, "tab": 0x09, "esc": 0x1B, "home": 0x24, "end": 0x23,
+         "insert": 0x2D, "pause": 0x13, **{f"f{n}": 0x6F + n for n in range(1, 13)}}
+
+
+def chord(text):
+    """'ctrl+alt+space' as (modifier flags, key code, 'Ctrl+Alt+Space'), or None when it is not
+    one key with at least one of Ctrl, Alt or Win (Shift alone would take a typed letter)."""
+    parts = [p.strip().lower() for p in str(text or "").replace("-", "+").split("+") if p.strip()]
+    if len(parts) < 2 or any(p not in MODS for p in parts[:-1]):
+        return None
+    last = parts[-1]
+    key = NAMED.get(last) or (ord(last.upper()) if len(last) == 1 and last.isalnum() else None)
+    mods = 0
+    for p in parts[:-1]:
+        mods |= MODS[p]
+    if key is None or not mods & 0xB:
+        return None
+    name = "+".join(p.capitalize() if len(p) > 1 else p.upper() for p in parts)
+    return mods, key, name
