@@ -343,6 +343,9 @@ impl Computer {
         std::thread::Builder::new()
             .name("live".into())
             .spawn(move || {
+                if let Some(c) = me.upgrade() {
+                    c.live.set_sleeper(std::thread::current());
+                }
                 loop {
                     let Some(c) = me.upgrade() else {
                         return;
@@ -355,11 +358,13 @@ impl Computer {
                     }
                     drop(c);
                     let cost = began.elapsed();
-                    let gap = if looking {
-                        live::Watcher::gap_after(cost.as_secs_f64())
-                    } else {
-                        0.25
-                    };
+                    if !looking {
+                        // nothing to watch: sleep until a call begins (`Watcher::begin` wakes it);
+                        // the timeout only lets the thread see that the computer is gone
+                        std::thread::park_timeout(Duration::from_secs(30));
+                        continue;
+                    }
+                    let gap = live::Watcher::gap_after(cost.as_secs_f64());
                     std::thread::sleep(Duration::from_secs_f64(gap).saturating_sub(cost));
                 }
             })

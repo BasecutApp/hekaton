@@ -89,6 +89,8 @@ pub(crate) struct Watcher {
     /// Looks the watcher took itself, and the real time they cost, in microseconds.
     own: AtomicU64,
     busy_us: AtomicU64,
+    /// The thread that looks, parked while nothing is to be watched.
+    sleeper: std::sync::OnceLock<std::thread::Thread>,
 }
 
 fn secs(s: f64) -> String {
@@ -132,6 +134,16 @@ impl Watcher {
         }
         s.running += 1;
         s.called = t;
+        drop(s);
+        // the thread sleeps until a call comes (it used to wake 4 times a second for nothing)
+        if let Some(th) = self.sleeper.get() {
+            th.unpark();
+        }
+    }
+
+    /// The watching thread, so that a call can wake it.
+    pub(crate) fn set_sleeper(&self, th: std::thread::Thread) {
+        let _ = self.sleeper.set(th);
     }
 
     /// A call is over.
