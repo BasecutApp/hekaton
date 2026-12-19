@@ -7,13 +7,73 @@ Hekaton lets an AI agent use a Windows or Mac computer the way a person does. Th
 </p>
 <p align="center"><sub>Three real runs, each started with the one sentence at the top. The clip is sped up: the speed is in the corner, and the steps, the real seconds and the model cost are on screen. Every company and figure in it is made up for the demo.</sub></p>
 
-It is a single program for Windows 10 and 11 and macOS 14 or later, written in Rust, open source under the MIT licence. It works with Claude Code, Claude Desktop, Cursor and any other MCP client, and from a plain shell.
-
-**Want to talk to it?** [Hekaton Talk](talk/README.md) is a small bar for Windows. Say what you want done, and change your mind while it works.
+It is one small program for Windows 10 and 11 and macOS 14 or later, written in Rust, open source under the MIT licence. It works with Claude Code, Claude Desktop, Codex and the ChatGPT desktop app, Hermes, Cursor, any other MCP app, and a plain shell.
 
 Built by [Jonathan Wiltshire](https://www.linkedin.com/in/jonathan-a-wiltshire). If you are building computer-use agents, message me there.
 
-[Install](#install) · [Connect an agent](#connect-an-ai-agent) · [First use](#first-use) · [Safety](#safety) · [Limits](#limits) · [Benchmarks](#benchmarks) · [Docs](#more-docs)
+[Start](#start-in-two-steps) · [Talk to it](#talk-to-it) · [Stop it](#stop-it) · [What it costs your computer](#what-it-costs-your-computer) · [Install](#install) · [Connect an agent](#connect-an-ai-agent) · [Safety](#safety) · [Limits](#limits) · [Docs](#more-docs)
+
+## Start in two steps
+
+1. **Install.** One line in PowerShell (Windows) or Terminal (Mac), shown under [Install](#install). It also connects Hekaton to the AI apps it finds.
+2. **Ask your AI app.** Open Claude, ChatGPT, Codex or whichever you use, and say what you want done: "fill in this form from the PDF on my desktop", "rename these 40 photos by date", "show me where the dark mode switch is". Hekaton does the clicking and typing, using each app's own shortcuts where it can.
+
+The first time, Hekaton asks four short questions, once: should it ask before each step, only before risky ones (send, buy, delete), or work on its own; speed or lower cost; voice; and which apps it may use. The recommended answers are already picked, and skipping is fine. `hekaton setup` changes them later.
+
+Connecting an app installed later is one line:
+
+| App | One line |
+| --- | --- |
+| All the apps below at once | `hekaton connect` |
+| Claude Code | `hekaton connect claude-code` |
+| Claude Desktop | `hekaton connect claude-desktop`, then quit and reopen Claude |
+| Codex and the ChatGPT desktop app | `hekaton connect codex` |
+| Hermes Agent | `hekaton connect hermes` |
+| Cursor | `hekaton connect cursor` |
+
+## Talk to it
+
+Say yes to voice in setup, then open Hekaton's ear once (`ear\Start-Ear.cmd`). From then on it starts when you log in; `Start-Ear.cmd --at-login off` stops that. On a Mac the ear (`ear/start-ear.sh`) is new and not yet tested on a real Mac.
+
+| Say | What happens |
+| --- | --- |
+| "hey Hekaton, ..." | it wakes, with a soft chime, and takes the rest of the sentence as your request |
+| "go away", "ignore me" | it goes back to sleep and only listens for its name |
+| "stop" | the mouse and keyboard stop at once, even while it sleeps |
+| "show me where ...", "how do I ..." | it marks the exact button or word on your screen instead of clicking it, so you learn the way |
+
+Nothing you say before "hey Hekaton" leaves your computer. A small speech reader on the processor listens for the name and keeps nothing.
+
+On Windows, [Hekaton Talk](talk/README.md) adds a bar at the bottom of the screen: talk or type, see what it is doing, and change your mind while it works. Ctrl+Alt+Space shows and hides it (another key can be set in its menu). Its menu has two separate dials:
+
+| Dial | What it changes | Choices |
+| --- | --- | --- |
+| **Model** | how smart the AI is | Haiku, Sonnet (default), Opus, or a model on your own PC |
+| **Pace** | how fast it acts on screen, whatever the model | Careful (a short rest after each step, at most 4 steps before it checks), Normal, Fast (every predictable step in one go) |
+
+## Stop it
+
+| How | Where |
+| --- | --- |
+| Move the mouse, click or scroll | Hekaton stops at once and hands the computer back (Windows; on a Mac this is new and not yet tested on a real Mac) |
+| Shift+Esc | Windows, while Hekaton acts (Ctrl+Alt+Shift+F12 stops it too, and resumes it) |
+| Control+Option+Shift+F12 | Mac |
+| Say "stop" | wherever the ear or Talk is listening |
+| `hekaton pause`, then `hekaton resume` | any terminal, both systems |
+
+While it acts on Windows, a soft glow around the screen edge shows that the AI is driving. Hekaton's own screenshots never include the glow.
+
+## What it costs your computer
+
+Measured on a Windows 11 PC, 2026-12-18, with nothing asked of it:
+
+| Part | Processor | Memory | Wake-ups per second |
+| --- | --- | --- | --- |
+| Hekaton (the background part) | 0% of one core | 10 MB | 0.1 |
+| One connection to an AI app (`hekaton mcp`) | 0% | 2 MB | 0 |
+| The ear, asleep, listening for its name | 0.15% of one core | 26 MB | 20 |
+
+A connection ends by itself when its AI app closes. Hekaton exits after an hour with nothing to do and starts again on the next request.
 
 ## Install
 
@@ -58,16 +118,7 @@ Prefer to install by hand? Each [release](https://github.com/basecutapp/hekaton/
 
 ## Connect an AI agent
 
-Hekaton is an MCP server that speaks over stdio. The command is `hekaton mcp`. The installers already add it to every AI app they find; for an app installed later, one line does it:
-
-| App | One line |
-| --- | --- |
-| Any of the apps below, all at once | `hekaton connect` |
-| Claude Code | `hekaton connect claude-code` (or `claude mcp add -s user hekaton -- <path to hekaton> mcp`) |
-| Claude Desktop | `hekaton connect claude-desktop`, then quit and reopen Claude |
-| Codex and the ChatGPT desktop app | `hekaton connect codex` (or `codex mcp add hekaton -- <path to hekaton> mcp`) |
-| Hermes Agent | `hekaton connect hermes` (or `hermes mcp add hekaton --command <path to hekaton> --args mcp`) |
-| Cursor | `hekaton connect cursor` |
+Hekaton is an MCP server that speaks over stdio. The command is `hekaton mcp`. The installers add it to every AI app they find, and `hekaton connect` (see [Start in two steps](#start-in-two-steps)) adds it to one found later. By hand: `claude mcp add -s user hekaton -- <path to hekaton> mcp`, `codex mcp add hekaton -- <path to hekaton> mcp`, or `hermes mcp add hekaton --command <path to hekaton> --args mcp`.
 
 **Any other MCP app.** Add a server entry like this:
 
@@ -171,7 +222,7 @@ Hekaton works the one screen of the session it runs in, with that session's mous
 
 - One screen, one task at a time (see above). The screen must be signed in and unlocked.
 - The program is not code-signed yet, so Windows and macOS may warn the first time it starts.
-- The "AI is driving" sign and the Shift+Esc stop key are Windows only. On macOS, stop it with Control+Option+Shift+F12 or `hekaton pause`.
+- The "AI is driving" glow, the Shift+Esc stop key and Hekaton Talk's bar are Windows only so far. On macOS, stop it with Control+Option+Shift+F12, a mouse move, or `hekaton pause`.
 - On macOS, password boxes under Secure Input, the privacy panes of System Settings and authorisation dialogs cannot be typed into or clicked by any program, Hekaton included. On Windows, the elevation (UAC) prompt on the secure desktop cannot be seen or clicked either.
 
 ## Benchmarks
