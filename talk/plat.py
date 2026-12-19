@@ -126,6 +126,12 @@ if IS_WIN:
     def kill_tree(pid): subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, creationflags=QUIET)
     def reap(): pass
     def guard(): pass
+    def ear_at_login():
+        """Hekaton's ear starts at each login: its Run entry."""
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k: winreg.QueryValueEx(k, "Hekaton ear"); return True
+        except OSError: return False
     def trim_memory():
         """Hands the sleeping ear's memory pages back to Windows (they come back when it next reads)."""
         k32, psapi = ctypes.windll.kernel32, ctypes.windll.psapi; k32.GetCurrentProcess.restype = ctypes.c_void_p; psapi.EmptyWorkingSet.argtypes = [ctypes.c_void_p]; psapi.EmptyWorkingSet(k32.GetCurrentProcess())
@@ -261,6 +267,7 @@ else:
         atexit.register(reap)
         for s in (signal.SIGTERM, signal.SIGHUP): signal.signal(s, lambda *_: (reap(), os._exit(0)))
     def trim_memory(): pass  # a Mac gives back idle pages by itself (compressed memory); there is no call to ask for it
+    def ear_at_login(): return (Path.home() / "Library/LaunchAgents/com.basecut.hekaton-ear.plist").exists()  # Hekaton's ear starts at each login: its LaunchAgent
     def browser():
         """The person's own default browser: its app name."""
         import plistlib

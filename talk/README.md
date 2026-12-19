@@ -12,7 +12,7 @@ You can change your mind halfway. Speak up while it works and the newest words w
 4. Get this folder: on the [main page](https://github.com/BasecutApp/hekaton) choose Code > Download ZIP and unzip it. It is not part of the release download.
 5. Open `talk\Start-Talking.cmd`. The first start sets up its Python packages and downloads the speech reader: about 1.6 GB for a graphics card, about 150 MB for the processor.
 
-A small bar rises at the bottom of the screen, with a Hekaton button on the taskbar. That button, or Ctrl+Alt+Space, shows and hides it. To use another key, pick "Key that shows and hides me..." in the bar's menu (for example ctrl+alt+h); it takes effect the next time Talk opens. Talk, or type in the bar. To end it, right-click the taskbar button and close it, or use Quit in its menu.
+A small bar rises at the bottom of the screen, with a Hekaton button on the taskbar. That button, or Ctrl+Alt+Space, shows and hides it. To use another key, pick "Key that shows and hides me..." in the bar's menu (for example ctrl+alt+h); it takes effect the next time Talk opens. Talk, or type in the bar. Hiding it, or closing it from the taskbar, leaves it listening for "hey Hekaton" (see below). To turn listening off, pick Stop listening in its menu: nothing listens until you open Talk again.
 
 | Say | What happens |
 | --- | --- |
@@ -31,7 +31,18 @@ With several windows at work, what you say goes to all of them. "Make it Denver"
 
 Shift+Esc stops it too, and so does touching the mouse or keyboard while it works: it gives them back at once. Say "go on" to let it continue.
 
-Hidden, Talk keeps running but only listens for "hey Hekaton", with a tiny speech reader on the processor, and gives back the memory of its bigger reader (on the graphics card too). Nothing you say while it is hidden reaches the model, except a lone "stop". It also hides itself after 5 quiet minutes. It wakes only on a greeting and its name at the start of a sentence: "Hekaton" in the middle of a sentence does not wake it. To turn the wake word off, set `"wake": false` in `%LOCALAPPDATA%\hekaton-talk\settings.json`. Opened by Hekaton's ear (`ear\Start-Ear.cmd`), Talk closes instead of hiding, so nothing of it stays in memory, and the ear listens for "hey Hekaton" to open it again.
+Hidden, Talk closes, and Hekaton's ear (`ear\ear.py`, beside it) listens for "hey Hekaton" and opens it again, with the rest of what you said as your first request. On Windows, Talk opened by hand is opened through the ear for that reason: one of the two listens at a time. Asleep, the ear costs about 0.2% of one processor core and 26 MB; Talk hidden but running held 1.9 GB. Nothing you say while it is asleep reaches the model, except a lone "stop". Over a TV or a game the ear looks for its name every 2 s, when a voice is clearly louder than the sound. Each look goes in `%LOCALAPPDATA%\hekaton-ear\ear.log` (its words only when they could be a wake, so the log is no record of the room).
+
+The Listening part of the menu:
+
+| Item | What it does |
+|---|---|
+| Wake name... | the names it wakes to, split by commas. Hekaton is the default and also answers to the ways it is said ("Hackathon"). A short or common name (Claude, ChatGPT, computer) wakes it more often when a TV or a podcast says it |
+| Test the wake word (30 s) | the ear listens on your microphone for 30 s and shows each look on the bar: what it read and whether it would wake. Nothing opens, nothing is sent, nothing is kept, and Talk does not act on what you say meanwhile |
+| Hide after quiet | 5 minutes (the default), 15 minutes, 1 hour or never. The quiet counts from the last thing that happened (your words, its words, a step it took, a question on the bar), so it never hides while it works or right after |
+| Start at login, asleep | the ear starts each time you log in, asleep, so "hey Hekaton" works with nothing open |
+
+To turn the wake word off altogether, set `"wake": false` in `%LOCALAPPDATA%\hekaton-talk\settings.json`: then hiding only hides.
 
 ## On a Mac
 

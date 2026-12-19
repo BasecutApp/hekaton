@@ -290,4 +290,25 @@ r.READ = 1; t0 = time.time()
 try: r(np.zeros(7, np.float32)); assert False, "a hung reader must not hang Talk"
 except RuntimeError as e: assert "no answer" in str(e) and time.time() - t0 < 5 and r.p is None, e
 assert r(np.zeros(3, np.float32)) == "3 samples"; r.close(); os.unlink(fake.name)
+
+# the quiet clock counts from the last thing that happened, not the person's last words: Talk slept the moment an 811 s job
+# ended, with the person watching it (2026-12-19). The quiet time is a setting, "never" included.
+app = new(); app.brain.busy = False; app.over = True
+app.heard_at = time.time() - 765  # the person's last words; then Talk played for 811 s and said how it went
+for _ in range(3): app.show("acts", [{"action": "left_click"}])
+app.show("says", "Done. The run is over: we beat the boss.")
+assert app.drowsy() is None, "it slept the moment a long job ended"
+app.heard_at = time.time() - 301; assert app.drowsy() == "5 quiet minutes"
+app.brain.busy = True; assert app.drowsy() is None, "never while it works"
+app.brain.busy = False; app.cfg["quiet_minutes"] = 0; assert app.drowsy() is None, "never, as set"
+app.cfg["quiet_minutes"] = 15; assert app.drowsy() is None; app.heard_at = time.time() - 901; assert app.drowsy() == "15 quiet minutes"
+app.heard_at = time.time() - 901; app.question = {"text": "Press Send?"}; assert app.drowsy() is None, "never with a question up"
+# the wake name is a setting: Hekaton with its sound-alikes, or other names as written
+import wake
+app = new(); app.change("names", "hackathon,  Claude"); assert app.cfg["names"] == "Hekaton, Claude" and wake.wake("Hey Claude, open my mail.") == (True, "open my mail.")
+assert wake.wake("Hey Hackathon, open it")[0] and not wake.wake("Hey cloud, open it")[0]
+app.change("names", ""); assert app.cfg["names"] == "Hekaton" and not wake.wake("Hey Claude, open my mail.")[0]
+# opened by hand, Talk goes through the ear; tests, a named setting or a first request do not
+a = types.SimpleNamespace(**{**A, "wav": None, "fresh": False, "from_ear": False, "no_bar": False, "scene": None, "no_mic": False, "say": None, "record": None, "at": None, "film": False})
+assert not talk.through_ear(types.SimpleNamespace(**{**vars(a), "fresh": True})) and not talk.through_ear(types.SimpleNamespace(**{**vars(a), "brain": "opus"}))
 print("all parts pass")

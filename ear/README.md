@@ -33,7 +33,11 @@ No graphics card while asleep. How it was measured, and how well it wakes, is in
 
 ## With Hekaton Talk
 
-When Talk sits beside the ear (`talk\talk.py` next to `ear\`), "hey Hekaton" opens Talk instead, and the rest of the sentence is your first request: "hey Hekaton, show me where the settings are". Ctrl+Alt+Space (or the key set in Talk's menu) opens it too. While Talk is open it has the microphone and the key; "go away", "ignore me" or 5 quiet minutes close it, and the ear listens for its name again. `--talk off` keeps the ear on its own.
+When Talk sits beside the ear (`talk\talk.py` next to `ear\`), "hey Hekaton" opens Talk instead, and the rest of the sentence is your first request: "hey Hekaton, show me where the settings are". Ctrl+Alt+Space (or the key set in Talk's menu) opens it too. While Talk is open it has the microphone and the key; "go away", "ignore me" or 5 quiet minutes close it, and the ear listens for its name again. Talk opened by hand starts the ear if it does not run (`--open`) or asks the one that runs, so one of the two listens at a time; a second ear started by mistake ends at once. Stop listening in Talk's menu ends both. `--talk off` keeps the ear on its own.
+
+- `--names "Hekaton, Claude"` sets the names it wakes to; without it, Talk's "Wake name..." setting.
+- `--test 30` is the wake test in Talk's menu: 30 s on the microphone, each look printed with what it read and whether it would wake. It opens nothing, sends nothing and keeps nothing.
+- Each look while asleep goes in `ear.log` in the ear's folder, with the time and what came of it. The words read are kept only when they could be a try at waking it ("hey", or a name), so the log is no record of what is said near the computer.
 
 ## What happens when you talk
 

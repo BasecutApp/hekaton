@@ -112,9 +112,9 @@ pub fn form_schema() -> Value {
             },
             "voice": {
                 "type": "boolean",
-                "title": "Voice: listen for \"hey Hekaton\"?",
-                "description": "Only after the wake words is anything heard. Yes also starts the ear each time you log in. Needs Hekaton's ear.",
-                "default": false
+                "title": "Voice: listen for \"hey Hekaton\"? (recommended)",
+                "description": "The sound stays on this computer and nothing is recorded; nothing is heard before the wake words. Yes starts Hekaton's ear, asleep, each time you log in. Stop listening in Talk's menu turns it off.",
+                "default": true
             },
             "apps": {
                 "type": "string",
@@ -354,12 +354,12 @@ pub fn run_terminal(
     };
     writeln!(
         out,
-        "Voice: listen for \"hey Hekaton\", starting at each login? Nothing is heard before those words. y/N"
+        "Voice: listen for \"hey Hekaton\", starting at each login? The sound stays on this computer and nothing is recorded. (Enter = yes) Y/n"
     )?;
     let Some(v) = read_answer() else {
         return stopped(out);
     };
-    a.voice = matches!(v.trim().to_lowercase().as_str(), "y" | "yes");
+    a.voice = !matches!(v.trim().to_lowercase().as_str(), "n" | "no");
     if ask_apps {
         writeln!(
             out,
@@ -507,7 +507,7 @@ mod tests {
     #[test]
     fn the_terminal_takes_enter_as_the_recommended_answer_and_end_of_input_changes_nothing() {
         let (_dir, cfg) = temp_config("{}");
-        let mut answers = vec!["\n", "2\n", "y\n", "chrome.exe\n"].into_iter();
+        let mut answers = vec!["\n", "2\n", "\n", "chrome.exe\n"].into_iter();
         let mut read = || answers.next().map(str::to_string);
         let mut out = Vec::new();
         assert_eq!(run_terminal(&cfg, &mut read, &mut out, true).unwrap(), 0);
