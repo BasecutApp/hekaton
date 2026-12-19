@@ -59,9 +59,10 @@ Add-Type -Namespace W -Name U -MemberDefinition @"
 # seconds on the test window's clock (testapp.ps1 Note): local time read as UTC
 function Now-At { [math]::Round(((Get-Date) - [datetime]'1970-01-01').TotalSeconds, 3) }
 function Start-Person($after, $what, $mark) {
-    # the stand-in writes the moment of its first event to $mark, then acts
-    $stamp = "[math]::Round(((Get-Date) - [datetime]'1970-01-01').TotalSeconds, 3) | Set-Content '$mark'"
-    $body = $Person + "`nStart-Sleep -Milliseconds $after`n" + $stamp + "`n" + $what
+    # the stand-in reads the clock right before its first event and writes it to $mark after acting,
+    # so the file write does not sit between the stamp and the event
+    $stamp = "`$t0 = [math]::Round(((Get-Date) - [datetime]'1970-01-01').TotalSeconds, 3)"
+    $body = $Person + "`nStart-Sleep -Milliseconds $after`n" + $stamp + "`n" + $what + "`n`$t0 | Set-Content '$mark'"
     $file = Join-Path $Work "person-$([guid]::NewGuid().ToString('N').Substring(0,6)).ps1"
     Set-Content $file $body -Encoding utf8
     Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $file -WindowStyle Hidden -PassThru
@@ -169,7 +170,7 @@ if ($mcp) { $mcp.StandardInput.Close(); [void]$mcp.WaitForExit(8000); Record 'br
 
 # ------------------------------------------------------------------------------ 3. a small job
 try {
-    $r = Hk @{ actions = @(@{ action = 'window'; op = 'focus'; window = 'HK Test Form' }, @{ action = 'fill'; window = 'HK Test Form'; params = @{ Name = 'Ada Lovelace' } }, @{ action = 'click_text'; text = 'Save'; window = 'HK Test Form' }, @{ action = 'read_text'; window = 'HK Test Form' }) } 'job: fill, save, read'
+    $r = Hk @{ actions = @(@{ action = 'window'; op = 'focus'; window = 'HK Test Form' }, @{ action = 'fill'; window = 'HK Test Form'; params = @{ Name = 'Ada Lovelace' } }, @{ action = 'click_text'; text = 'Save'; window = 'HK Test Form' }, @{ action = 'find_text'; text = 'Saved'; window = 'HK Test Form' }) } 'job: fill, save, read'
     $named = @(App-Events | Where-Object what -eq 'name' | Select-Object -Last 1).value
     Record 'job: fill, click and read back' ($named -eq 'Ada Lovelace' -and $r.text -match 'Saved \d+ times') "name box holds '$named'" $r.ms
 } catch { Record 'job' $false $_ }
