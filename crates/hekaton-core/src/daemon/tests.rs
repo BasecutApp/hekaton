@@ -1233,7 +1233,8 @@ fn a_job_keeps_the_sign_up_until_it_ends_and_a_stop_ends_it_too() {
         "the heartbeat is the same word"
     );
     r.post("/job", json!({"end": true}));
-    assert_eq!(r.fake.jobs(), [minute, minute, None]);
+    let end = Some(std::time::Duration::ZERO);
+    assert_eq!(r.fake.jobs(), [minute, minute, end], "an end is not a stop");
     r.post("/pause", json!({}));
     assert_eq!(r.fake.jobs().last(), Some(&None), "a stop takes it down");
     let said = r.fake.jobs().len();

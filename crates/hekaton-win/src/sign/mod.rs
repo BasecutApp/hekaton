@@ -104,6 +104,15 @@ impl Shared {
             self.end_ms.store(now + END_AFTER_MS, Ordering::Relaxed);
             return;
         };
+        if left.is_zero() {
+            // `hekaton job end`: another app may still be acting (hk-review 16). A step in the last
+            // moment keeps the sign up under the hold rule; otherwise it goes down as before.
+            self.job_ms.store(0, Ordering::Relaxed);
+            if !hekaton_core::signart::still_acting(self.since_ms(&self.last_ms)) {
+                self.end_ms.store(now + END_AFTER_MS, Ordering::Relaxed);
+            }
+            return;
+        }
         let left = left.min(JOB_MAX).as_millis() as u64;
         self.end_ms.store(0, Ordering::Relaxed);
         self.job_ms.store(now + left, Ordering::Relaxed);
@@ -868,6 +877,27 @@ mod tests {
             "up from the start of a job"
         );
         assert!(down_within(&shared, 1500), "no heartbeat: down by itself");
+    }
+
+    #[test]
+    fn one_apps_job_end_leaves_the_sign_up_while_another_app_acts() {
+        let shared = held(1000);
+        shared.job(Some(Duration::from_millis(60_000)));
+        shared.driving(); // another app's step, a moment ago
+        shared.job(Some(Duration::ZERO));
+        assert!(
+            !down_within(&shared, 600),
+            "Talk's job ended, but someone acted a moment ago"
+        );
+        assert!(
+            down_within(&shared, 1500),
+            "then the hold rule takes it down"
+        );
+        // a job end with nobody acting lately: down at once, as before
+        let shared = held(5000);
+        shared.job(Some(Duration::from_millis(60_000)));
+        shared.job(Some(Duration::ZERO)); // no step since the job began
+        assert!(down_within(&shared, 1000));
     }
 
     #[test]

@@ -25,6 +25,11 @@ pub const MOUSE_RECENT: Duration = Duration::from_secs(3);
 /// The sign thread's timer while the sign is up or still fading.
 pub const TICK_MS: u32 = 50;
 
+/// At a job's end: did a step come so lately (`quiet` ms ago) that someone else may still be acting?
+pub fn still_acting(quiet: u64) -> bool {
+    quiet <= GRACE.as_millis() as u64
+}
+
 /// The rule for taking the sign down. `end` and `job` are times like `now` (0 = none), `quiet` is
 /// how long ago the last step was, in ms, `person` the ticks in which the person used the computer
 /// since the last step.

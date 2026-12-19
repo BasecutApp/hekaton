@@ -720,8 +720,9 @@ pub trait Backend: Send + Sync {
     /// itself some seconds after the last call.
     fn driving(&self) {}
 
-    /// A job is running: keep the sign up for this long unless more is said. `None`: the job is over,
-    /// or the person said stop, so the sign goes down now and the pointer is theirs again.
+    /// A job is running: keep the sign up for this long unless more is said. `None`: the person said
+    /// stop, so the sign goes down now and the pointer is theirs again. `Some(ZERO)`: the job is
+    /// over; the sign goes down unless a step came a moment ago (another app may still be acting).
     fn driving_job(&self, _left: Option<Duration>) {}
 
     // ------------------------------------------------------------------ provided helpers

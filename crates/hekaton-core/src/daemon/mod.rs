@@ -391,9 +391,14 @@ impl Daemon {
             // the pointer stay as they are in between. Said again, it is the heartbeat.
             "job" => {
                 let ends = args.get("end").is_some_and(crate::config::truthy);
-                let left = (!ends).then(|| std::time::Duration::from_secs(60));
+                // an end is `ZERO`, not `None`: `None` is a stop and takes the sign down at once
+                let left = if ends {
+                    std::time::Duration::ZERO
+                } else {
+                    std::time::Duration::from_secs(60)
+                };
                 if ends || !self.computer.pause_flag().is_paused() {
-                    self.computer.backend().driving_job(left);
+                    self.computer.backend().driving_job(Some(left));
                 }
                 Response::json(
                     200,

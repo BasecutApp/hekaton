@@ -105,6 +105,15 @@ impl Shared {
             self.end_ms.store(now + END_AFTER_MS, Ordering::Relaxed);
             return;
         };
+        if left.is_zero() {
+            // `hekaton job end`: another app may still be acting (hk-review 16). A step in the last
+            // moment keeps the sign up under the hold rule; otherwise it goes down as before.
+            self.job_ms.store(0, Ordering::Relaxed);
+            if !hekaton_core::signart::still_acting(self.since_ms(&self.last_ms)) {
+                self.end_ms.store(now + END_AFTER_MS, Ordering::Relaxed);
+            }
+            return;
+        }
         let left = left.min(JOB_MAX).as_millis() as u64;
         self.end_ms.store(0, Ordering::Relaxed);
         self.job_ms.store(now + left, Ordering::Relaxed);

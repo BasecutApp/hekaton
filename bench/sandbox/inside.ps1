@@ -24,16 +24,16 @@ New-Item -ItemType Directory -Force $Results, $Work | Out-Null
 $Log = Join-Path $Results 'run.log'
 $AppLog = Join-Path $Results 'testapp.jsonl'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$results = New-Object System.Collections.ArrayList
+$Checks = New-Object System.Collections.ArrayList  # not results: PowerShell names ignore case, that one is -Results
 "start $(Get-Date -Format s) on $env:COMPUTERNAME" | Out-File $Log -Encoding utf8
 
 function Say($text) { "$(Get-Date -Format HH:mm:ss) $text" | Out-File $Log -Append -Encoding utf8 }
 function Record($name, [bool]$pass, $detail, $ms = $null) {
-    [void]$results.Add([ordered]@{ check = $name; pass = $pass; detail = "$detail"; ms = $ms })
+    [void]$Checks.Add([ordered]@{ check = $name; pass = $pass; detail = "$detail"; ms = $ms })
     Say ("{0} {1}: {2}" -f ($(if ($pass) { 'PASS' } else { 'FAIL' })), $name, $detail)
 }
 function Info($name, $detail) {
-    [void]$results.Add([ordered]@{ check = $name; pass = $null; detail = "$detail"; ms = $null })
+    [void]$Checks.Add([ordered]@{ check = $name; pass = $null; detail = "$detail"; ms = $null })
     Say "INFO $name`: $detail"
 }
 
@@ -159,7 +159,7 @@ if ($mcp) { $mcp.StandardInput.Close(); [void]$mcp.WaitForExit(5000); Record 'br
 
 # ------------------------------------------------------------------------------ 3. a small job
 try {
-    $r = Hk @{ actions = @(@{ action = 'fill'; window = 'HK Test Form'; params = @{ Name = 'Ada Lovelace' } }, @{ action = 'click_text'; text = 'Save'; window = 'HK Test Form' }, @{ action = 'read_text'; window = 'HK Test Form' }) } 'job: fill, save, read'
+    $r = Hk @{ actions = @(@{ action = 'window'; op = 'focus'; window = 'HK Test Form' }, @{ action = 'fill'; window = 'HK Test Form'; params = @{ Name = 'Ada Lovelace' } }, @{ action = 'click_text'; text = 'Save'; window = 'HK Test Form' }, @{ action = 'read_text'; window = 'HK Test Form' }) } 'job: fill, save, read'
     $named = @(App-Events | Where-Object what -eq 'name' | Select-Object -Last 1).value
     Record 'job: fill, click and read back' ($named -eq 'Ada Lovelace' -and $r.text -match 'Saved \d+ times') "name box holds '$named'" $r.ms
 } catch { Record 'job' $false $_ }
@@ -167,9 +167,12 @@ try {
 # ------------------------------------------------------------------------------ 4. hand-back and 5. stop key
 function Interrupted($label, $act) {
     $before = @(App-Events | Where-Object what -eq 'save').Count
+    Hk @{ action = 'window'; op = 'focus'; window = 'HK Test Form' } "$label, focus the form" | Out-Null
     $person = Start-Person 2000 $act
     $r = Hk @{ action = 'loop'; steps = @(@{ action = 'click_text'; text = 'Save'; window = 'HK Test Form' }, @{ action = 'wait'; duration = 0.3 }); repeat = 60; timeout = 30 } $label
     $saves = @(App-Events | Where-Object what -eq 'save').Count - $before
+    [void]$person.WaitForExit(10000)  # its input must land before the resume, not after
+    Start-Sleep -Milliseconds 300
     $status = (& $Exe status 2>&1 | Out-String)
     $paused = $status -match 'paused: true'
     & $Exe resume 2>&1 | Out-Null
@@ -255,12 +258,12 @@ Stop-Process -Id $form.Id -Force -ErrorAction SilentlyContinue
 & $Exe stop 2>&1 | Out-Null
 Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue
 
-$passed = @($results | Where-Object { $_.pass -eq $true }).Count
-$failed = @($results | Where-Object { $_.pass -eq $false }).Count
-[ordered]@{ when = (Get-Date -Format s); build = (& $Exe --version 2>&1 | Out-String).Trim(); passed = $passed; failed = $failed; costs = $costs; checks = $results } |
+$passed = @($Checks | Where-Object { $_.pass -eq $true }).Count
+$failed = @($Checks | Where-Object { $_.pass -eq $false }).Count
+[ordered]@{ when = (Get-Date -Format s); build = (& $Exe --version 2>&1 | Out-String).Trim(); passed = $passed; failed = $failed; costs = $costs; checks = $Checks } |
     ConvertTo-Json -Depth 6 | Out-File (Join-Path $Results 'results.json') -Encoding utf8
 $md = @("# Hekaton screen tests ($(Get-Date -Format 'yyyy-MM-dd HH:mm'))", '', "$passed passed, $failed failed.", '', '| Check | Result | Detail | ms |', '|---|---|---|---|')
-foreach ($c in $results) { $md += "| $($c.check) | $(if ($c.pass -eq $true) { 'pass' } elseif ($c.pass -eq $false) { 'FAIL' } else { 'info' }) | $(($c.detail -replace '\|', '/') -replace "`r?`n", ' ') | $($c.ms) |" }
+foreach ($c in $Checks) { $md += "| $($c.check) | $(if ($c.pass -eq $true) { 'pass' } elseif ($c.pass -eq $false) { 'FAIL' } else { 'info' }) | $(($c.detail -replace '\|', '/') -replace "`r?`n", ' ') | $($c.ms) |" }
 $md | Out-File (Join-Path $Results 'results.md') -Encoding utf8
 Say "end: $passed passed, $failed failed"
 'done' | Out-File (Join-Path $Results 'done.flag') -Encoding ascii
