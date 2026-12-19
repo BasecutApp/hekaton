@@ -5,8 +5,16 @@
 #
 # It downloads hekaton-macos.zip, checks it against SHA256SUMS.txt (and against HEKATON_SHA256
 # when you set it to the hash published in the README), installs hekaton.app into
-# ~/Applications with its LaunchAgent, and adds the MCP server to the AI apps it finds
-# (`hekaton connect`). HEKATON_VERSION=v0.5.1 picks a release (default: the latest).
+# ~/Applications with its LaunchAgent, adds the MCP server to the AI apps it finds
+# (`hekaton connect`), and the first time shows the safety notice and 4 setup questions. If you
+# say yes to voice it sets up the ear ("hey Hekaton"): hekaton.app/Contents/Resources/voice.sh.
+#
+# Run it again to update (settings and answers stay); `hekaton update` does the same.
+# `hekaton uninstall` removes everything it added.
+#
+# HEKATON_VERSION=v0.5.1 picks a release (default: the latest).
+# HEKATON_INSTALL_VOICE=1 / 0 sets up voice / skips it without asking.
+# HEKATON_INSTALL_QUIET=1 asks nothing (the notice then waits for `hekaton acknowledge`).
 # HEKATON_DRY_RUN=1 stops after the download is checked and unpacked (tests).
 set -euo pipefail
 
@@ -52,18 +60,41 @@ fi
 # across updates, and re-signing here would change the app's identity.
 bash "$WORK/hekaton-macos/install.sh" --app "$WORK/hekaton-macos/hekaton.app" --keep-signature --yes
 
-BIN="$HOME/Applications/hekaton.app/Contents/MacOS/hekaton"
+APP="$HOME/Applications/hekaton.app"
+BIN="$APP/Contents/MacOS/hekaton"
+DATA="$HOME/Library/Application Support/hekaton"
 echo "==> Adding Hekaton to the AI apps on this Mac (Claude Code, Claude Desktop, Codex, Hermes, Cursor)"
 "$BIN" connect || true
+
+# `curl | bash` reads the script from the pipe, so the questions read the keyboard (/dev/tty).
+if [ "${HEKATON_INSTALL_QUIET:-0}" != 1 ] && [ ! -f "$DATA/acknowledged.json" ] && (: </dev/tty) 2>/dev/null; then
+  echo
+  HEKATON_INSTALL_RUNNING=1 "$BIN" acknowledge </dev/tty || true
+fi
+
+# Voice: asked for, answered yes in setup, or already set up (an update keeps it).
+VOICE="${HEKATON_INSTALL_VOICE:-}"
+if [ -z "$VOICE" ]; then
+  VOICE=0
+  if [ "$(plutil -extract voice raw -o - "$DATA/config.json" 2>/dev/null)" = true ] \
+    || [ -f "$HOME/Library/Application Support/hekaton-ear/venv/ready" ]; then
+    VOICE=1
+  fi
+fi
+if [ "$VOICE" = 1 ]; then
+  bash "$APP/Contents/Resources/voice.sh" || echo "Voice is not set up yet; run: hekaton update"
+fi
 
 cat <<EOF
 
 Hekaton is installed: $BIN
 
-Still to do, once:
-  1. In System Settings > Privacy & Security, switch Hekaton ON under Accessibility and under
-     Screen & System Audio Recording.
-  2. Read and accept the safety notice, then answer 3 quick setup questions:   "$BIN" acknowledge
-  3. An AI app installed later:   "$BIN" connect
-     Any other MCP app: add this server   { "command": "$BIN", "args": ["mcp"] }
+Now open your AI app (Claude, ChatGPT, Codex, Cursor) and ask it to do something on this Mac.
+
+Once, if you have not yet: in System Settings > Privacy & Security, switch Hekaton ON under
+Accessibility and under Screen & System Audio Recording.
+
+Later:  "$BIN" update   "$BIN" uninstall   "$BIN" setup (change your answers, turn voice on)
+An AI app installed later:  "$BIN" connect
+Any other MCP app: add this server   { "command": "$BIN", "args": ["mcp"] }
 EOF

@@ -145,6 +145,15 @@ info "Assembling $APP (version $VERSION)"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp "$WORK/$BIN_NAME" "$APP/Contents/MacOS/$BIN_NAME"
+# The ear and the scripts `hekaton update`, `hekaton setup` and `hekaton uninstall` run travel
+# inside the app, signed with it. Nothing writes here at run time (the ear runs with
+# PYTHONDONTWRITEBYTECODE), so the signature stays whole.
+mkdir -p "$APP/Contents/Resources/ear"
+for f in ear.py wake.py requirements.txt start-ear.sh README.md; do
+  cp "$REPO_ROOT/ear/$f" "$APP/Contents/Resources/ear/$f"
+done
+cp "$PKG_DIR/voice.sh" "$PKG_DIR/uninstall.sh" "$PKG_DIR/lib.sh" "$APP/Contents/Resources/"
+chmod 755 "$APP/Contents/Resources/voice.sh" "$APP/Contents/Resources/uninstall.sh" "$APP/Contents/Resources/ear/start-ear.sh"
 printf 'APPL????' >"$APP/Contents/PkgInfo"
 
 # LSUIElement: no Dock icon and no app menu, but the app may still show a menu-bar item.
