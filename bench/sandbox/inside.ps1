@@ -258,7 +258,7 @@ try {
 try {
     Start-Sleep -Seconds 5
     $idle = Cost $daemon.Id $IdleSeconds
-    Info 'cost idle' ("{0}% CPU of one core, {1} MB private, {2} wake-ups/s over {3} s" -f $idle.cpu_pct, $idle.private_mb, $idle.wakeups_s, $IdleSeconds)
+    Info 'cost idle, right after work' ("{0}% CPU of one core, {1} MB private, {2} wake-ups/s over {3} s (the screen capture stays open 120 s after its last use)" -f $idle.cpu_pct, $idle.private_mb, $idle.wakeups_s, $IdleSeconds)
     # the loop refuses unless the form is in front
     Hk @{ action = 'window'; op = 'focus'; window = 'HK Test Form' } 'cost, focus the form' | Out-Null
     $busy = Start-Job -ScriptBlock { param($exe, $port, $data)
@@ -270,7 +270,11 @@ try {
     $working = Cost $daemon.Id 20
     Wait-Job $busy -Timeout 30 | Out-Null; Remove-Job $busy -Force
     Info 'cost working (clicking and reading in a loop)' ("{0}% CPU of one core, {1} MB private, {2} wake-ups/s over 20 s" -f $working.cpu_pct, $working.private_mb, $working.wakeups_s)
-    $costs = [ordered]@{ idle = $idle; working = $working }
+    # what an always-on daemon costs most of the day: after the screen capture is let go
+    Start-Sleep -Seconds 130
+    $settled = Cost $daemon.Id 30
+    Info 'cost idle, settled (2 min after the last step)' ("{0}% CPU of one core, {1} MB private, {2} wake-ups/s over 30 s" -f $settled.cpu_pct, $settled.private_mb, $settled.wakeups_s)
+    $costs = [ordered]@{ idle = $idle; working = $working; settled = $settled }
 } catch { Record 'cost' $false $_ }
 
 # ------------------------------------------------------------------------------ end
