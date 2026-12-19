@@ -416,8 +416,13 @@ class App:
     def restart(self): threading.Thread(target=self.begin, daemon=True).start()
     def quit(self): self.bar.put("quit", 0) if self.bar else self.end()
     def end(self):
-        """The bar is gone already; the models get a moment to finish, then they are ended."""
-        self.over = True; self.answer(False) if self.question else None; left = self.crew.away(); self.brain and self.brain.close(); [t.join(4) for t in left]; self.job(False)
+        """The bar is gone already: everything Talk started ends, at the same time, in a few seconds at most. Its model, its hands and their bridges with them."""
+        t0 = time.time(); busy = self.working; self.over = True; self.answer(False) if self.question else None
+        if busy: self.hekaton("pause"); self.hekaton("resume")  # a rule Hekaton still runs must not go on clicking with nobody to watch it
+        with self.gate: b, self.brain = self.brain, None
+        left = self.crew.away()
+        if b: c = threading.Thread(target=b.close, daemon=True); c.start(); left.append(c)
+        [t.join(4) for t in left]; self.job(False); self.log("note", f"closed in {time.time() - t0:.1f} s")
 
     def begin(self, quiet=False):
         """quiet: started by the person's own words, so the bar keeps showing them instead of notes."""
@@ -462,6 +467,7 @@ def main():
         else: th.join()
     except KeyboardInterrupt: pass
     finally: app.end()
+    os._exit(0)  # all is closed: leave now, so the microphone, the graphics card or Qt cannot hold the process at exit (Hekaton's ear waits for it to end)
 
 
 if __name__ == "__main__": main()
