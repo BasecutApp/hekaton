@@ -115,9 +115,15 @@ def paced(a, gap):
     a["actions"] = out; return a
 
 
+# what show mode lets through: looking, waiting, and getting to the right page (hk-review: a list of acting
+# names missed shortcut, recipe, excel and file_dialog, so anything not named here counts as acting)
+LOOKS = {None, "screenshot", "zoom", "read", "read_text", "read_field", "find_text", "list_windows", "wait", "wait_for_text", "wait_for_file",
+         "cursor_position", "status", "list_files", "recipe_list", "clipboard_get", "loop", "if", "goto", "open_app", "scroll", "mouse_move"}
+
+
 def acting(a):
     """Does this call press, type or move anything in an app?"""
-    return any(s.get("action") in ACTS - {"goto", "open_app", "scroll"} or s.get("action") in ("left_mouse_down", "left_mouse_up", "hold_key", "replace_word", "chase") for s in steps_in(a))
+    return any(s.get("action") not in LOOKS for s in steps_in(a))
 
 
 SHOWN = "Not run: they asked to be shown where, not to have it done. Mark the place with show, one step at a time, and let them click."

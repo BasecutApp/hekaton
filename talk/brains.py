@@ -119,7 +119,7 @@ class Claude:
     def __init__(self, cfg, show, work, env, hands=None, hand=None):
         self.show, self.ready, self.busy, self.look, self.gone, self.last = show, threading.Event(), True, None, False, ""; self.cut = self.fresh = False
         work.mkdir(parents=True, exist_ok=True); self.session, self.real, self.apps = f"{'hand' if hand else 'talk'}-{uuid.uuid4().hex[:8]}", not hands, cfg["apps"]
-        e = {**env, "HEKATON_ASK_FIRST": "1", **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {"TALK_GAP": str(pace(cfg)["gap"])})}
+        e = {**env, "HEKATON_ASK_FIRST": "1", "HEKATON_SETUP": "0", **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {"TALK_GAP": str(pace(cfg)["gap"])})}
         server = hands or {"command": sys.executable.replace("pythonw", "python"), "args": [str(Path(__file__).with_name("bridge.py")), self.session, str(HEKATON), "mcp"], "env": e}
         (work / "mcp.json").write_text(json.dumps({"mcpServers": {"hands": server}}))
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC", "PYTHON", "VIRTUAL"))}

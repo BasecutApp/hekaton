@@ -198,7 +198,7 @@ def listen(a, app, show, hear):
 class App:
     """What the bar's buttons, the voice and the model all talk to."""
     def __init__(self, a, log):
-        self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.reply, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, queue.Queue(), secrets.token_hex(16)
+        self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.asks, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, [], secrets.token_hex(16); self.asks_lock = threading.Lock()
         self.file = HOME / "settings.json"; self.planned = self.job_app = ""; self.showing = False; self.t0 = time.time(); self.gate = threading.Lock(); self.asleep, self.spotter, self.heard_at = False, None, time.time()
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
@@ -215,7 +215,7 @@ class App:
                     except OSError: pass
                     finally: me and app.crew.turns.give(me); app.put("hand", {"name": q["turn"], "acting": False})
                 else: self.wfile.write((json.dumps(app.asked(q)) + "\n").encode())
-        self.doing = ""; self.acts = self.marked = self.jobs = 0; self.acted = self.over = self.waking = False; self.used = time.time(); self.hear = None; threading.Thread(target=self.beat, daemon=True).start(); self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Asked); self.server.daemon_threads = True; threading.Thread(target=self.server.serve_forever, args=(3600,), daemon=True).start()  # nothing calls shutdown, so it need not wake twice a second to look
+        self.doing = ""; self.acts = self.marked = self.jobs = 0; self.acted = self.over = self.waking = self.again = False; self.starting = threading.Lock(); self.used = time.time(); self.hear = None; threading.Thread(target=self.beat, daemon=True).start(); self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Asked); self.server.daemon_threads = True; threading.Thread(target=self.server.serve_forever, args=(3600,), daemon=True).start()  # nothing calls shutdown, so it need not wake twice a second to look
 
     live = property(lambda s: bool(s.brain and s.brain.live))
     working = property(lambda s: bool(s.brain and s.brain.busy) or s.crew.busy)
@@ -276,16 +276,24 @@ class App:
         return {}
 
     def wait(self, question, default):
-        while not self.reply.empty(): self.reply.get()
-        self.question = question; self.log("ask", question["text"])
+        """Put a question on the bar and wait for the person. Several can be up at once (two hands, a card and a countdown): the bar shows the newest, an answer goes to that one only, and the one under it comes back when it ends (hk-review: a "no" to the shown Send went to an older question, and Send was pressed)."""
+        mine = (question, queue.Queue())
+        with self.asks_lock: self.asks.append(mine); self.question = question
+        self.log("ask", question["text"])
         if self.bar: self.bar.put("question", question)
-        try: r = self.reply.get(timeout=max(0.1, question.get("until", time.time() + 110) - time.time()))
+        try: r = mine[1].get(timeout=max(0.1, question.get("until", time.time() + 110) - time.time()))
         except queue.Empty: r = default
-        self.question = None; self.log("answer", "yes" if r else "no"); self.bar and self.bar.put("question", None); return r
+        with self.asks_lock:
+            self.asks = [x for x in self.asks if x is not mine]; was_shown = self.question is question
+            if was_shown: self.question = self.asks[-1][0] if self.asks else None
+        self.log("answer", "yes" if r else "no")
+        if self.bar and was_shown: self.bar.put("question", self.question)
+        return r
 
     def answer(self, yes):
         if yes and not self.stopped: self.hekaton("resume")  # moving the mouse to the bar's button handed the mouse back: that click says go ahead
-        self.reply.put(yes)
+        with self.asks_lock: shown = self.asks[-1][1] if self.asks else None
+        if shown: shown.put(yes)
 
     # what the person does
     def brake(self, words):
@@ -336,8 +344,10 @@ class App:
     def warm(self):
         """Start the model if it is not running, once, without waiting for it."""
         self.used = time.time()
-        if self.brain or self.waking: return
-        self.waking = True; threading.Thread(target=self.begin, args=(True,), daemon=True).start()
+        with self.starting:
+            if self.brain or self.waking: return
+            self.waking = True
+        threading.Thread(target=self.begin, args=(True,), daemon=True).start()
 
     def go(self): self.stopped = False; self.hekaton("resume"); self.log("note", "Hekaton may act again"); self.mood()
 
@@ -413,7 +423,12 @@ class App:
         if not self.a.fresh: HOME.mkdir(parents=True, exist_ok=True); self.file.write_text(json.dumps(self.cfg, indent=1), encoding="utf-8")
     def change(self, key, value): self.cfg[key] = value; self.save(); self.restart() if key not in ("countdown", "key") else None
     def forget(self): self.change("memory", "")
-    def restart(self): threading.Thread(target=self.begin, daemon=True).start()
+    def restart(self):
+        """Start the model again with new settings. One start at a time: if one is under way, it starts over once it ends (hk-review: two models started, one leaked)."""
+        with self.starting:
+            if self.waking: self.again = True; return
+            self.waking = True
+        threading.Thread(target=self.begin, daemon=True).start()
     def quit(self): self.bar.put("quit", 0) if self.bar else self.end()
     def end(self):
         """The bar is gone already: everything Talk started ends, at the same time, in a few seconds at most. Its model, its hands and their bridges with them."""
@@ -427,7 +442,9 @@ class App:
     def begin(self, quiet=False):
         """quiet: started by the person's own words, so the bar keeps showing them instead of notes."""
         try: self.start(quiet)
-        finally: self.waking = False
+        finally:
+            with self.starting: self.waking, again, self.again = False, self.again, False
+            if again: self.restart()
 
     def start(self, quiet):
         old, self.brain = self.brain, None; self.crew.away()

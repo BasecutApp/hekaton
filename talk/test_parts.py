@@ -254,4 +254,8 @@ def gone(): x = threading.Thread(target=lambda: (time.sleep(.3), shut.append("ha
 app.crew.away = gone
 t0 = time.time(); app.end(); assert sorted(shut) == ["brain", "hand"] and time.time() - t0 < .55 and ran[:2] == ["pause", "resume"] and app.brain is None, (shut, time.time() - t0, ran)
 app = new(); app.brain.busy = False; ran.clear(); app.end(); assert "pause" not in ran, "an idle Talk has nothing to stop"
+app = new(); live, most, starts = [0], [0], []
+def one_start(quiet): live[0] += 1; most[0] = max(most[0], live[0]); starts.append(quiet); time.sleep(.15); live[0] -= 1
+app.start = one_start; app.restart(); app.restart(); app.restart(); app.warm(); time.sleep(.6)
+assert most[0] == 1 and len(starts) == 2, (most, starts)  # never two models starting at once; the settings changed during a start start it once more
 print("all parts pass")

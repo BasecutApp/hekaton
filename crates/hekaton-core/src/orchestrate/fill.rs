@@ -710,11 +710,17 @@ impl Ctx<'_> {
                         date_in_shown_order(d, &shown)
                     })
                     .unwrap_or_else(|| text.to_string());
+                // a value never ends in a press of Enter: in a chat box that would send it
+                // (hk-review, 2026-12-18). One inside the text is put to the person first.
+                let typed = typed.trim_end_matches(['\r', '\n']);
+                if typed.contains('\n') {
+                    self.ask_about_key("\n", None)?;
+                }
                 self.send_combo(self.select_all(), 1)?;
                 if typed.is_empty() {
                     self.send_combo("delete", 1)?;
                 } else {
-                    self.type_text(&typed)?;
+                    self.type_text(typed)?;
                 }
                 Ok("typed")
             },
