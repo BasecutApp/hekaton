@@ -187,18 +187,20 @@ function Interrupted($label, $act) {
     Start-Sleep -Milliseconds 200
     $saved = @(App-Events | Where-Object what -eq 'save' | Select-Object -Skip $before)
     $at = [double](Get-Content $mark -ErrorAction SilentlyContinue | Select-Object -First 1)
-    # Save clicks that landed after the person's first event: Hekaton input that went out after it
-    $after = @($saved | Where-Object { [double]$_.at -gt $at }).Count
+    # presses on Save that began after the person's first event: Hekaton input that went out after
+    # it. A click already pressed is let go (a held button must not stay down), so its click event
+    # may come a little after.
+    $after = @(App-Events | Where-Object { $_.what -eq 'press' -and [double]$_.at -gt $at }).Count
     Start-Sleep -Milliseconds 300
     $status = (& $Exe status 2>&1 | Out-String)
     $paused = $status -match 'paused: true'
     & $Exe resume 2>&1 | Out-Null
-    return @{ r = $r; at = $at; saves = $saved.Count; before = $saved.Count - $after; after = $after; paused = $paused; person = $person; stop_ms = [math]::Round(1000 * ($ended - $at)) }
+    return @{ r = $r; at = $at; saves = $saved.Count; before = @($saved | Where-Object { [double]$_.at -le $at }).Count; after = $after; paused = $paused; person = $person; stop_ms = [math]::Round(1000 * ($ended - $at)) }
 }
 # it passes only if the loop was really clicking before the person acted, and no click came after
 function Record-Stop($name, $x) {
     $ok = $x.at -gt 0 -and $x.before -ge 1 -and $x.after -eq 0 -and $x.paused
-    Record $name $ok ("{0} clicks before the person, {1} after; loop ended {2} ms after the first event; paused={3}" -f $x.before, $x.after, $x.stop_ms, $x.paused) $x.stop_ms
+    Record $name $ok ("{0} clicks before the person, {1} presses after; loop ended {2} ms after the first event; paused={3}" -f $x.before, $x.after, $x.stop_ms, $x.paused) $x.stop_ms
 }
 if ($form.HasExited) { Info 'test window gone before hand-back' "its process ended with code $($form.ExitCode)" }
 try {

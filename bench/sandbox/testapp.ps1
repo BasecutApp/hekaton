@@ -24,6 +24,8 @@ $name.Add_TextChanged({ Note 'name' $name.Text })
 $save = New-Object Windows.Forms.Button; $save.Text = 'Save'; $save.Left = 110; $save.Top = 70; $save.Width = 120; $save.Height = 40
 $saves = 0
 $save.Add_Click({ $script:saves++; $count.Text = "Saved $script:saves times"; Note 'save' $script:saves })
+# a click is logged when the button comes up; the press says when it started
+$save.Add_MouseDown({ Note 'press' 'save' })
 
 $send = New-Object Windows.Forms.Button; $send.Text = 'Send'; $send.Left = 250; $send.Top = 70; $send.Width = 120; $send.Height = 40
 $send.Add_Click({ $count.Text = 'SENT'; Note 'send' 1 })
