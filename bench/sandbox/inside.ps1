@@ -120,7 +120,10 @@ function Cost($procId, $secs) {
 # ------------------------------------------------------------------------------ start
 $daemon = Start-Process $Exe -ArgumentList 'daemon' -WindowStyle Hidden -PassThru
 Start-Sleep -Seconds 3
-$form = Start-Process powershell -ArgumentList '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Here 'testapp.ps1'), $AppLog -PassThru -WindowStyle Hidden
+# not Start-Process -WindowStyle Hidden: Windows hands that to the form's first show too, and a
+# hidden modal form ends itself (seen 2026-12-19, close reason None 4 s after it opened). PowerShell
+# hides only its own console with its -WindowStyle.
+$form = Start-Process powershell -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-STA', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Here 'testapp.ps1'), $AppLog -PassThru
 Start-Sleep -Seconds 3
 $up = (Hk @{ action = 'list_windows' } 'windows').text
 Record 'daemon and test window up' ($up -match 'HK Test Form') ($up -split "`n" | Select-String 'HK Test Form' | Select-Object -First 1)
