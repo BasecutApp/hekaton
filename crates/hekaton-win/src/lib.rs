@@ -81,7 +81,10 @@ pub struct WindowsBackend {
     dpi: Once,
     input: input::Injector,
     machine: launch::Machine,
-    hotkey: Mutex<Option<String>>,
+    /// The kill hotkey's chord in force, kept up to date by its thread.
+    hotkey: hotkey::Current,
+    /// The hotkey thread is running (it holds a chord or keeps trying the first one).
+    hotkey_thread: Mutex<bool>,
     ocr: ocr::Ocr,
     dup: dxgi::Duplicator,
     excel: excel::Host,
@@ -95,7 +98,8 @@ impl WindowsBackend {
             dpi: Once::new(),
             input: input::Injector::default(),
             machine: launch::Machine::default(),
-            hotkey: Mutex::new(None),
+            hotkey: hotkey::Current::default(),
+            hotkey_thread: Mutex::new(false),
             ocr: ocr::Ocr::default(),
             dup: dxgi::Duplicator::default(),
             excel: excel::Host::default(),
@@ -616,17 +620,31 @@ impl Backend for WindowsBackend {
         candidates: &[HotkeyChord],
         on_press: Arc<dyn Fn() + Send + Sync>,
     ) -> BackendResult<Option<String>> {
-        let mut registered = self
-            .hotkey
+        let mut running = self
+            .hotkey_thread
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // One kill hotkey per process: a second call reports the one already in place.
-        if registered.is_some() {
-            return Ok(registered.clone());
+        // One kill hotkey thread per process: a second call reports the chord in force.
+        if *running {
+            return Ok(self.kill_hotkey_now());
         }
-        let chosen = hotkey::register(candidates, on_press)?;
-        registered.clone_from(&chosen);
+        let (chosen, lives) = hotkey::register(candidates, on_press, self.hotkey.clone())?;
+        *running = lives;
         Ok(chosen)
+    }
+
+    fn kill_hotkey_now(&self) -> Option<String> {
+        self.hotkey
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn kill_hotkey_retries(&self) -> bool {
+        *self
+            .hotkey_thread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     // ------------------------------------------------------------------ driving sign (0.5.1)

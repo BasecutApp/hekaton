@@ -185,6 +185,8 @@
 
 **A glow instead of a label.** While Hekaton acts, a soft warm light runs along the edges of every screen, the way a room light tells you someone is in. It replaces the "Hekaton is driving" tag and the turning mark on the pointer. It fades in at the first step and stays steady for the whole job: Talk tells Hekaton when its job starts and ends (`hekaton job start|end`), so it no longer blinks off while the model thinks between steps. Without a job it stays up 6 s after the last step. Like the old sign, it never shows in Hekaton's own pictures and takes no clicks. `driving_sign = hands` brings the old look back.
 
+**Your stop key stays yours.** A second Hekaton on another port (a test build, a benchmark) no longer takes Ctrl+Alt+Shift+F12. Before, your own Hekaton, started while a test one held that key, fell back to Ctrl+Alt+Shift+Pause and kept it, so the key you know did nothing. The second one still stops on Shift+Esc, and `hekaton daemon --hotkey` gives it the key anyway (`--no-hotkey` still wins). When another program holds your key, Hekaton says so: a WARNING line in the log, a `hotkey_warning` field in `/health`, a line in `hekaton status`, and a one-time note on the next reply to the AI. On Windows it tries your key again every 10 s and moves back to it once it is free. On a Mac it keeps the stand-in until Hekaton restarts.
+
 ## 0.6.0 (2026-12-16)
 
 **Rules that run without the model.** A model spends most of a task waiting for its own next reply. `loop` and `if` let it write a rule once, and Hekaton then runs it with no reply in between.

@@ -178,7 +178,7 @@ fn cmd_daemon(rest: Vec<String>) -> i32 {
 /// The entry point of `hekatond`, the daemon built for the Windows GUI subsystem so a scheduled
 /// task can start it without a console window. Same daemon as `hekaton daemon`; with no console its
 /// messages and panics go to `daemon.log` in the data directory instead. `args` is what the process
-/// was started with (`--no-hotkey` is the only option).
+/// was started with (`--no-hotkey` and `--hotkey` are the only options).
 pub fn main_hidden(args: Vec<String>) -> i32 {
     #[cfg(windows)]
     if args.first().map(String::as_str) == Some(hekaton_win::POINTER_GUARD) {
@@ -189,9 +189,12 @@ pub fn main_hidden(args: Vec<String>) -> i32 {
 
 fn run_daemon_command(mut rest: Vec<String>, hidden: bool) -> i32 {
     let no_hotkey = take_flag(&mut rest, "--no-hotkey");
+    // a daemon on another port takes the stop and resume key only when told to
+    let hotkey = take_flag(&mut rest, "--hotkey");
     let cfg = Arc::new(Config::from_system());
     let opts = DaemonOptions {
         no_hotkey,
+        hotkey,
         log: hidden.then(|| cfg.paths().daemon_log()),
         ..DaemonOptions::default()
     };
@@ -203,7 +206,7 @@ fn run_daemon_command(mut rest: Vec<String>, hidden: bool) -> i32 {
     }
     if let Some(extra) = rest.first() {
         opts.err(&format!(
-            "hekaton daemon: unexpected argument {extra:?}. usage: hekaton daemon [--no-hotkey]"
+            "hekaton daemon: unexpected argument {extra:?}. usage: hekaton daemon [--no-hotkey] [--hotkey]"
         ));
         return 2;
     }
@@ -402,6 +405,9 @@ pub fn status_text(
     if let Some(imp) = health.get("impl").and_then(Value::as_str) {
         let backend = health.get("backend").and_then(Value::as_str).unwrap_or("?");
         text.push_str(&format!("  implementation: {imp} ({backend} backend)\n"));
+    }
+    if let Some(warning) = health.get("hotkey_warning").and_then(Value::as_str) {
+        text.push_str(&format!("  WARNING: {warning}\n"));
     }
     (text, 0)
 }

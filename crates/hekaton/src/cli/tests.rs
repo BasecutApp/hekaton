@@ -262,6 +262,39 @@ fn status_when_running_prints_the_python_lines() {
     assert!(text.contains("running (pid unknown)"));
     assert!(text.contains("(stop and resume key: none registered)"));
     assert!(text.contains("idle shutdown in: disabled (timeout 0s)"));
+    assert!(!text.contains("WARNING"));
+}
+
+#[test]
+fn status_prints_the_hotkey_warning_on_its_own_line() {
+    let warning = "the stop and resume key ctrl+alt+shift+f12 is held by another program; using \
+                   ctrl+alt+shift+pause until it is free, trying again every 10 s";
+    let health = json!({
+        "version": "0.6.0", "elevated": false, "paused": false, "hotkey": "ctrl+alt+shift+pause",
+        "hotkey_warning": warning, "idle_remaining_seconds": 10.0, "idle_timeout_seconds": 60
+    });
+    let (text, code) = status_text(Some(&health), Some(1), None);
+    assert_eq!(code, 0);
+    assert!(text.contains("(stop and resume key: ctrl+alt+shift+pause)"));
+    assert!(
+        text.lines().any(|l| l == format!("  WARNING: {warning}")),
+        "{text}"
+    );
+    let cleared =
+        json!({"version": "0.6.0", "hotkey": "ctrl+alt+shift+f12", "hotkey_warning": null});
+    assert!(
+        !status_text(Some(&cleared), Some(1), None)
+            .0
+            .contains("WARNING")
+    );
+}
+
+#[test]
+fn the_daemon_takes_both_hotkey_flags() {
+    let mut args: Vec<String> = vec!["--hotkey".into(), "--no-hotkey".into()];
+    assert!(take_flag(&mut args, "--no-hotkey"));
+    assert!(take_flag(&mut args, "--hotkey"));
+    assert!(args.is_empty());
 }
 
 #[test]

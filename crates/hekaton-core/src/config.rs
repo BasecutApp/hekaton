@@ -308,6 +308,10 @@ pub struct Config {
     env: Box<dyn Env>,
 }
 
+/// The port the person's own daemon listens on. A daemon on any other port is a second one (a test
+/// build, a benchmark rig) beside it.
+pub const DEFAULT_PORT: u16 = 47811;
+
 impl Config {
     /// A config over explicit paths and an explicit environment (tests, embedding).
     pub fn new(paths: Paths, env: impl Env + 'static) -> Self {
@@ -475,7 +479,7 @@ impl Config {
 
     /// Daemon port. Python `port()`. Out of range values fall back to the default.
     pub fn port(&self) -> u16 {
-        u16::try_from(self.int("port")).unwrap_or(47811)
+        u16::try_from(self.int("port")).unwrap_or(DEFAULT_PORT)
     }
 
     fn bind_text(&self) -> String {

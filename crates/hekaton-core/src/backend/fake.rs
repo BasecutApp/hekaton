@@ -138,6 +138,10 @@ struct State {
     launches: Vec<LaunchSpec>,
     blocked_hotkeys: Vec<String>,
     hotkey: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The chord in force once a kill hotkey was asked for (`Some(None)`: none could be had).
+    hotkey_now: Option<Option<String>>,
+    /// The first candidate and its press, while a later chord (or none) stands in for it.
+    hotkey_retry: Option<(String, Arc<dyn Fn() + Send + Sync>)>,
     sign: Option<(DrivingSign, Arc<dyn Fn() + Send + Sync>)>,
     driving_calls: u64,
     jobs: Vec<Option<Duration>>,
@@ -290,6 +294,8 @@ impl FakeBackend {
                 launches: Vec::new(),
                 blocked_hotkeys: Vec::new(),
                 hotkey: None,
+                hotkey_now: None,
+                hotkey_retry: None,
                 sign: None,
                 driving_calls: 0,
                 jobs: Vec::new(),
@@ -702,6 +708,21 @@ impl FakeBackend {
     /// Make the OS refuse these chord names, as if another app owned them.
     pub fn block_hotkeys(&self, names: &[&str]) {
         self.st().blocked_hotkeys = names.iter().map(|n| n.to_string()).collect();
+    }
+
+    /// The other app let go of these chords. Like the Windows backend's retry, the first candidate
+    /// is taken at once when it is among them and a later chord (or none) stood in for it.
+    pub fn free_hotkeys(&self, names: &[&str]) {
+        let mut s = self.st();
+        s.blocked_hotkeys.retain(|b| !names.contains(&b.as_str()));
+        let free = match &s.hotkey_retry {
+            Some((first, _)) => !s.blocked_hotkeys.contains(first),
+            None => false,
+        };
+        if free && let Some((first, press)) = s.hotkey_retry.take() {
+            s.hotkey = Some(press);
+            s.hotkey_now = Some(Some(first));
+        }
     }
 
     /// The sign settings the daemon armed, if any.
@@ -2100,13 +2121,27 @@ impl Backend for FakeBackend {
         on_press: Arc<dyn Fn() + Send + Sync>,
     ) -> BackendResult<Option<String>> {
         let mut s = self.st();
-        for chord in candidates {
-            if !s.blocked_hotkeys.contains(&chord.name) {
-                s.hotkey = Some(on_press);
-                return Ok(Some(chord.name.clone()));
-            }
+        let chosen = candidates
+            .iter()
+            .position(|chord| !s.blocked_hotkeys.contains(&chord.name));
+        s.hotkey_now = Some(chosen.map(|i| candidates[i].name.clone()));
+        if chosen != Some(0)
+            && let Some(first) = candidates.first()
+        {
+            s.hotkey_retry = Some((first.name.clone(), on_press.clone()));
         }
-        Ok(None)
+        if chosen.is_some() {
+            s.hotkey = Some(on_press);
+        }
+        Ok(chosen.map(|i| candidates[i].name.clone()))
+    }
+
+    fn kill_hotkey_now(&self) -> Option<String> {
+        self.st().hotkey_now.clone().flatten()
+    }
+
+    fn kill_hotkey_retries(&self) -> bool {
+        self.st().hotkey_now.is_some()
     }
 
     fn arm_driving_sign(
@@ -2783,6 +2818,38 @@ mod tests {
             None
         );
         assert!(!none.fire_kill_hotkey());
+    }
+
+    #[test]
+    fn a_freed_first_chord_is_taken_at_once() {
+        let b = FakeBackend::new();
+        let chords = vec![
+            HotkeyChord {
+                name: "ctrl+alt+shift+f12".into(),
+                keys: vec![Key::Ctrl, Key::Alt, Key::Shift, Key::F(12)],
+            },
+            HotkeyChord {
+                name: "ctrl+alt+shift+pause".into(),
+                keys: vec![Key::Ctrl, Key::Alt, Key::Shift, Key::Pause],
+            },
+        ];
+        assert_eq!(b.kill_hotkey_now(), None);
+        assert!(!b.kill_hotkey_retries());
+        b.block_hotkeys(&["ctrl+alt+shift+f12", "ctrl+alt+shift+pause"]);
+        let hits = Arc::new(AtomicU32::new(0));
+        let h = hits.clone();
+        let press = Arc::new(move || {
+            h.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(b.register_kill_hotkey(&chords, press).unwrap(), None);
+        assert!(b.kill_hotkey_retries());
+        assert_eq!(b.kill_hotkey_now(), None);
+        b.free_hotkeys(&["ctrl+alt+shift+pause"]);
+        assert_eq!(b.kill_hotkey_now(), None, "only the first chord is retried");
+        b.free_hotkeys(&["ctrl+alt+shift+f12"]);
+        assert_eq!(b.kill_hotkey_now().as_deref(), Some("ctrl+alt+shift+f12"));
+        assert!(b.fire_kill_hotkey());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 
     #[test]

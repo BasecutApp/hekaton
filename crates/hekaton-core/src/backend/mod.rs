@@ -703,6 +703,19 @@ pub trait Backend: Send + Sync {
         on_press: Arc<dyn Fn() + Send + Sync>,
     ) -> BackendResult<Option<String>>;
 
+    /// The kill hotkey's chord right now, when the backend keeps track after registering (a
+    /// backend that keeps trying the first candidate may move to it later). `None` by default: the
+    /// name [`Self::register_kill_hotkey`] returned still stands.
+    fn kill_hotkey_now(&self) -> Option<String> {
+        None
+    }
+
+    /// Does the backend keep trying the first candidate after it got a later one, or none? False by
+    /// default: what registered at start stays until the daemon restarts.
+    fn kill_hotkey_retries(&self) -> bool {
+        false
+    }
+
     /// Set up the "AI is driving" sign and the simple stop (0.5.1). `on_stop` is called, from a
     /// thread the backend owns, when a person uses the stop. Nothing shows until [`Self::driving`].
     /// The sign must never appear in [`Self::capture`] or [`Self::capture_preview`]: a backend that

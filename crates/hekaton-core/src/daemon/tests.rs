@@ -201,6 +201,150 @@ fn no_hotkey_at_all_is_not_an_error() {
     assert_eq!(body(&r.get("/health", Some(TOKEN)))["hotkey"], Value::Null);
 }
 
+/// Every text block of a `/computer` answer, one per entry.
+fn texts(data: &Value) -> Vec<String> {
+    data["content"]
+        .as_array()
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter_map(|b| b["text"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_first_chord_in_force_has_no_warning() {
+    let r = rig();
+    assert!(r.daemon.install_kill_hotkey().is_some());
+    assert_eq!(r.daemon.hotkey_warning(), None);
+    assert_eq!(
+        body(&r.get("/health", Some(TOKEN)))["hotkey_warning"],
+        Value::Null
+    );
+    let reply = body(&r.post("/computer", json!({"action": "cursor_position"})));
+    assert!(
+        !texts(&reply).iter().any(|t| t.contains("note:")),
+        "{reply}"
+    );
+}
+
+#[test]
+fn a_fallback_chord_is_said_loudly_until_the_first_one_is_free() {
+    let r = rig();
+    r.fake.block_hotkeys(&["ctrl+alt+shift+f12"]);
+    assert_eq!(
+        r.daemon.install_kill_hotkey().as_deref(),
+        Some("ctrl+alt+shift+pause")
+    );
+    let warning = r.daemon.hotkey_warning().expect("a warning");
+    assert_eq!(
+        warning,
+        "the stop and resume key ctrl+alt+shift+f12 is held by another program; using \
+         ctrl+alt+shift+pause until it is free, trying again every 10 s"
+    );
+    let health = body(&r.get("/health", Some(TOKEN)));
+    assert_eq!(health["hotkey"], "ctrl+alt+shift+pause");
+    assert_eq!(health["hotkey_warning"], warning.as_str());
+
+    // the first tool reply carries it to the model, the next ones do not
+    let first = body(&r.post("/computer", json!({"action": "cursor_position"})));
+    let note = format!("note: {warning}. Tell the person which key stops Hekaton now.");
+    assert_eq!(texts(&first).last(), Some(&note), "{first}");
+    let second = body(&r.post("/computer", json!({"action": "cursor_position"})));
+    assert!(
+        !texts(&second).iter().any(|t| t.contains("note:")),
+        "{second}"
+    );
+    let route = body(&r.post("/windows", json!({})));
+    assert!(!route["result"].as_str().unwrap().contains("note:"));
+
+    // the other program lets go: the backend moves to the first chord and the warning clears
+    r.fake.free_hotkeys(&["ctrl+alt+shift+f12"]);
+    assert_eq!(r.daemon.hotkey().as_deref(), Some("ctrl+alt+shift+f12"));
+    assert_eq!(r.daemon.hotkey_warning(), None);
+    let health = body(&r.get("/health", Some(TOKEN)));
+    assert_eq!(health["hotkey"], "ctrl+alt+shift+f12");
+    assert_eq!(health["hotkey_warning"], Value::Null);
+    assert!(r.fake.fire_kill_hotkey());
+    assert!(r.daemon.computer().pause_flag().is_paused());
+}
+
+#[test]
+fn the_note_waits_for_a_reply_that_can_carry_it() {
+    let r = rig();
+    r.fake.block_hotkeys(&["ctrl+alt+shift+f12"]);
+    r.daemon.install_kill_hotkey();
+    // a refusal has no text of its own to add to; the note goes on the next good reply
+    let refused = body(&r.post("/nope", json!({})));
+    assert!(!refused["error"].as_str().unwrap().contains("note:"));
+    let route = body(&r.post("/windows", json!({})));
+    assert!(
+        route["result"]
+            .as_str()
+            .unwrap()
+            .ends_with("Tell the person which key stops Hekaton now."),
+        "{route}"
+    );
+}
+
+#[test]
+fn no_chord_at_all_is_a_warning_too() {
+    let r = rig();
+    r.fake.block_hotkeys(&[
+        "ctrl+alt+shift+f12",
+        "ctrl+alt+shift+pause",
+        "ctrl+shift+win+k",
+    ]);
+    assert_eq!(r.daemon.install_kill_hotkey(), None);
+    let warning = r.daemon.hotkey_warning().expect("a warning");
+    assert!(warning.contains("no other key could be had"), "{warning}");
+    assert!(warning.contains("trying again every 10 s"), "{warning}");
+    r.fake.free_hotkeys(&["ctrl+alt+shift+f12"]);
+    assert_eq!(r.daemon.hotkey().as_deref(), Some("ctrl+alt+shift+f12"));
+    assert_eq!(r.daemon.hotkey_warning(), None);
+}
+
+#[test]
+fn no_hotkey_asked_for_is_no_warning() {
+    let r = rig();
+    r.fake.block_hotkeys(&["ctrl+alt+shift+f12"]);
+    assert_eq!(r.daemon.hotkey_warning(), None);
+}
+
+#[test]
+fn the_warning_says_whether_the_backend_tries_again() {
+    assert_eq!(
+        hotkey_warning_text("a", Some("a"), true),
+        None,
+        "the known key is in force"
+    );
+    let stays = hotkey_warning_text("a", Some("b"), false).unwrap();
+    assert!(stays.contains("using b until Hekaton restarts"), "{stays}");
+    assert!(!stays.contains("10 s"));
+    let none = hotkey_warning_text("a", None, false).unwrap();
+    assert!(none.contains("hekaton pause and hekaton resume"), "{none}");
+}
+
+#[test]
+fn a_note_goes_after_the_content_or_the_result() {
+    let mut content =
+        json!({"ok": true, "result": "r", "content": [{"type": "text", "text": "r"}]});
+    assert!(add_note(&mut content, "note: n"));
+    assert_eq!(
+        content["content"][1],
+        json!({"type": "text", "text": "note: n"})
+    );
+    assert_eq!(content["result"], "r");
+    let mut result = json!({"ok": true, "result": "r"});
+    assert!(add_note(&mut result, "note: n"));
+    assert_eq!(result["result"], "r\nnote: n");
+    let mut refusal = json!({"ok": false, "error": "e"});
+    assert!(!add_note(&mut refusal, "note: n"));
+    assert_eq!(refusal, json!({"ok": false, "error": "e"}));
+}
+
 #[test]
 fn every_post_needs_the_token_even_unknown_routes() {
     let r = rig();

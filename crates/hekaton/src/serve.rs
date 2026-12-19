@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hekaton_core::backend::Backend;
 use hekaton_core::clock::SystemClock;
-use hekaton_core::config::Config;
+use hekaton_core::config::{Config, DEFAULT_PORT};
 use hekaton_core::daemon::{Daemon, Request, WarmGate, run_warmup};
 use hekaton_core::orchestrate::Computer;
 use hekaton_core::state::IDLE_POLL;
@@ -188,8 +188,10 @@ pub const EXIT_PORT_TAKEN: i32 = 3;
 /// What `hekaton daemon` can be told.
 #[derive(Debug, Clone)]
 pub struct DaemonOptions {
-    /// Do not register the kill hotkey (tests, benchmarks).
+    /// Do not register the kill hotkey (tests, benchmarks). Wins over `hotkey`.
     pub no_hotkey: bool,
+    /// Register the kill hotkey even on a port other than the default (`--hotkey`).
+    pub hotkey: bool,
     /// How often the idle thread looks (the daemon's own pace is 15 s).
     pub idle_poll: Duration,
     /// When the process started its own work; the listening line says how long set-up took.
@@ -203,6 +205,7 @@ impl Default for DaemonOptions {
     fn default() -> Self {
         Self {
             no_hotkey: false,
+            hotkey: false,
             idle_poll: IDLE_POLL,
             started: Instant::now(),
             log: None,
@@ -443,6 +446,15 @@ pub fn bind(host: &str, port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((host, port))
 }
 
+/// Does this daemon take the global stop and resume chord? A second daemon (a test build or a
+/// benchmark rig on its own port) must not unless told to (`--hotkey`): Windows gives each chord to
+/// one program, so the person's own daemon, started while a test one held Ctrl+Alt+Shift+F12, fell
+/// back to Ctrl+Alt+Shift+Pause and kept it after the test ended (2026-12-18, 19:22), and the key
+/// the person knows did nothing. `--no-hotkey` wins over everything.
+fn takes_stop_chord(port: u16, no_hotkey: bool, forced: bool) -> bool {
+    !no_hotkey && (port == DEFAULT_PORT || forced)
+}
+
 /// Run the daemon in this process: set up, serve, clean up. Returns the exit code. Python
 /// `daemon.main`.
 pub fn run_daemon(backend: Arc<dyn Backend>, cfg: Arc<Config>, opts: &DaemonOptions) -> i32 {
@@ -501,12 +513,32 @@ pub fn run_daemon(backend: Arc<dyn Backend>, cfg: Arc<Config>, opts: &DaemonOpti
     computer.start_live();
     let daemon = Arc::new(Daemon::new(computer, token, bound_port).with_warm_gate(warm));
     write_pid(&paths.pid());
-    if !opts.no_hotkey {
+    if takes_stop_chord(bound_port, opts.no_hotkey, opts.hotkey) {
         match daemon.install_kill_hotkey() {
             Some(name) => opts.err(&format!("hekaton: stop and resume key registered: {name}")),
             None if cfg!(windows) => opts.err("hekaton: no stop and resume key could be registered; the driving stop key (Shift+Esc by default) still stops it, and hekaton resume resumes it"),
             None => opts.err("hekaton: no stop and resume key could be registered; hekaton pause and hekaton resume in a terminal do the same"),
         }
+        // Another program holds the key the person knows: they must not find out by pressing it.
+        if let Some(warning) = daemon.hotkey_warning() {
+            opts.err(&format!("hekaton: WARNING: {warning}"));
+            // The backend keeps trying the person's key; say so in the log once it has it back.
+            let (daemon, opts) = (daemon.clone(), opts.clone());
+            let _ = thread::Builder::new()
+                .name("hekaton-stop-key-watch".into())
+                .spawn(move || {
+                    while daemon.hotkey_warning().is_some() {
+                        thread::sleep(Duration::from_secs(5));
+                    }
+                    let key = daemon.hotkey().unwrap_or_default();
+                    opts.err(&format!("hekaton: stop and resume key is {key} again"));
+                });
+        }
+    } else if !opts.no_hotkey {
+        opts.err(&format!(
+            "hekaton: on port {bound_port}, not {DEFAULT_PORT}: the stop and resume key is left to the \
+             person's own Hekaton (--hotkey takes it anyway); the driving stop key still stops this one"
+        ));
     }
     // 0.5.1: the "AI is driving" sign and the simple stop, independent of --no-hotkey (a benchmark
     // harness that skips the chord still shows the sign; it never reaches a capture).
@@ -630,5 +662,27 @@ mod transport_tests {
         assert_eq!(info["protocol_version"], 1);
         assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
         assert!(!info["source_commit"].as_str().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod stop_chord_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_daemon_on_the_default_port_takes_the_stop_chord() {
+        assert!(takes_stop_chord(DEFAULT_PORT, false, false));
+        assert!(!takes_stop_chord(47813, false, false));
+        assert!(!takes_stop_chord(47816, false, false));
+        assert!(!takes_stop_chord(0, false, false));
+    }
+
+    #[test]
+    fn hotkey_takes_it_on_any_port_and_no_hotkey_wins() {
+        assert!(takes_stop_chord(47813, false, true));
+        assert!(takes_stop_chord(DEFAULT_PORT, false, true));
+        assert!(!takes_stop_chord(DEFAULT_PORT, true, false));
+        assert!(!takes_stop_chord(DEFAULT_PORT, true, true));
+        assert!(!takes_stop_chord(47813, true, true));
     }
 }

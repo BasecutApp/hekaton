@@ -9,7 +9,7 @@
 //!
 //! | Route | Behaviour |
 //! |---|---|
-//! | `GET /health` | token required; `elevated`, `paused`, `version`, `hotkey`, `idle_*`, `remote_*`, `caller_guard`, `ocr` |
+//! | `GET /health` | token required; `elevated`, `paused`, `version`, `hotkey`, `hotkey_warning`, `idle_*`, `remote_*`, `caller_guard`, `ocr` |
 //! | `POST /computer` | [`Computer::execute`]: pause, acknowledgement, rate cap, one action at a time, audit |
 //! | `POST /batch` | up to 50 `{tool, args}` members, `stop_on_error`, `step N tool: ...` lines |
 //! | `POST /shutdown` | `{"ok": true, "result": "shutting down"}`, then the server stops |
@@ -171,6 +171,10 @@ pub struct Daemon {
     token: String,
     port: u16,
     hotkey: Mutex<Option<String>>,
+    /// The first candidate chord, once the kill hotkey was asked for: the key the person knows.
+    hotkey_wanted: Mutex<Option<String>>,
+    /// The hotkey warning the last tool reply already carried, so each one is told once.
+    hotkey_noted: Mutex<Option<String>>,
     warm: Arc<WarmGate>,
     rate: RateLimiter,
     /// Caller process chains, so identifying a caller is not a full process snapshot per call.
@@ -186,6 +190,8 @@ impl Daemon {
             token: token.into(),
             port,
             hotkey: Mutex::new(None),
+            hotkey_wanted: Mutex::new(None),
+            hotkey_noted: Mutex::new(None),
             warm: Arc::new(WarmGate::new()),
             rate: RateLimiter::new(),
             chains: ChainCache::default(),
@@ -213,12 +219,49 @@ impl Daemon {
         *self.hotkey.lock().unwrap_or_else(|e| e.into_inner()) = name;
     }
 
-    /// The kill hotkey in force, if one registered.
+    /// The kill hotkey in force, if one registered. A backend that keeps trying the first chord
+    /// says which one holds now.
     pub fn hotkey(&self) -> Option<String> {
-        self.hotkey
+        self.computer.backend().kill_hotkey_now().or_else(|| {
+            self.hotkey
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        })
+    }
+
+    /// Why the stop and resume key is not the one the person knows, while that is so: another
+    /// program holds the first chord. `None` when it is in force or no hotkey was asked for.
+    pub fn hotkey_warning(&self) -> Option<String> {
+        let wanted = self
+            .hotkey_wanted
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()
+            .clone()?;
+        hotkey_warning_text(
+            &wanted,
+            self.hotkey().as_deref(),
+            self.computer.backend().kill_hotkey_retries(),
+        )
+    }
+
+    /// Add the hotkey warning to `tool` when it stands and no reply carried it yet. A reply that
+    /// has nowhere to put it (a picture, a refusal) leaves it for the next one.
+    fn with_hotkey_note(&self, mut tool: Tool) -> Tool {
+        let mut noted = self.hotkey_noted.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(warning) = self.hotkey_warning() else {
+            *noted = None;
+            return tool;
+        };
+        if noted.as_deref() == Some(warning.as_str()) {
+            return tool;
+        }
+        if let Tool::Json(value) = &mut tool
+            && add_note(value, &hotkey_note(&warning))
+        {
+            *noted = Some(warning);
+        }
+        tool
     }
 
     /// Has the daemon been idle for its whole timeout? Python `_idle_expired`.
@@ -239,10 +282,13 @@ impl Daemon {
             }
             eprintln!("hekaton: kill hotkey toggled, paused={paused}");
         });
+        let candidates = hotkey_candidates();
+        *self.hotkey_wanted.lock().unwrap_or_else(|e| e.into_inner()) =
+            candidates.first().map(|c| c.name.clone());
         let name = self
             .computer
             .backend()
-            .register_kill_hotkey(&hotkey_candidates(), on_press)
+            .register_kill_hotkey(&candidates, on_press)
             .ok()
             .flatten();
         self.set_hotkey(name.clone());
@@ -463,6 +509,8 @@ impl Daemon {
             "game_lock": self.computer.game_lock(),
             "version": VERSION,
             "hotkey": self.hotkey(),
+            // set while another program holds the key the person knows (see `hotkey_warning`)
+            "hotkey_warning": self.hotkey_warning(),
             "idle_remaining_seconds": self.computer.idle_timer().remaining(clock),
             "idle_timeout_seconds": cfg.idle_timeout_seconds(),
             // An operator has to be able to see, without guessing, that the caller-relative guard is
@@ -570,10 +618,11 @@ impl Daemon {
         } else {
             self.run_route(path, args, who)
         };
-        match outcome {
+        let tool = match outcome {
             Ok(tool) => tool,
             Err(error) => Tool::Json(self.failed(path, args, &error)),
-        }
+        };
+        self.with_hotkey_note(tool)
     }
 
     /// A refused or failed non-`computer` call: logged, counted, and worded for the caller.
@@ -684,6 +733,48 @@ fn parse_body(body: &[u8]) -> Result<Value, serde_json::Error> {
         return Ok(json!({}));
     }
     serde_json::from_slice(body)
+}
+
+/// What the log, `/health` and `hekaton status` say while the stop and resume key is not `wanted`,
+/// the chord the person knows; `None` when `now` is that chord. `retries`: the backend keeps trying
+/// `wanted` and moves to it once it is free.
+pub fn hotkey_warning_text(wanted: &str, now: Option<&str>, retries: bool) -> Option<String> {
+    if now == Some(wanted) {
+        return None;
+    }
+    let held = format!("the stop and resume key {wanted} is held by another program");
+    let until = if retries {
+        "until it is free, trying again every 10 s"
+    } else {
+        "until Hekaton restarts after that program lets go of it"
+    };
+    Some(match now {
+        Some(other) => format!("{held}; using {other} {until}"),
+        None => format!(
+            "{held} and no other key could be had, so there is none {until}; hekaton pause and \
+             hekaton resume in a terminal do the same"
+        ),
+    })
+}
+
+/// The one-time note to the model: the person may press the key they know and see nothing happen.
+fn hotkey_note(warning: &str) -> String {
+    format!("note: {warning}. Tell the person which key stops Hekaton now.")
+}
+
+/// Put `note` at the end of a tool's answer: its own text block when it has content, else after
+/// its result text. False when it has neither (a refusal), so the note waits for a later reply.
+fn add_note(value: &mut Value, note: &str) -> bool {
+    if let Some(Value::Array(content)) = value.get_mut("content") {
+        content.push(json!({"type": "text", "text": note}));
+        return true;
+    }
+    if let Some(Value::String(result)) = value.get_mut("result") {
+        result.push('\n');
+        result.push_str(note);
+        return true;
+    }
+    false
 }
 
 /// The kill-hotkey chords, in the order they are tried (Python `HOTKEY_CANDIDATES`). The first one
