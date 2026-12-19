@@ -27,7 +27,10 @@ impl Computer {
     /// stop key does, and "go on" resumes it. Words heard while Hekaton itself speaks are dropped:
     /// that is its own voice.
     pub fn hear(&self, event: &str, text: &str) -> Result<String, String> {
-        if matches!(event, "words" | "done") && self.backend.speaking() {
+        if matches!(event, "words" | "done")
+            && self.backend.speaking()
+            && !(event == "done" && crate::voice::is_stop(text))
+        {
             return Ok("ignored: Hekaton is speaking".into());
         }
         let now = self.clock.now();
