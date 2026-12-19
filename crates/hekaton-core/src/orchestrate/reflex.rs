@@ -23,7 +23,7 @@ use serde_json::Value;
 use super::actions::StepOut;
 use super::args::{Args, is_truthy, to_float};
 use super::error::{StepError, StepResult};
-use super::find::{PageElems, UiaElem};
+use super::find::{OcrRead, PageElems, UiaElem, ocr_cands_in};
 use super::many::{is_click, on_fail_skips, step_action_text};
 use super::{CallOpts, Ctx, secs};
 use crate::actions::is_passive;
@@ -702,6 +702,10 @@ fn number_beside(elems: &[UiaElem], label: &str) -> Option<f64> {
 
 // ------------------------------------------------------------------------------------ looking
 
+/// The longest wait between two reads of the picture for text the app does not name. A banner
+/// ("Your Turn") shows for 1 to 2 s: a longer wait misses it and the loop runs to its time limit.
+const OCR_GAP_MAX_S: f64 = 2.0;
+
 /// How one text of a condition has been found so far.
 #[derive(Default)]
 struct Seen {
@@ -762,6 +766,8 @@ pub(super) struct Look {
     window: WindowRef,
     page: OnceCell<Option<PageElems>>,
     doc: OnceCell<String>,
+    /// The picture read once at this look, shared by every text that asks.
+    ocr: OnceCell<Option<OcrRead>>,
 }
 
 /// One run of a step list.
@@ -878,6 +884,7 @@ impl Ctx<'_> {
             window: window?,
             page: OnceCell::new(),
             doc: OnceCell::new(),
+            ocr: OnceCell::new(),
         })
     }
 
@@ -902,8 +909,9 @@ impl Ctx<'_> {
 
     /// Is `q` drawn in the picture of the watched page? The picture is the whole display: what other
     /// windows show on it, or the browser's tabs, must not decide anything.
-    fn drawn(&self, watch: &Watch, page: &PageElems, q: &str) -> bool {
-        self.ocr_cands(q).iter().any(|c| {
+    fn drawn(&self, watch: &Watch, look: &Look, page: &PageElems, q: &str) -> bool {
+        let read = look.ocr.get_or_init(|| self.ocr_display());
+        ocr_cands_in(read.as_ref(), q).iter().any(|c| {
             let p = Point::new(c.x, c.y);
             let spot = Rect::new(p.x, p.y, p.x + 1, p.y + 1);
             self.visible_box(Some(spot))
@@ -932,10 +940,12 @@ impl Ctx<'_> {
             watch.seen.entry(q).or_default().missed = None;
             return None;
         };
-        let named = page
-            .elems
-            .iter()
-            .any(|e| !e.offscreen && e.name.to_lowercase().contains(&q) && self.visible_box(Some(e.rect)))
+        let in_view = |e: &&UiaElem| {
+            !e.offscreen && e.name.to_lowercase().contains(&q) && self.visible_box(Some(e.rect))
+        };
+        // a greyed-out button (End Turn during the other side's turn) is there but not on offer
+        let dimmed = |e: &&UiaElem| e.disabled && e.actionable;
+        let named = page.elems.iter().filter(in_view).any(|e| !dimmed(&e))
             || (!self.popup_menus().is_empty()
                 && self
                     .menu_items_once(0.3)
@@ -952,6 +962,10 @@ impl Ctx<'_> {
             (seen.named, seen.missed) = (true, None);
             return Some(true);
         }
+        if page.elems.iter().filter(in_view).any(|e| dimmed(&e)) {
+            // the app names it, so the picture of its greyed text must not count either
+            watch.seen.entry(q.clone()).or_default().named = true;
+        }
         let wordless = self.doc(look).trim().is_empty();
         // a game names only its title bar: its text is read off the picture at every look
         let rich = !wordless
@@ -963,11 +977,13 @@ impl Ctx<'_> {
         let now = self.now();
         let seen = watch.seen.entry(q.clone()).or_default();
         let next = *seen.next_ocr.get_or_insert(now + 1.0);
-        if !seen.named && (sure || seen.drawn || !rich || now >= next) {
-            let found = self.drawn(watch, page, &q);
+        // a picture already read at this look costs nothing more to search
+        let free = look.ocr.get().is_some();
+        if !seen.named && (sure || seen.drawn || !rich || free || now >= next) {
+            let found = self.drawn(watch, look, page, &q);
             let seen = watch.seen.entry(q.clone()).or_default();
             seen.drawn |= found;
-            seen.gap = (seen.gap * 2.0).clamp(1.0, 16.0);
+            seen.gap = (seen.gap * 2.0).clamp(1.0, OCR_GAP_MAX_S);
             seen.next_ocr = Some(self.now() + seen.gap);
             if found {
                 seen.missed = None;
@@ -1632,6 +1648,7 @@ mod tests {
             editable: false,
             chrome: false,
             offscreen: false,
+            disabled: false,
         }
     }
 

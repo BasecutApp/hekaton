@@ -43,6 +43,42 @@ pub(crate) struct UiaElem {
     pub chrome: bool,
     /// The platform says it is scrolled or clipped out of view (UIA `IsOffscreen`).
     pub offscreen: bool,
+    /// Greyed out: shown, but pressing it does nothing.
+    pub disabled: bool,
+}
+
+/// One OCR read of the whole display, kept so several texts can be matched against it.
+pub(crate) struct OcrRead {
+    pub origin: Point,
+    pub scale: f64,
+    pub result: crate::backend::OcrResult,
+}
+
+/// The OCR matches for `q` (lowercase, trimmed) in one read of the display.
+pub(crate) fn ocr_cands_in(read: Option<&OcrRead>, q: &str) -> Vec<Cand> {
+    let Some(read) = read else {
+        return Vec::new();
+    };
+    // a phrase never fits inside one OCR word: match it against whole lines
+    let rows = super::shots::ocr_rows(&read.result, !q.contains(' '));
+    let mut out = Vec::new();
+    for row in rows {
+        let word = row.text.trim();
+        if word.to_lowercase().contains(q) {
+            let mx = f64::from(row.rect.left + row.rect.right) / 2.0 / read.scale;
+            let my = f64::from(row.rect.top + row.rect.bottom) / 2.0 / read.scale;
+            out.push(Cand {
+                x: read.origin.x + mx as i32,
+                y: read.origin.y + my as i32,
+                source: "ocr",
+                label: word.to_string(),
+                actionable: false,
+                editable: false,
+                chrome: false,
+            });
+        }
+    }
+    out
 }
 
 /// A word that says something about a name: not `to`, `a`, `of`. A sign that is not a letter of the
@@ -231,6 +267,7 @@ fn keep(e: &Element, chrome: bool, out: &mut Vec<UiaElem>) {
         editable: e.role == Role::Edit,
         chrome,
         offscreen: e.offscreen,
+        disabled: !e.enabled,
     });
 }
 
@@ -922,39 +959,22 @@ impl Ctx<'_> {
 
     /// The OCR matches for `q` (lowercase, trimmed) on the whole display.
     pub(crate) fn ocr_cands(&self, q: &str) -> Vec<Cand> {
+        ocr_cands_in(self.ocr_display().as_ref(), q)
+    }
+
+    /// The whole display read once: where the picture starts, its scale, and what OCR found.
+    /// `None` when OCR is off or fails.
+    pub(crate) fn ocr_display(&self) -> Option<OcrRead> {
         if self.o.uia_only.load(std::sync::atomic::Ordering::Relaxed) {
-            return Vec::new();
+            return None;
         }
-        let display = self.display_rect();
-        let rows = self
-            .grab(display)
-            .ok()
-            .and_then(|img| {
-                let (origin, scale) = (img.origin(), img.scale());
-                // a phrase never fits inside one OCR word: match it against whole lines
-                self.ocr_rows_of(&img, !q.contains(' '))
-                    .map(|rows| (origin, scale, rows))
-            })
-            .unwrap_or((Point::default(), 1.0, Vec::new()));
-        let (origin, scale, rows) = rows;
-        let mut out = Vec::new();
-        for row in rows {
-            let word = row.text.trim();
-            if word.to_lowercase().contains(q) {
-                let mx = f64::from(row.rect.left + row.rect.right) / 2.0 / scale;
-                let my = f64::from(row.rect.top + row.rect.bottom) / 2.0 / scale;
-                out.push(Cand {
-                    x: origin.x + mx as i32,
-                    y: origin.y + my as i32,
-                    source: "ocr",
-                    label: word.to_string(),
-                    actionable: false,
-                    editable: false,
-                    chrome: false,
-                });
-            }
-        }
-        out
+        let img = self.grab(self.display_rect()).ok()?;
+        let result = self.be().ocr(&img).ok()?;
+        Some(OcrRead {
+            origin: img.origin(),
+            scale: img.scale(),
+            result,
+        })
     }
 
     /// [`Self::locate_text`] for a click. When the accessibility tree has the words only inside longer

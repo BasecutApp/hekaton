@@ -584,8 +584,9 @@ fn the_picture_is_read_rarely_while_the_page_names_its_text() {
     let (kit, _) = board();
     kit.run(batch(with(click_cue(), "timeout", json!(30))))
         .unwrap();
-    // 30 s of looks at two texts the page does not have: reading the picture costs a look 200 ms
-    assert!(kit.fake.ocr_calls() <= 12, "{}", kit.fake.ocr_calls());
+    // 30 s of looks at two texts the page does not have: reading the picture costs a look 200 ms.
+    // One read every 2 s at most, shared by both texts (a 1 s banner must not slip past).
+    assert!(kit.fake.ocr_calls() <= 16, "{}", kit.fake.ocr_calls());
 }
 
 #[test]
@@ -1371,4 +1372,41 @@ fn a_loop_that_ran_before_its_until_came_true_says_nothing_about_the_first_pass(
     let r = kit.run(batch(click_cue())).unwrap();
     assert!(r.text.contains("until met (text 'All done')"), "{}", r.text);
     assert!(!r.text.contains("already true"), "{}", r.text);
+}
+
+#[test]
+fn a_short_banner_drawn_in_a_named_window_is_still_seen_late_in_a_loop() {
+    // a game that names some of its text: the banner is only drawn, for 1.5 s, 20 s in. Reading
+    // the picture less and less often would miss it and run the loop to its time limit.
+    let (mut kit, _) = board();
+    kit.fake.set_ocr(ocr("nothing"));
+    at(
+        &mut kit,
+        vec![
+            (20_000, Box::new(|f: &FakeBackend| f.set_ocr(ocr("Cue")))),
+            (
+                21_500,
+                Box::new(|f: &FakeBackend| f.set_ocr(ocr("nothing"))),
+            ),
+        ],
+    );
+    let r = kit
+        .run(batch(with(click_cue(), "timeout", json!(30))))
+        .unwrap();
+    assert_eq!(clicks(&kit), vec![Point::new(75, 70)], "{}", r.text);
+}
+
+#[test]
+fn a_disabled_button_does_not_show_its_text() {
+    // End Turn stays on screen, greyed, during the enemy's turn: pressing it then is a wrong move
+    let (kit, w) = board();
+    let mut end = button("end", "Cue", 60);
+    end.enabled = false;
+    page(&kit.fake, w, &[end]);
+    kit.fake.set_ocr(ocr("Cue"));
+    let r = kit
+        .run(batch(with(click_cue(), "timeout", json!(4))))
+        .unwrap();
+    assert!(r.text.contains("fired 0 times"), "{}", r.text);
+    assert!(clicks(&kit).is_empty(), "{}", r.text);
 }
