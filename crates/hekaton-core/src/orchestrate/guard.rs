@@ -681,7 +681,7 @@ impl Ctx<'_> {
                     .restore_window(line.window, Duration::from_secs(2))?;
                 self.check_cancelled()?;
             }
-            self.be().bring_to_foreground(line.window)?;
+            self.raise(line.window)?;
             Ok(())
         };
         let went = go();

@@ -2199,7 +2199,7 @@ impl Ctx<'_> {
         let mut source = "uia";
         if text.trim().is_empty() {
             if fg != Some(root) {
-                self.be().bring_to_foreground(root)?;
+                self.raise(root)?;
                 self.sleep(0.15);
             }
             let cached = self

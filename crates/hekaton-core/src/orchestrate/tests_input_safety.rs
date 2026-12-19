@@ -403,3 +403,37 @@ fn typing_refuses_missing_foreground_or_unknown_owner_pid() {
     assert!(kit.ctx(json!({})).type_text("a").is_err());
     assert!(kit.fake.events().is_empty());
 }
+
+// 2026-12-18: Windows refused to raise a window behind a maximised app until Hekaton sent input of
+// its own. That input must not read as a person at the mouse on the next step.
+#[test]
+fn input_sent_to_raise_a_window_is_marked_ours() {
+    let kit = Kit::new();
+    kit.front("Claude", "claude.exe", 7);
+    let form = kit.window(
+        "HK Test Form",
+        "powershell.exe",
+        8,
+        Rect::new(10, 10, 120, 90),
+    );
+    kit.fake.focus_sends_input(true);
+    let ctx = kit.ctx(json!({}));
+    assert!(!kit.computer.human.has_marked());
+    ctx.raise(form).unwrap();
+    assert!(kit.computer.human.has_marked());
+}
+
+#[test]
+fn raising_a_window_without_input_leaves_the_gate_alone() {
+    let kit = Kit::new();
+    kit.front("Claude", "claude.exe", 7);
+    let form = kit.window(
+        "HK Test Form",
+        "powershell.exe",
+        8,
+        Rect::new(10, 10, 120, 90),
+    );
+    let ctx = kit.ctx(json!({}));
+    ctx.raise(form).unwrap();
+    assert!(!kit.computer.human.has_marked());
+}

@@ -250,7 +250,7 @@ impl Ctx<'_> {
                 self.wait_for_human()?;
             }
             self.check_cancelled()?;
-            let raised = self.be().bring_to_foreground(window);
+            let raised = self.raise(window);
             self.mark_ours();
             if let Err(e) = raised {
                 return Err(StepError::target(format!(

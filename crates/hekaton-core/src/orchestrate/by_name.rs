@@ -886,7 +886,7 @@ impl Ctx<'_> {
                 .find(|w| !w.cloaked && !before.contains(&w.window))
             {
                 self.check_not_protected(w.window)?;
-                self.be().bring_to_foreground(w.window)?;
+                self.raise(w.window)?;
                 return Ok(format!("ok opened in w{} \"{}\"", w.reference, w.title));
             }
             if self.now() >= deadline {
@@ -923,7 +923,7 @@ impl Ctx<'_> {
             };
             if let Some(w) = wins.iter().filter(|w| !w.cloaked).find(settings_window) {
                 self.check_not_protected(w.window)?;
-                self.be().bring_to_foreground(w.window)?;
+                self.raise(w.window)?;
                 return Ok(format!(
                     "ok opened {uri} in w{} \"{}\"",
                     w.reference, w.title

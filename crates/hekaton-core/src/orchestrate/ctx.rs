@@ -426,6 +426,18 @@ impl<'a> Ctx<'a> {
         self.c.human.mark_ours(self.clock());
     }
 
+    /// Bring `window` to the front. A backend may send input to get there (Windows sends a
+    /// zero-pixel mouse move when the plain way is refused); that input is ours, so the person
+    /// gate must not take it for someone at the mouse.
+    pub(crate) fn raise(&self, window: WindowRef) -> BackendResult<()> {
+        let before = self.be().input_events();
+        let raised = self.be().bring_to_foreground(window);
+        if self.be().input_events() != before {
+            self.c.human.mark_ours(self.clock());
+        }
+        raised
+    }
+
     // ------------------------------------------------------------------ remembered target
 
     /// The app in front when the model takes a screenshot is the one it means to act on
@@ -478,7 +490,7 @@ impl<'a> Ctx<'a> {
                 self.check_cancelled()?;
                 self.be().restore_window(target, Duration::from_secs(2))?;
                 self.check_cancelled()?;
-                self.be().bring_to_foreground(target)?;
+                self.raise(target)?;
                 Ok(())
             };
             let went = go();

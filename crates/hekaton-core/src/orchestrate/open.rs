@@ -421,7 +421,7 @@ impl Ctx<'_> {
                 && w.title.to_lowercase().starts_with(&name.to_lowercase())
             {
                 self.check_not_protected(w.window)?;
-                self.be().bring_to_foreground(w.window)?;
+                self.raise(w.window)?;
                 return Ok(format!(
                     "ok focused w{} \"{}\" (folder already open)",
                     w.reference, w.title
@@ -459,7 +459,7 @@ impl Ctx<'_> {
         let app_stripped = app.trim().to_string();
         let focus = |w: &WindowLine| -> StepResult<()> {
             self.check_not_protected(w.window)?;
-            self.be().bring_to_foreground(w.window)?;
+            self.raise(w.window)?;
             Ok(())
         };
 
@@ -696,7 +696,7 @@ impl Ctx<'_> {
             {
                 // the app opened a new tab (the same window, a blank title now) or a new window
                 self.check_not_protected(w.window)?;
-                self.be().bring_to_foreground(w.window)?;
+                self.raise(w.window)?;
                 return Ok(format!(
                     "ok new blank document in w{} \"{}\" (the other document was left alone)",
                     w.reference, w.title
@@ -707,7 +707,7 @@ impl Ctx<'_> {
                 // new window handle from a known app process as well.
                 if !before_pids.contains(&w.pid) || !before_windows.contains(&w.window) {
                     self.check_not_protected(w.window)?;
-                    self.be().bring_to_foreground(w.window)?;
+                    self.raise(w.window)?;
                     let launched_stem = removesuffix_exe(&basename(&w.process));
                     let mut w = w;
                     if new

@@ -34,5 +34,7 @@ $f.Controls.AddRange(@($label, $name, $save, $send, $count))
 # started with a hidden window, Windows hides the first show too: show it again on purpose
 Add-Type -Namespace HkT -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
 $f.Add_Shown({ [void][HkT.W]::ShowWindow($f.Handle, 9); [void][HkT.W]::SetForegroundWindow($f.Handle); $f.Activate(); Note 'open' $PID })
+$f.Add_FormClosing({ Note 'closing' $_.CloseReason })
 $f.Add_FormClosed({ Note 'closed' $PID })
+[Windows.Forms.Application]::add_ThreadException({ Note 'error' $_.Exception.Message })
 [void]$f.ShowDialog()

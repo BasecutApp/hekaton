@@ -630,7 +630,7 @@ impl Ctx<'_> {
                         self.window_titled(&text)
                     };
                     if let Some(w) = win {
-                        self.be().bring_to_foreground(w.window)?;
+                        self.raise(w.window)?;
                         format!("focused existing window {}", py_repr(&w.title))
                     } else {
                         // `new_window: true` (or `reuse: false`) launches another instance instead of

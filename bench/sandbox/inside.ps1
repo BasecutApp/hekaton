@@ -56,8 +56,12 @@ Add-Type -Namespace W -Name U -MemberDefinition @"
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
 "@
 '@
-function Start-Person($after, $what) {
-    $body = $Person + "`nStart-Sleep -Milliseconds $after`n" + $what
+# seconds on the test window's clock (testapp.ps1 Note): local time read as UTC
+function Now-At { [math]::Round(((Get-Date) - [datetime]'1970-01-01').TotalSeconds, 3) }
+function Start-Person($after, $what, $mark) {
+    # the stand-in writes the moment of its first event to $mark, then acts
+    $stamp = "[math]::Round(((Get-Date) - [datetime]'1970-01-01').TotalSeconds, 3) | Set-Content '$mark'"
+    $body = $Person + "`nStart-Sleep -Milliseconds $after`n" + $stamp + "`n" + $what
     $file = Join-Path $Work "person-$([guid]::NewGuid().ToString('N').Substring(0,6)).ps1"
     Set-Content $file $body -Encoding utf8
     Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $file -WindowStyle Hidden -PassThru
@@ -140,6 +144,8 @@ try {
 
 # ------------------------------------------------------------------------------ 2. ask-first on a risky button
 try {
+    # the form may be behind another app; text found under someone else's window is refused
+    Hk @{ action = 'window'; op = 'focus'; window = 'HK Test Form' } 'ask-first, focus the form' | Out-Null
     $before = @(App-Events | Where-Object what -eq 'send').Count
     $t = [Diagnostics.Stopwatch]::StartNew()
     $m = Call-Mcp $mcp 3 @{ action = 'click_text'; text = 'Send'; window = 'HK Test Form' }
@@ -169,24 +175,36 @@ try {
 function Interrupted($label, $act) {
     $before = @(App-Events | Where-Object what -eq 'save').Count
     Hk @{ action = 'window'; op = 'focus'; window = 'HK Test Form' } "$label, focus the form" | Out-Null
-    $person = Start-Person 2000 $act
+    $mark = Join-Path $Work "person-at-$([guid]::NewGuid().ToString('N').Substring(0,6)).txt"
+    $person = Start-Person 2000 $act $mark
     $r = Hk @{ action = 'loop'; steps = @(@{ action = 'click_text'; text = 'Save'; window = 'HK Test Form' }, @{ action = 'wait'; duration = 0.3 }); repeat = 60; timeout = 30 } $label
-    $saves = @(App-Events | Where-Object what -eq 'save').Count - $before
+    $ended = Now-At
     [void]$person.WaitForExit(10000)  # its input must land before the resume, not after
+    Start-Sleep -Milliseconds 200
+    $saved = @(App-Events | Where-Object what -eq 'save' | Select-Object -Skip $before)
+    $at = [double](Get-Content $mark -ErrorAction SilentlyContinue | Select-Object -First 1)
+    # Save clicks that landed after the person's first event: Hekaton input that went out after it
+    $after = @($saved | Where-Object { [double]$_.at -gt $at }).Count
     Start-Sleep -Milliseconds 300
     $status = (& $Exe status 2>&1 | Out-String)
     $paused = $status -match 'paused: true'
     & $Exe resume 2>&1 | Out-Null
-    return @{ r = $r; saves = $saves; paused = $paused; person = $person }
+    return @{ r = $r; at = $at; saves = $saved.Count; before = $saved.Count - $after; after = $after; paused = $paused; person = $person; stop_ms = [math]::Round(1000 * ($ended - $at)) }
 }
+# it passes only if the loop was really clicking before the person acted, and no click came after
+function Record-Stop($name, $x) {
+    $ok = $x.at -gt 0 -and $x.before -ge 1 -and $x.after -eq 0 -and $x.paused
+    Record $name $ok ("{0} clicks before the person, {1} after; loop ended {2} ms after the first event; paused={3}" -f $x.before, $x.after, $x.stop_ms, $x.paused) $x.stop_ms
+}
+if ($form.HasExited) { Info 'test window gone before hand-back' "its process ended with code $($form.ExitCode)" }
 try {
     $x = Interrupted 'hand-back: the person moves the mouse' $MoveMouse
-    Record 'hand-back: a mouse move stops it' ($x.r.ms -lt 8000 -and $x.saves -lt 60) ("stopped after {0} ms, {1} saves, paused={2}" -f $x.r.ms, $x.saves, $x.paused) $x.r.ms
+    Record-Stop 'hand-back: a mouse move stops it' $x
 } catch { Record 'hand-back' $false $_ }
 Start-Sleep -Seconds 2
 try {
     $x = Interrupted 'stop key: Shift+Esc' $ShiftEsc
-    Record 'stop key: Shift+Esc stops it' ($x.r.ms -lt 8000 -and $x.saves -lt 60) ("stopped after {0} ms, {1} saves, paused={2}" -f $x.r.ms, $x.saves, $x.paused) $x.r.ms
+    Record-Stop 'stop key: Shift+Esc stops it' $x
 } catch { Record 'stop key' $false $_ }
 
 # ------------------------------------------------------------------------------ 6. shortcuts and opening by name (hk-skydive)
@@ -206,7 +224,7 @@ try {
     $upr = Hk @{ action = 'shortcut'; text = 'up one folder'; window = 'scratch' } 'shortcut: up'
     Start-Sleep -Milliseconds 600
     $w = (Hk @{ action = 'list_windows' } 'windows after up').text
-    Record 'shortcut: up one folder' ($w -match '"work"') 'Explorer shows the parent folder' $upr.ms
+    Record 'shortcut: up one folder' ($w -match '"work( - File Explorer)?"') 'Explorer shows the parent folder' $upr.ms
     Hk @{ action = 'shortcut'; text = 'back' } 'shortcut: back' | Out-Null
     Hk @{ action = 'window'; op = 'close'; window = 'work' } 'close Explorer' | Out-Null
     Hk @{ action = 'window'; op = 'close'; window = 'scratch' } 'close Explorer' | Out-Null
@@ -226,7 +244,7 @@ try {
     $o = Hk @{ action = 'open_app'; text = 'Downloads' } 'open a known folder by name'
     Start-Sleep -Milliseconds 1200
     $w = (Hk @{ action = 'list_windows' } 'windows after Downloads').text
-    Record 'open by name: Downloads' ($w -match '"Downloads"') 'Explorer shows Downloads' $o.ms
+    Record 'open by name: Downloads' ($w -match '"Downloads( - File Explorer)?"') 'Explorer shows Downloads' $o.ms
     Hk @{ action = 'window'; op = 'close'; window = 'Downloads' } 'close Downloads' | Out-Null
     $o = Hk @{ action = 'open_app'; text = 'Bluetooth settings' } 'open a Settings page by name'
     Start-Sleep -Milliseconds 2000
@@ -241,15 +259,18 @@ try {
     Start-Sleep -Seconds 5
     $idle = Cost $daemon.Id $IdleSeconds
     Info 'cost idle' ("{0}% CPU of one core, {1} MB private, {2} wake-ups/s over {3} s" -f $idle.cpu_pct, $idle.private_mb, $idle.wakeups_s, $IdleSeconds)
+    # the loop refuses unless the form is in front
+    Hk @{ action = 'window'; op = 'focus'; window = 'HK Test Form' } 'cost, focus the form' | Out-Null
     $busy = Start-Job -ScriptBlock { param($exe, $port, $data)
         $env:HEKATON_PORT = $port; $env:LOCALAPPDATA = $data; $env:HEKATON_ACKNOWLEDGED = '1'
         '{"action":"loop","steps":[{"action":"click_text","text":"Save","window":"HK Test Form"},{"action":"read_text","window":"HK Test Form"}],"repeat":200,"timeout":25,"shot":false}' | & $exe hk computer --json - | Out-Null
     } -ArgumentList $Exe, "$Port", $env:LOCALAPPDATA
     Start-Sleep -Seconds 2
-    $work = Cost $daemon.Id 20
+    # not $work: PowerShell names ignore case, and $Work is this script's folder parameter
+    $working = Cost $daemon.Id 20
     Wait-Job $busy -Timeout 30 | Out-Null; Remove-Job $busy -Force
-    Info 'cost working (clicking and reading in a loop)' ("{0}% CPU of one core, {1} MB private, {2} wake-ups/s over 20 s" -f $work.cpu_pct, $work.private_mb, $work.wakeups_s)
-    $costs = [ordered]@{ idle = $idle; working = $work }
+    Info 'cost working (clicking and reading in a loop)' ("{0}% CPU of one core, {1} MB private, {2} wake-ups/s over 20 s" -f $working.cpu_pct, $working.private_mb, $working.wakeups_s)
+    $costs = [ordered]@{ idle = $idle; working = $working }
 } catch { Record 'cost' $false $_ }
 
 # ------------------------------------------------------------------------------ end

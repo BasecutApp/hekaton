@@ -635,7 +635,7 @@ impl Ctx<'_> {
             .map(|w| self.root_of(w))
             != Some(root)
         {
-            self.be().bring_to_foreground(window)?;
+            self.raise(window)?;
             self.sleep(0.15);
         }
         match self.be().perform(&e.id, ElementAction::Focus) {

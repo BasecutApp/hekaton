@@ -287,7 +287,21 @@ impl Backend for WindowsBackend {
 
     fn bring_to_foreground(&self, window: WindowRef) -> BackendResult<()> {
         let _p = hekaton_core::prof::span("focus");
-        wnd::bring_to_foreground(window)
+        match wnd::bring_to_foreground(window) {
+            // Windows lets a program take the foreground only if it sent the last input. A
+            // background daemon has not, so a window behind another app's could not be raised
+            // (2026-12-18: the test form behind a maximised Claude window). One mouse move of zero
+            // pixels makes this process the last sender without moving anything; it is counted as
+            // Hekaton's own input like every other event it sends.
+            Err(BackendError::Os(_)) if wnd::is_window(hwnd_of(window)) => {
+                self.input.mouse_event(
+                    windows::Win32::UI::Input::KeyboardAndMouse::MOUSEEVENTF_MOVE,
+                    0,
+                )?;
+                wnd::bring_to_foreground(window)
+            }
+            other => other,
+        }
     }
 
     fn restore_window(&self, window: WindowRef, timeout: Duration) -> BackendResult<()> {

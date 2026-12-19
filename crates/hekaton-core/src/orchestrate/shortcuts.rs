@@ -411,7 +411,7 @@ impl Ctx<'_> {
             "focus" => {
                 self.be()
                     .restore_window(window, std::time::Duration::from_secs(2))?;
-                self.be().bring_to_foreground(window)?;
+                self.raise(window)?;
                 Ok(format!("focused {label}"))
             }
             "move" => {
@@ -882,7 +882,7 @@ impl Ctx<'_> {
     pub(crate) fn raise_browser(&self, w: WindowRef, wins: &[WindowLine]) -> StepResult<Target> {
         if self.fg_root() != Some(w) {
             self.check_not_protected(w)?;
-            self.be().bring_to_foreground(w)?;
+            self.raise(w)?;
         }
         Ok(self.target_of(w, wins))
     }

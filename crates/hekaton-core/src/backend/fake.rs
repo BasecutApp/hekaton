@@ -123,6 +123,7 @@ struct State {
     cursor: Point,
     events: Vec<InputEvent>,
     batches: u64,
+    focus_sends_input: bool,
     idle: Duration,
     idle_reads: u64,
     clipboard: ClipboardContent,
@@ -280,6 +281,7 @@ impl FakeBackend {
                 cursor: Point::default(),
                 events: Vec::new(),
                 batches: 0,
+                focus_sends_input: false,
                 idle: Duration::from_secs(3600),
                 idle_reads: 0,
                 clipboard: ClipboardContent::Empty,
@@ -413,6 +415,12 @@ impl FakeBackend {
         for w in self.st().windows.iter_mut().filter(|w| w.window == window) {
             w.title = title.to_string();
         }
+    }
+
+    /// Bringing a window to the front sends input, as the Windows backend does when Windows
+    /// refuses the plain way (a zero-pixel mouse move).
+    pub fn focus_sends_input(&self, on: bool) {
+        self.st().focus_sends_input = on;
     }
 
     /// Put a window in front (or none).
@@ -1410,6 +1418,9 @@ impl Backend for FakeBackend {
         s.windows.insert(0, info);
         s.foreground = Some(window);
         s.focus_token += 1;
+        if s.focus_sends_input {
+            s.batches += 1;
+        }
         Ok(())
     }
 

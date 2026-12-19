@@ -51,7 +51,7 @@ fn stem_of(name: &str) -> &str {
 impl Ctx<'_> {
     /// Make `window` the window in front, or fail: keys go to whatever has focus.
     fn front_window(&self, window: WindowRef) -> StepResult<()> {
-        self.be().bring_to_foreground(window)?;
+        self.raise(window)?;
         if self.fg_root() != Some(self.root_of(window)) {
             return Err(StepError::target(
                 "could not bring the Explorer window to the front; not sending keys",
@@ -188,7 +188,7 @@ impl Ctx<'_> {
     fn open_finder_folder(&self, folder: &str) -> StepResult<(WindowRef, String)> {
         if let Some(w) = self.find_open_folder_window(folder) {
             self.check_not_protected(w)?;
-            self.be().bring_to_foreground(w)?;
+            self.raise(w)?;
             return Ok((w, "reused the window already open on it".to_string()));
         }
         self.be().launch(&LaunchSpec {
@@ -204,7 +204,7 @@ impl Ctx<'_> {
             )));
         };
         self.check_not_protected(w)?;
-        self.be().bring_to_foreground(w)?;
+        self.raise(w)?;
         Ok((w, "opened a new window".to_string()))
     }
 
@@ -218,7 +218,7 @@ impl Ctx<'_> {
             && self
                 .be()
                 .restore_window(w, Duration::from_secs(2))
-                .and_then(|()| self.be().bring_to_foreground(w))
+                .and_then(|()| self.raise(w))
                 .is_ok()
         {
             return Ok((w, "reused the window already open on it".to_string()));
@@ -238,7 +238,7 @@ impl Ctx<'_> {
             // making one
             Err(StepError::Target(why)) => match self.find_open_folder_window(folder) {
                 Some(w) => {
-                    self.be().bring_to_foreground(w)?;
+                    self.raise(w)?;
                     Ok((w, "found the window already open on it".to_string()))
                 }
                 None => Err(StepError::Target(why)),
