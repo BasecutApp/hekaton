@@ -6,6 +6,8 @@ Talk to any AI app that uses Hekaton, and interrupt it while it works. The Claud
 
 Open `Start-Ear.cmd` (on a Mac, run `ear/start-ear.sh` in Terminal; the Mac asks once for the microphone). The first time, it sets up Python packages for reading speech (it uses Hekaton Talk's when Talk is installed). Then it listens on the default microphone. `Start-Ear.cmd --mic "Headset"` picks another one.
 
+**Start at login.** If you said yes to voice in Hekaton's first-time setup, the ear's first start also makes it start each time you log in (only for you: a Run entry on Windows, a LaunchAgent on a Mac). `Start-Ear.cmd --at-login off` stops that and it stays off; `--at-login on` turns it back on. Remove it this way before you delete the ear's folder.
+
 Your voice is turned into words on this computer (Whisper) and sent only to the Hekaton daemon on this computer. The sound is never saved or sent anywhere.
 
 ## Wake it, send it away
@@ -20,7 +22,7 @@ The ear starts asleep and can stay on all day.
 
 ## With Hekaton Talk
 
-When Talk sits beside the ear (`talk\talk.py` next to `ear\`), "hey Hekaton" opens Talk instead, and the rest of the sentence is your first request: "hey Hekaton, show me where the settings are". Ctrl+Shift+Space opens it too. While Talk is open it has the microphone and the key; "go away", "ignore me" or 5 quiet minutes close it, and the ear listens for its name again. `--talk off` keeps the ear on its own.
+When Talk sits beside the ear (`talk\talk.py` next to `ear\`), "hey Hekaton" opens Talk instead, and the rest of the sentence is your first request: "hey Hekaton, show me where the settings are". Ctrl+Alt+Space (or the key set in Talk's menu) opens it too. While Talk is open it has the microphone and the key; "go away", "ignore me" or 5 quiet minutes close it, and the ear listens for its name again. `--talk off` keeps the ear on its own.
 
 ## What happens when you talk
 

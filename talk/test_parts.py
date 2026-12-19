@@ -190,6 +190,8 @@ assert wake.rest("Hey Hekaton, show me the settings.") == "show me the settings.
 assert wake.wake("Hey, Hikitan! Show me")[0] and not wake.wake("A hackathon is next week")[0] and not wake.wake("Hekaton, open mail")[0] and not wake.wake("Hey, can you hand me that cup?")[0]
 assert wake.dismissed("All right, go away") and wake.dismissed("Ignor me until I say hey Hekaton again.") and not wake.dismissed("go to the settings")
 assert wake.may_dismiss("Go") and not wake.may_dismiss("Stop") and wake.is_stop("Hey Hekaton, stop!") and not wake.is_stop("stop the music")
+assert wake.chord(wake.KEY) == (0x3, 0x20, "Ctrl+Alt+Space") and wake.chord("Ctrl-Alt-H") == (0x3, 0x48, "Ctrl+Alt+H") and wake.chord("win+shift+f9")[1] == 0x78
+assert wake.chord("shift+a") is None and wake.chord("space") is None and wake.chord("ctrl+nope") is None and wake.chord(None) is None, "Shift alone, no modifier or an unknown key is not a key"
 # the model's sentence on what it is doing is the bar's line, and each step goes under it until the next sentence or the answer
 class Shown:
     def __init__(s): s.got = []
@@ -252,4 +254,8 @@ def gone(): x = threading.Thread(target=lambda: (time.sleep(.3), shut.append("ha
 app.crew.away = gone
 t0 = time.time(); app.end(); assert sorted(shut) == ["brain", "hand"] and time.time() - t0 < .55 and ran[:2] == ["pause", "resume"] and app.brain is None, (shut, time.time() - t0, ran)
 app = new(); app.brain.busy = False; ran.clear(); app.end(); assert "pause" not in ran, "an idle Talk has nothing to stop"
+app = new(); live, most, starts = [0], [0], []
+def one_start(quiet): live[0] += 1; most[0] = max(most[0], live[0]); starts.append(quiet); time.sleep(.15); live[0] -= 1
+app.start = one_start; app.restart(); app.restart(); app.restart(); app.warm(); time.sleep(.6)
+assert most[0] == 1 and len(starts) == 2, (most, starts)  # never two models starting at once; the settings changed during a start start it once more
 print("all parts pass")

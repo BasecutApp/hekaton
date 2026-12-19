@@ -69,4 +69,26 @@ jobs:
           & "$v\Scripts\python.exe" -c "import faster_whisper, sounddevice, bar"
           if ($LASTEXITCODE) { exit 1 }
           & "$v\Scripts\python.exe" test_parts.py
+          if ($LASTEXITCODE) { exit 1 }
+          & "$v\Scripts\python.exe" test_mac.py
           exit $LASTEXITCODE
+
+  talk-mac:
+    name: Hekaton Talk, first start on a clean Mac
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # The starter makes its own Python setup, then starts Talk in the background; --help ends it
+      # at once, so no window opens.
+      - name: Run the starter
+        run: bash talk/start-talking.sh --help
+      - name: Check the setup and the Mac parts with real pyobjc
+        working-directory: talk
+        run: |
+          v="$HOME/Library/Application Support/hekaton-talk/venv"
+          test -f "$v/ready"
+          "$v/bin/python" -c "import AppKit, Quartz, objc, ApplicationServices, plat, bar; assert plat.IS_MAC; print(plat.BROWSERS)"
+          "$v/bin/python" test_mac.py

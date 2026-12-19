@@ -245,6 +245,24 @@ fn a_settings_page_opens_by_its_name() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_settings_page_opens_by_its_name() {
+    let kit = kit();
+    launched_window(&kit, "Bluetooth", "com.apple.systempreferences");
+    let out = call(
+        &kit,
+        json!({"action": "open_app", "text": "Bluetooth settings"}),
+    );
+    let want = "x-apple.systempreferences:com.apple.BluetoothSettings";
+    assert!(text(&out).contains(&format!("ok opened {want}")), "{out:?}");
+    let l = kit.fake.launches();
+    assert!(
+        matches!(&l[0].target, crate::backend::AppTarget::Other(u) if u == want),
+        "{l:?}"
+    );
+}
+
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_known_folder_opens_through_the_shells_name_for_it() {

@@ -23,6 +23,7 @@
 //! input, and no input may be sent from inside a hook.
 
 use std::cell::RefCell;
+use std::io::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -237,6 +238,14 @@ fn pointer() -> Option<(i32, i32)> {
     unsafe { GetCursorPos(&mut p) }.ok().map(|()| (p.x, p.y))
 }
 
+fn unhook(hooks: &mut Vec<HHOOK>) {
+    for h in hooks.drain(..) {
+        // SAFETY: a hook this thread installed.
+        let _ = unsafe { UnhookWindowsHookEx(h) };
+        HOOKS_IN_PLACE.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn run(keys: bool, on_takeover: Arc<dyn Fn() + Send + Sync>, tx: mpsc::Sender<u32>) {
     // SAFETY: no arguments; the id of this thread.
     let tid = unsafe { GetCurrentThreadId() };
@@ -251,13 +260,18 @@ fn run(keys: bool, on_takeover: Arc<dyn Fn() + Send + Sync>, tx: mpsc::Sender<u3
     // SAFETY: `msg` is a live MSG; GetMessageW blocks and returns <= 0 to end the loop.
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
         match msg.message {
-            WM_ARM if hooks.is_empty() => {
-                let at = pointer();
-                STATE.with(|s| {
-                    if let Some((det, _)) = s.borrow_mut().as_mut() {
-                        det.reset(at);
-                    }
-                });
+            WM_ARM => {
+                if hooks.is_empty() {
+                    let at = pointer();
+                    STATE.with(|s| {
+                        if let Some((det, _)) = s.borrow_mut().as_mut() {
+                            det.reset(at);
+                        }
+                    });
+                }
+                // Windows drops a low-level hook whose procedure was late once (a starved CPU),
+                // without a word: put the hooks back at every arm (hk-review 12). Microseconds.
+                unhook(&mut hooks);
                 // SAFETY: our own module handle; the hook procedures live in this binary.
                 let module = unsafe { GetModuleHandleW(PCWSTR::null()) }.ok();
                 let kinds = [
@@ -275,15 +289,13 @@ fn run(keys: bool, on_takeover: Arc<dyn Fn() + Send + Sync>, tx: mpsc::Sender<u3
                     }
                 }
             }
-            WM_DISARM => {
-                for h in hooks.drain(..) {
-                    // SAFETY: a hook this thread installed.
-                    let _ = unsafe { UnhookWindowsHookEx(h) };
-                    HOOKS_IN_PLACE.fetch_sub(1, Ordering::SeqCst);
-                }
-            }
+            WM_DISARM => unhook(&mut hooks),
             WM_FIRE => {
-                eprintln!("hekaton: a person took over the mouse or keyboard, stopping");
+                // a closed stderr must not end this thread: writeln! returns the error, eprintln! panics
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "hekaton: a person took over the mouse or keyboard, stopping"
+                );
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_takeover()));
             }
             _ => {

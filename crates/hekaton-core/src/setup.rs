@@ -113,7 +113,7 @@ pub fn form_schema() -> Value {
             "voice": {
                 "type": "boolean",
                 "title": "Voice: listen for \"hey Hekaton\"?",
-                "description": "Only after the wake words is anything heard. Needs Hekaton's ear installed.",
+                "description": "Only after the wake words is anything heard. Yes also starts the ear each time you log in. Needs Hekaton's ear.",
                 "default": false
             },
             "apps": {
@@ -297,7 +297,7 @@ pub fn save(cfg: &Config, a: &Answers, how: How) -> std::io::Result<String> {
     if a.voice && how == How::Chat {
         said.push("voice: the person turns it on with hekaton setup (the microphone is theirs to switch on)".into());
     } else if a.voice {
-        said.push("voice on: start Hekaton Talk or the ear, then say \"hey Hekaton\"".into());
+        said.push("voice on: open ear\\Start-Ear.cmd once (ear/start-ear.sh on a Mac); after that the ear starts at each login, so just say \"hey Hekaton\"".into());
     }
     let mut out = format!("Hekaton is set up: {}.", said.join("; "));
     if !kept.is_empty() {
@@ -354,7 +354,7 @@ pub fn run_terminal(
     };
     writeln!(
         out,
-        "Voice: listen for \"hey Hekaton\"? Nothing is heard before those words. y/N"
+        "Voice: listen for \"hey Hekaton\", starting at each login? Nothing is heard before those words. y/N"
     )?;
     let Some(v) = read_answer() else {
         return stopped(out);

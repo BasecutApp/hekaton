@@ -424,8 +424,27 @@ static APPROVE_CODE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)\bapprove["']?\s+["']?([a-z0-9]{4})\b"#).expect("approve code")
 });
 
+/// Other owner-only commands and Hekaton's own settings files (hk-review, 2026-12-18). Typed into
+/// a terminal through Hekaton, `hekaton setup` runs at a real console and can turn ask-first off,
+/// `unlock` lifts the game lock, `resume` undoes the person's stop, and editing `config.json` or
+/// reading the token does any of that by hand.
+static OWNER_ONLY: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    [
+        r#"(?i)\bhekaton(?:\.exe)?["']?\s+(?:setup|unlock|acknowledge|connect|resume)\b"#,
+        r"(?i)\bhekaton[\\/]+(?:config\.json|token)\b",
+        // Talk's settings hold the 3 s wait before Send, Buy or Delete
+        r"(?i)\bhekaton-talk[\\/]+settings\.json\b",
+        // the same commands through a variable: `& $h setup`, `"$H" unlock`
+        r#"(?i)(?:^|[\s;&|(])&?\s*["']?\$\{?\w+\}?["']?\s+(?:setup|unlock|acknowledge|resume)\b"#,
+    ]
+    .iter()
+    .map(|p| Regex::new(p).expect("owner-only rule"))
+    .collect()
+});
+
 fn answers_an_approval(text: &str) -> bool {
     SELF_APPROVAL.iter().any(|rx| rx.is_match(text))
+        || OWNER_ONLY.iter().any(|rx| rx.is_match(text))
         || APPROVE_CODE
             .captures_iter(text)
             .any(|c| crate::approval::is_code(&crate::approval::normalize_code(&c[1])))
@@ -436,8 +455,9 @@ fn refuse_self_approval(where_: &str) -> DestructiveAction {
     DestructiveAction {
         category: Category::SelfApproval,
         message: format!(
-            "refused: a command that answers a Hekaton approval ({}). Only the owner approves a step, \
-             by answering its card or running the approve command himself; nothing lifts this. \
+            "refused: a command only the owner runs ({}): approving a step, Hekaton's setup, unlock, \
+             acknowledge, connect or resume, or Hekaton's own settings. The owner does these himself, \
+             in his own terminal; nothing lifts this. \
              Seen in {where_}.",
             Category::SelfApproval.label()
         ),

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use hekaton_core::backend::{AppTarget, BackendError, BackendResult, LaunchOutcome, LaunchSpec};
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
-use objc2_foundation::{NSBundle, NSString};
+use objc2_foundation::{NSBundle, NSString, NSURL};
 
 use crate::launchutil::{
     app_search_dirs, looks_like_bundle_id, looks_like_url, match_app_name, open_app_args,
@@ -16,6 +16,8 @@ use crate::launchutil::{
 };
 
 const OPEN: &str = "/usr/bin/open";
+/// The address scheme of a System Settings page.
+const SETTINGS_SCHEME: &str = "x-apple.systempreferences:";
 const MDFIND: &str = "/usr/bin/mdfind";
 /// Where command line tools live when a LaunchAgent's own PATH is nearly empty.
 const EXTRA_BIN_DIRS: [&str; 5] = [
@@ -214,6 +216,17 @@ pub(crate) fn launch(spec: &LaunchSpec) -> BackendResult<LaunchOutcome> {
                     "no app named {what:?} (looked in Applications folders, Spotlight and PATH); \
                      list_windows shows what is running"
                 )));
+            }
+            // A System Settings page opens through Launch Services directly: on macOS 13 `open`
+            // with these addresses sometimes showed only the top of System Settings (Apple
+            // developer forums thread 709289). `open` stays the fallback.
+            if what
+                .get(..SETTINGS_SCHEME.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(SETTINGS_SCHEME))
+                && NSURL::URLWithString(&NSString::from_str(what))
+                    .is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url))
+            {
+                return Ok(LaunchOutcome { pid: None });
             }
             run_open(std::slice::from_ref(what))?;
             Ok(LaunchOutcome { pid: None })

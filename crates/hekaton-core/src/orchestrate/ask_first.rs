@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::{Args, Ctx, StepError, StepResult};
 use crate::approval::{Kind, Need};
 use crate::backend::{Element, Point, Rect, Role};
+use crate::keys::Key;
 use crate::textutil::py_repr;
 
 /// Names that mean "this cannot simply be undone". They count at the start of a name only: "Enroll"
@@ -53,18 +54,27 @@ const NAME_MAX: usize = 60;
 /// A program says where the focus is a moment after a key moved it.
 const FOCUS_MOVES_S: f64 = 0.12;
 
-/// The keys that press what has the focus, by the name the person is shown.
+/// The keys that press what has the focus, by the name the person is shown. Read as the keys the
+/// combo stands for, not its spelling: "command+enter", "meta+return" and "super+enter" are the
+/// same chord as "ctrl+enter" on one system or the other (hk-review, 2026-12-18).
 pub(crate) fn asked_key(combo: &str) -> Option<&'static str> {
-    match combo {
-        "enter" | "return" | "\n" => Some("Enter"),
-        "space" => Some("Space"),
-        "ctrl+enter" | "ctrl+return" | "cmd+enter" | "cmd+return" => Some("Ctrl+Enter"),
+    if combo == "\n" {
+        return Some("Enter");
+    }
+    let keys = crate::keys::parse_key_combo(combo, crate::keys::Platform::current()).ok()?;
+    let (last, mods) = keys.split_last()?;
+    let with = |k: Key| mods.contains(&k);
+    match last {
+        Key::Enter if mods.is_empty() => Some("Enter"),
+        Key::Space if mods.is_empty() => Some("Space"),
+        // Ctrl+Enter or Cmd+Enter sends in most chat and mail apps
+        Key::Enter if with(Key::Ctrl) || with(Key::Meta) => Some("Ctrl+Enter"),
         // 2026-12-18: Delete on a selected file or message sends it to the bin; Shift+Delete (and
         // the Mac's Cmd+Option+Backspace) deletes it for good
-        "delete" | "del" | "cmd+backspace" | "meta+backspace" => Some("Delete"),
-        "shift+delete" | "shift+del" | "cmd+alt+backspace" | "meta+alt+backspace" => {
-            Some("Shift+Delete")
-        }
+        Key::Delete if mods.is_empty() => Some("Delete"),
+        Key::Delete if with(Key::Shift) => Some("Shift+Delete"),
+        Key::Backspace if with(Key::Meta) && with(Key::Alt) => Some("Shift+Delete"),
+        Key::Backspace if with(Key::Meta) => Some("Delete"),
         _ => None,
     }
 }

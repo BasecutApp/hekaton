@@ -1,9 +1,10 @@
 """The two kinds of model that can drive: Claude through Claude Code, or any OpenAI-style server such as llama.cpp, Ollama or LM Studio."""
-import base64, json, os, queue, re, subprocess, sys, threading, time, urllib.request, uuid
+import base64, json, os, queue, re, shutil, subprocess, sys, threading, time, urllib.request, uuid
 from pathlib import Path
+import plat
 
-HEKATON = Path(os.environ["LOCALAPPDATA"]) / "Programs/Hekaton/hekaton.exe"
-TRACE = Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk" / "trace"
+HEKATON = plat.HEKATON
+TRACE = plat.HOME / "trace"
 
 
 def trace(way, line):
@@ -16,7 +17,7 @@ def trace(way, line):
             f.write(json.dumps({"t": round(time.time(), 3), "way": way, "line": line}, ensure_ascii=False) + "\n")
     except OSError: pass
 MODELS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
-QUIET = 0x08000000
+QUIET = plat.QUIET
 PLAN = (
     "Work in rounds of look, plan, act. Look: when a job starts in an app, and whenever the screen has changed a lot, read everything on the picture that decides the next move: names, numbers, "
     "states, and what each thing you could use does. If its words are too small to read, zoom once rather than guess. In a game that means every card or item you could play and what it does, "
@@ -47,25 +48,29 @@ HANDS = (
     " When a request has separate parts that can go on at the same time, such as planning a trip, comparing shops or looking things up in several places, use hands: one job for each thing they named and no extras, with every detail and real dates in it, and the best web address to start from. Do it as soon as the request is clear, "
     "then reply with a single dot. While hands are out they hear the person too and change course by themselves, so you only add a hand or give one a new job when it is really needed; otherwise reply with a single dot. When [hands] brings you their answers, tell the person the outcome in one sentence of at most 14 words.")
 HAND = (
-    "You are one of several hands that work at the same time on one Windows computer for one person who is talking. You have one window, and that is all you see. Act at once, never explain. Send one call at a time, with all the steps you can already predict in its actions=[...] list. The answer to a click already has the picture after it and the new words on it, so never add a read or a screenshot after it. goto(text=url) is the fastest way to a page, "
+    "You are one of several hands that work at the same time on one " + plat.OS + " computer for one person who is talking. You have one window, and that is all you see. Act at once, never explain. Send one call at a time, with all the steps you can already predict in its actions=[...] list. The answer to a click already has the picture after it and the new words on it, so never add a read or a screenshot after it. goto(text=url) is the fastest way to a page, "
     "and a search address with the words already in it beats typing into a form. Every call already waits for the screen to settle and the other hands need the mouse too, so never use wait or wait_for_text. Never open another window or tab, never resize or move yours. Never sign in, buy or book. Decline cookies. If a page asks whether you are a robot, "
     "use another site. When you have found it, click it open on the page if it can be opened (the hotel, the place, the flight), so the person sees the very thing you mean, leave it showing, then reply with only the answer: your one best pick, at most 7 words, no list, no sentence, for example $340 nonstop, Delta. Everything the person says goes to every hand: [talking] means more is coming. The newest words win: when they change your job, even in part, do it again for the new wish at once. "
     "When they have nothing to do with your job, reply with a single dot and do nothing.")
 LOCAL = (
-    "You use this Windows computer for a person who talks to you. Use the tools: look at the screen, then act, until the request is done. When the next few steps are clear, make all those tool calls in one reply: it is much faster. Do only what they asked. "
+    "You use this " + plat.OS + " computer for a person who talks to you. Use the tools: look at the screen, then act, until the request is done. When the next few steps are clear, make all those tool calls in one reply: it is much faster. Do only what they asked. "
     "Press send, buy, submit or delete only if they asked for exactly that. New words from them may arrive while you work: the newest words win. When it is done, reply in at most 12 words.")
 
 
 def claude_code():
     """The newest Claude Code here: the one on the PATH, or the copy the Claude desktop app keeps. Old ones refuse new models."""
     found = {}
-    for f in (Path(os.environ["APPDATA"]) / "Claude/claude-code").glob("*/**/claude.exe"):
-        v = re.match(r"(\d+)\.(\d+)\.(\d+)$", f.relative_to(Path(os.environ["APPDATA"]) / "Claude/claude-code").parts[0])
-        if v: found[tuple(map(int, v.groups()))] = str(f)
-    try:
-        v = re.match(r"(\d+)\.(\d+)\.(\d+)", subprocess.run(["claude", "--version"], capture_output=True, text=True, creationflags=QUIET).stdout)
-        if v: found[tuple(map(int, v.groups()))] = "claude"
-    except OSError: pass
+    if plat.IS_WIN:
+        for f in (Path(os.environ["APPDATA"]) / "Claude/claude-code").glob("*/**/claude.exe"):
+            v = re.match(r"(\d+)\.(\d+)\.(\d+)$", f.relative_to(Path(os.environ["APPDATA"]) / "Claude/claude-code").parts[0])
+            if v: found[tuple(map(int, v.groups()))] = str(f)
+    cands = ["claude"] if plat.IS_WIN else [c for c in plat.claude_candidates(shutil.which, str(Path.home())) if Path(c).is_file()]
+    for c in cands:
+        try:
+            v = re.match(r"(\d+)\.(\d+)\.(\d+)", subprocess.run([c, "--version"], capture_output=True, text=True, creationflags=QUIET).stdout)
+            if v: found[tuple(map(int, v.groups()))] = c  # a later one of the same version does not replace an earlier one: the PATH comes first
+        except OSError: pass
+    if not found and cands and not plat.IS_WIN: return cands[0]
     if not found: raise RuntimeError("Claude Code is not installed. Pick a local model in the menu, or install it from claude.com/claude-code")
     return found[max(found)]
 
@@ -105,11 +110,9 @@ def extra(cfg):
     return s
 
 
-def tie(p, made=[]):
-    """A model's process ends when Talk does, even if Talk crashes or is killed. What that process started itself is let go and ends by itself."""
-    import ctypes; K = ctypes.windll.kernel32; K.CreateJobObjectW.restype = ctypes.c_void_p
-    if not made: made.append(K.CreateJobObjectW(None, None)); info = (ctypes.c_uint32 * 36)(); info[4] = 0x2000 | 0x1000; K.SetInformationJobObject(ctypes.c_void_p(made[0]), 9, info, 144)  # kill when closed, children break away
-    return bool(K.AssignProcessToJobObject(ctypes.c_void_p(made[0]), ctypes.c_void_p(int(p._handle))))
+def tie(p):
+    """A model's process ends when Talk does, even if Talk crashes or is killed (Windows). What that process started itself is let go and ends by itself."""
+    return plat.tie(p)
 
 
 class Claude:
@@ -119,7 +122,7 @@ class Claude:
     def __init__(self, cfg, show, work, env, hands=None, hand=None):
         self.show, self.ready, self.busy, self.look, self.gone, self.last = show, threading.Event(), True, None, False, ""; self.cut = self.fresh = False
         work.mkdir(parents=True, exist_ok=True); self.session, self.real, self.apps = f"{'hand' if hand else 'talk'}-{uuid.uuid4().hex[:8]}", not hands, cfg["apps"]
-        e = {**env, "HEKATON_ASK_FIRST": "1", **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {"TALK_GAP": str(pace(cfg)["gap"])})}
+        e = {**env, "HEKATON_ASK_FIRST": "1", "HEKATON_SETUP": "0", **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {"TALK_GAP": str(pace(cfg)["gap"])})}
         server = hands or {"command": sys.executable.replace("pythonw", "python"), "args": [str(Path(__file__).with_name("bridge.py")), self.session, str(HEKATON), "mcp"], "env": e}
         (work / "mcp.json").write_text(json.dumps({"mcpServers": {"hands": server}}))
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC", "PYTHON", "VIRTUAL"))}
@@ -164,7 +167,7 @@ class Claude:
         def go():
             t = time.time(); r = subprocess.run([str(HEKATON), "hk", "computer", "action=screenshot", "shot_long=1440", f"session_id={self.session}"], capture_output=True, text=True, encoding="utf-8",
                                                 env={**os.environ, **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {})}, creationflags=QUIET)
-            f = next((Path(m) for m in re.findall(r"[A-Za-z]:[^\n\"]+?\.(?:png|jpe?g|webp)", r.stdout) if Path(m).is_file()), None)
+            f = next((Path(m) for m in re.findall(plat.PATH_RE, r.stdout) if Path(m).is_file()), None)
             if not f: return None
             data = f.read_bytes(); f.unlink(); self.show("look", f"fresh picture in {(time.time() - t) * 1000:.0f} ms")
             return {"type": "image", "source": {"type": "base64", "media_type": {"png": "image/png", "webp": "image/webp"}.get(f.suffix[1:], "image/jpeg"), "data": base64.b64encode(data).decode()}}
@@ -187,7 +190,7 @@ class Claude:
 
     def close(self):
         try: self.p.stdin.close(); self.p.wait(3)
-        except Exception: subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.p.pid)], capture_output=True, creationflags=QUIET)
+        except Exception: plat.kill_tree(self.p.pid)
 
 
 class Local:
@@ -200,6 +203,7 @@ class Local:
         if hands: e.update(hands.get("env", {}))
         self.p = subprocess.Popen(cmd or [sys.executable.replace("pythonw", "python"), str(Path(__file__).with_name("bridge.py")), f"talk-{uuid.uuid4().hex[:8]}", str(HEKATON), "mcp", "--profile", cfg.get("local_profile", "simple-vision")],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(work / "err.txt", "w"), env=e, text=True, encoding="utf-8", creationflags=QUIET)
+        tie(self.p)  # ends with Talk, even a Talk that is killed (hk-review 17)
         self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "hekaton-talk", "version": "1"}}); self.p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n'); self.p.stdin.flush()
         self.tools = [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""), "parameters": t["inputSchema"]}} for t in self.rpc("tools/list", {})["tools"]]
         self.chat = [{"role": "system", "content": LOCAL + extra(cfg)}]; threading.Thread(target=self._run, daemon=True).start(); self.busy = False; self.ready.set()

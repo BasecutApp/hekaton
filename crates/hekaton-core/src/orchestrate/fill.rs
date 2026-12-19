@@ -710,11 +710,17 @@ impl Ctx<'_> {
                         date_in_shown_order(d, &shown)
                     })
                     .unwrap_or_else(|| text.to_string());
+                // a value never ends in a press of Enter: in a chat box that would send it
+                // (hk-review, 2026-12-18). One inside the text is put to the person first.
+                let typed = typed.trim_end_matches(['\r', '\n']);
+                if typed.contains('\n') {
+                    self.ask_about_key("\n", None)?;
+                }
                 self.send_combo(self.select_all(), 1)?;
                 if typed.is_empty() {
                     self.send_combo("delete", 1)?;
                 } else {
-                    self.type_text(&typed)?;
+                    self.type_text(typed)?;
                 }
                 Ok("typed")
             },
@@ -870,6 +876,7 @@ impl Ctx<'_> {
         if state_of(&now) == Some(want) {
             return Ok(format!("already {word}"));
         }
+        self.ask_about_field(step, e)?;
         let at = e.rect.filter(|r| !r.is_empty()).map(|r| r.center());
         if let Some(c) = at {
             self.check_irreversible(Point { x: c.x, y: c.y }, step)?;
@@ -896,6 +903,20 @@ impl Ctx<'_> {
         Ok(describe(word, &acted))
     }
 
+    /// Ask-first for a checkbox or radio by its own name, as `press` does, also when it has no
+    /// place on screen (hk-review 18).
+    fn ask_about_field(&self, step: &Args, e: &Element) -> StepResult<()> {
+        match e.rect.filter(|r| !r.is_empty()).map(|r| r.center()) {
+            Some(c) => {
+                self.ask_about_press(Point { x: c.x, y: c.y }, step, Some((&e.name, e.rect)))
+            }
+            None if super::ask_first::risky(&e.name) => {
+                self.ask_about_press(Point::default(), step, Some((&e.name, None)))
+            }
+            None => Ok(()),
+        }
+    }
+
     /// A radio chosen.
     fn choose(&self, step: &Args, window: WindowRef, e: &Element) -> StepResult<String> {
         self.check_field(e)?;
@@ -903,6 +924,7 @@ impl Ctx<'_> {
         if self.fresh(e).as_ref().is_some_and(chosen) {
             return Ok(format!("already chosen {}", quoted(&e.name)));
         }
+        self.ask_about_field(step, e)?;
         if let Some(c) = e.rect.filter(|r| !r.is_empty()).map(|r| r.center()) {
             self.check_irreversible(Point { x: c.x, y: c.y }, step)?;
         }

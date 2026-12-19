@@ -1,7 +1,8 @@
 """Only for Hekaton 0.6.0, which can neither ask the person at the moment of a press nor say where its picture is on the screen. The bridge looks at the first buttons of a call before it starts, and finds places from one look at where it sees the pointer; it never moves the pointer for that. Delete this file once nobody has that version."""
-import ctypes, json, re, subprocess, time
-import ctypes.wintypes as W
+import json, re, subprocess, time
+import plat
 from bridge import QUIET, steps_in
+from plat import name_at
 
 RISK = re.compile(r"^\W*(?:(?:yes|ok|okay)\b\W*)?(?:send|delete|buy|purchase|pay|post|publish|submit|place (?:your )?order|order now|checkout|check out|transfer|empty trash|discard"
                   r"|(?:un|dis)?enroll?|(?:un|de)?register|drop(?!\W?downs?\b)|swap|withdraw|confirm|finish|complete (?:purchase|order|enrollment|registration))\b", re.I)
@@ -44,44 +45,28 @@ class Place:
 
     def rects(self, top):
         """Every part of the screen a picture can show, the likeliest first: the window it is scoped to, the monitor of the window in front, then every monitor."""
-        U, out = ctypes.windll.user32, []
-        if self.hwnd:
-            r = W.RECT(); ctypes.windll.dwmapi.DwmGetWindowAttribute(W.HWND(self.hwnd), 9, ctypes.byref(r), ctypes.sizeof(r)); out.append((r.left, r.top, r.right, r.bottom))
-            U.GetWindowRect(W.HWND(self.hwnd), ctypes.byref(r)); out.append((r.left, r.top, r.right, r.bottom))
-        class MI(ctypes.Structure): _fields_ = [("cb", W.DWORD), ("rc", W.RECT), ("work", W.RECT), ("flags", W.DWORD)]
-        def mon(h):
-            i = MI(); i.cb = ctypes.sizeof(MI); U.GetMonitorInfoW(h, ctypes.byref(i)); return i.rc.left, i.rc.top, i.rc.right, i.rc.bottom
-        if top: out.append(mon(U.MonitorFromWindow(W.HWND(top), 2)))
-        each = []; cb = ctypes.WINFUNCTYPE(W.BOOL, W.HMONITOR, W.HDC, ctypes.POINTER(W.RECT), W.LPARAM)(lambda h, *_: each.append(mon(h)) or True)
-        U.EnumDisplayMonitors(None, None, cb, 0); return out + each
+        out = [plat.frame(self.hwnd), plat.outer(self.hwnd)] if self.hwnd else []
+        if top: out.append(plat.monitor_of(top))
+        return out + plat.monitors()
 
     def __call__(self, xy):
-        U, c = ctypes.windll.user32, W.POINT(); r = W.RECT(); top = U.GetForegroundWindow(); ctypes.windll.dwmapi.DwmGetWindowAttribute(W.HWND(self.hwnd or top), 9, ctypes.byref(r), ctypes.sizeof(r)); w, h = r.right - r.left, r.bottom - r.top
-        if max(xy) <= 1: return [round(r.left + xy[0] * w), round(r.top + xy[1] * h)]
+        top = plat.foreground(); l, t, r, b = plat.frame(self.hwnd or top); w, h = r - l, b - t
+        if max(xy) <= 1: return [round(l + xy[0] * w), round(t + xy[1] * h)]
+        c = plat.cursor()
         for _ in range(3):  # the person may move the pointer while Hekaton looks: then look again
-            U.GetCursorPos(ctypes.byref(c)); was = c.x, c.y; seen = self.seen(); U.GetCursorPos(ctypes.byref(c))
-            if (c.x, c.y) == was: break
-        rects = self.rects(top); found = fit([*(self.map[:1] if self.map else ()), *rects], [*(self.map[1:] if self.map else ()), *self.LONGS], (c.x, c.y), seen)
+            was = c; seen = self.seen(); c = plat.cursor()
+            if c == was: break
+        rects = self.rects(top); found = fit([*(self.map[:1] if self.map else ()), *rects], [*(self.map[1:] if self.map else ()), *self.LONGS], c, seen)
         if found: self.map = found[0]
         return to_screen(*(self.map or (rects[0], 1024 if self.hwnd else 1440)), xy)  # nothing fits (a picture of a window that moved): the last frame that fitted, else the likeliest one
 
 
-def name_at(x, y):
-    """What the thing at a point of the screen calls itself, as a screen reader would say it. Empty when the program does not tell."""
-    class Var(ctypes.Structure): _fields_ = [("vt", ctypes.c_ushort), ("r", ctypes.c_ushort * 3), ("v", ctypes.c_void_p), ("w", ctypes.c_void_p)]
-    ole, aut = ctypes.windll.ole32, ctypes.windll.oleaut32; ole.CoInitialize(None); acc, child, name = ctypes.c_void_p(), Var(), ctypes.c_void_p(); pt = ctypes.c_longlong((y << 32) | (x & 0xFFFFFFFF))
-    if ctypes.windll.oleacc.AccessibleObjectFromPoint(pt, ctypes.byref(acc), ctypes.byref(child)) or not acc: return ""
-    table = ctypes.cast(ctypes.cast(acc, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
-    try:
-        ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, Var, ctypes.POINTER(ctypes.c_void_p))(table[10])(acc, child, ctypes.byref(name))
-        if not name: return ""
-        s = ctypes.wstring_at(name); aut.SysFreeString(name); return s
-    finally: ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[2])(acc)
+# name_at(x, y), what the thing at a point calls itself, lives in plat: a screen-reader call on Windows, and "" on a Mac (no name means no wait before a press)
 
 
 def named(place, xy):
     """The name of the thing at a pixel of the last picture. A browser only starts to tell names once something has asked it to: do that once per window."""
-    at = place(xy); s = name_at(*at); top = ctypes.windll.user32.GetForegroundWindow()
+    at = place(xy); s = name_at(*at); top = plat.foreground()
     if not s and top not in place.woken:
         place.woken.add(top); subprocess.run([*place.cmd[:3], "action=read", "wake=true", "filter=send", "shot=false", *place.cmd[4:]], capture_output=True, creationflags=QUIET); end = time.time() + .6
         while not s and time.time() < end: time.sleep(.05); s = name_at(*at)

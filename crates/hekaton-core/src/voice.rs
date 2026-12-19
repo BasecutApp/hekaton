@@ -209,6 +209,11 @@ fn plain(text: &str) -> String {
         .join(" ")
 }
 
+/// Is this sentence only a stop word? It is heard even while Hekaton itself speaks.
+pub fn is_stop(text: &str) -> bool {
+    STOP_WORDS.contains(&plain(text).as_str())
+}
+
 /// A sentence that is only one of these pauses Hekaton.
 const STOP_WORDS: [&str; 8] = [
     "stop",

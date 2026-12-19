@@ -1,6 +1,6 @@
 """Talk to your computer, and Hekaton does it while you are still speaking. Windows.
 
-  Start-Talking.cmd        opens the bar. Ctrl+Shift+Space shows and hides it.
+  Start-Talking.cmd        opens the bar. Ctrl+Alt+Space shows and hides it (a setting).
   "hey Hekaton"            shows it again by voice; "go away" or "ignore me" hides it. Hidden, it only listens for its name
 
 Talk, or type in the bar. Speak up at any time while it works: the newest words win.
@@ -16,13 +16,13 @@ import argparse, json, os, queue, re, secrets, socketserver, subprocess, sys, th
 from pathlib import Path
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy's maths threads hold 740 MB Talk never needs
 import numpy as np
-import brains, notes, wake
+import brains, notes, plat, wake
 from crew import Crew
 
-RATE, HOME, HEKATON, QUIET = 16000, Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk", brains.HEKATON, brains.QUIET
-BROWSERS = "brave.exe,chrome.exe,msedge.exe,firefox.exe"
+RATE, HOME, HEKATON, QUIET = 16000, plat.HOME, brains.HEKATON, brains.QUIET
+BROWSERS = plat.BROWSERS  # Windows names programs by their file, a Mac by the name of the app
 REST = 600  # seconds with nothing asked: the model's session ends, and the first words after it start a new one
-CFG = {"brain": "sonnet", "pace": "normal", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "wake": True}
+CFG = {"brain": "sonnet", "pace": "normal", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "wake": True, "key": "ctrl+alt+space"}
 SHOW = re.compile(r"\b(show me|where (do|can|would|should) i|how (do|can|would|should) i|walk me through|guide me|point (me|out)|i need help (on|with|finding)|help me find)\b", re.I)  # the person wants to be shown, not to have it done
 TERMS = re.compile(r"\W*(?:(?:and|so|now|then|okay|ok)\W+)*(?:the (?:second|moment|minute|instant)|as soon as|when|whenever|once|if|every time|each time)\b", re.I)  # an order with a condition: only the whole of it is safe to act on
 CLOSING = re.compile(r"\b(save|send|submit|post|book|order|delete|close) (it|that|this|them)\b.{0,24}$|\b(that's it|that is it|that's all|go ahead|thank you|thanks)$", re.I)
@@ -58,7 +58,7 @@ class Ear:
 
     def open(self):
         where = self.where
-        if where == "cpu" or (where == "auto" and self.room() < 2500): self.processor("the graphics card is busy" if where == "auto" else "as asked")
+        if plat.IS_MAC or where == "cpu" or (where == "auto" and self.room() < 2500): self.processor("there is no graphics card for it here" if plat.IS_MAC else "the graphics card is busy" if where == "auto" else "as asked")  # a Mac has no CUDA: the processor reads, in int8
         else: self.load("large-v3-turbo", "cuda", "int8_float16")
         self(np.zeros(RATE, np.float32))
 
@@ -95,6 +95,9 @@ class Ear:
 
 def microphone(name, out):
     import sounddevice as sd
+    if plat.IS_MAC and name:  # a name from another computer: the default microphone does it
+        try: sd.query_devices(name, "input")
+        except (ValueError, sd.PortAudioError): name = ""
     rate = int(sd.query_devices(name or None, "input")["default_samplerate"]); n = rate // 10
     grid = np.arange(RATE // 10) * rate / RATE
     def heard(data, frames, t, status): x = data[:, 0]; out.put(np.interp(grid, np.arange(len(x)), x).astype(np.float32))
@@ -198,7 +201,7 @@ def listen(a, app, show, hear):
 class App:
     """What the bar's buttons, the voice and the model all talk to."""
     def __init__(self, a, log):
-        self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.reply, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, queue.Queue(), secrets.token_hex(16)
+        self.crew, self.words, self.later = Crew(self), "", None; self.a, self.log, self.cfg, self.bar, self.brain, self.muted, self.stopped, self.turning, self.question, self.asks, self.key = a, log, dict(CFG), None, None, False, False, 0.0, None, [], secrets.token_hex(16); self.asks_lock = threading.Lock()
         self.file = HOME / "settings.json"; self.planned = self.job_app = ""; self.showing = False; self.t0 = time.time(); self.gate = threading.Lock(); self.asleep, self.spotter, self.heard_at = False, None, time.time()
         if not a.fresh and self.file.is_file(): self.cfg.update(json.loads(self.file.read_text(encoding="utf-8")))
         for k in ("apps", "brain", "ear", "local_url", "instructions"):
@@ -215,7 +218,7 @@ class App:
                     except OSError: pass
                     finally: me and app.crew.turns.give(me); app.put("hand", {"name": q["turn"], "acting": False})
                 else: self.wfile.write((json.dumps(app.asked(q)) + "\n").encode())
-        self.doing = ""; self.acts = self.marked = self.jobs = 0; self.acted = self.over = self.waking = False; self.used = time.time(); self.hear = None; threading.Thread(target=self.beat, daemon=True).start(); self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Asked); self.server.daemon_threads = True; threading.Thread(target=self.server.serve_forever, args=(3600,), daemon=True).start()  # nothing calls shutdown, so it need not wake twice a second to look
+        self.doing = ""; self.acts = self.marked = self.jobs = 0; self.acted = self.over = self.waking = self.again = False; self.starting = threading.Lock(); self.used = time.time(); self.hear = None; threading.Thread(target=self.beat, daemon=True).start(); self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Asked); self.server.daemon_threads = True; threading.Thread(target=self.server.serve_forever, args=(3600,), daemon=True).start()  # nothing calls shutdown, so it need not wake twice a second to look
 
     live = property(lambda s: bool(s.brain and s.brain.live))
     working = property(lambda s: bool(s.brain and s.brain.busy) or s.crew.busy)
@@ -267,7 +270,7 @@ class App:
             self.marked += 1; self.log("mark", str(q["mark"])); back = queue.Queue(); self.put("mark", (q["mark"], back))
             try: return {"empty": back.get(timeout=3)} if self.bar else {}
             except queue.Empty: return {}
-        if q.get("paused") and time.time() < self.turning: return {}
+        if q.get("paused") and time.time() < self.turning and not self.held(): return {}  # Talk's own short pause for a correction, already lifted; a hand-back in that time still stops (hk-review 13)
         if q.get("paused") and not self.stopped: self.stop(); return {}  # the person took the mouse back or pressed the stop key: the reply being written goes too, not only the steps
         if "hands" in q: return {"told": self.crew.send(q["hands"])}
         if "hold" in q or "press" in q:  # rect: the button itself, so the person sees which one
@@ -276,16 +279,24 @@ class App:
         return {}
 
     def wait(self, question, default):
-        while not self.reply.empty(): self.reply.get()
-        self.question = question; self.log("ask", question["text"])
+        """Put a question on the bar and wait for the person. Several can be up at once (two hands, a card and a countdown): the bar shows the newest, an answer goes to that one only, and the one under it comes back when it ends (hk-review: a "no" to the shown Send went to an older question, and Send was pressed)."""
+        mine = (question, queue.Queue())
+        with self.asks_lock: self.asks.append(mine); self.question = question
+        self.log("ask", question["text"])
         if self.bar: self.bar.put("question", question)
-        try: r = self.reply.get(timeout=max(0.1, question.get("until", time.time() + 110) - time.time()))
+        try: r = mine[1].get(timeout=max(0.1, question.get("until", time.time() + 110) - time.time()))
         except queue.Empty: r = default
-        self.question = None; self.log("answer", "yes" if r else "no"); self.bar and self.bar.put("question", None); return r
+        with self.asks_lock:
+            self.asks = [x for x in self.asks if x is not mine]; was_shown = self.question is question
+            if was_shown: self.question = self.asks[-1][0] if self.asks else None
+        self.log("answer", "yes" if r else "no")
+        if self.bar and was_shown: self.bar.put("question", self.question)
+        return r
 
     def answer(self, yes):
         if yes and not self.stopped: self.hekaton("resume")  # moving the mouse to the bar's button handed the mouse back: that click says go ahead
-        self.reply.put(yes)
+        with self.asks_lock: shown = self.asks[-1][1] if self.asks else None
+        if shown: shown.put(yes)
 
     # what the person does
     def brake(self, words):
@@ -314,6 +325,12 @@ class App:
         self.crew.interrupt(False); self.log("STOP", "hands stopped"); self.bar and self.bar.put("clear", 0); self.show("note", 'Stopped. Say "go on", or type.')
 
     def hekaton(self, *words): return None if self.a.hands else subprocess.run([str(HEKATON), *words], capture_output=True, creationflags=QUIET)
+    def held(self, again=0.5):
+        """Is Hekaton still paused, after Talk's own short pause has had time to end? Then the person stopped it."""
+        for wait in (0, again):
+            time.sleep(wait); r = self.hekaton("status")
+            if not (r and b"paused: true" in (r.stdout or b"")): return False
+        return True
     def job(self, on):
         """Tell Hekaton that a job runs, so its frame and its pointer stay up between two steps. Hekaton 0.6.0 does not know the word."""
         if self.jobs is None or not on and not self.jobs: return
@@ -336,8 +353,10 @@ class App:
     def warm(self):
         """Start the model if it is not running, once, without waiting for it."""
         self.used = time.time()
-        if self.brain or self.waking: return
-        self.waking = True; threading.Thread(target=self.begin, args=(True,), daemon=True).start()
+        with self.starting:
+            if self.brain or self.waking: return
+            self.waking = True
+        threading.Thread(target=self.begin, args=(True,), daemon=True).start()
 
     def go(self): self.stopped = False; self.hekaton("resume"); self.log("note", "Hekaton may act again"); self.mood()
 
@@ -411,9 +430,14 @@ class App:
         got = self.spotter(audio); self.asleep and wake.trim(); return got
     def save(self):
         if not self.a.fresh: HOME.mkdir(parents=True, exist_ok=True); self.file.write_text(json.dumps(self.cfg, indent=1), encoding="utf-8")
-    def change(self, key, value): self.cfg[key] = value; self.save(); self.restart() if key != "countdown" else None
+    def change(self, key, value): self.cfg[key] = value; self.save(); self.restart() if key not in ("countdown", "key") else None
     def forget(self): self.change("memory", "")
-    def restart(self): threading.Thread(target=self.begin, daemon=True).start()
+    def restart(self):
+        """Start the model again with new settings. One start at a time: if one is under way, it starts over once it ends (hk-review: two models started, one leaked)."""
+        with self.starting:
+            if self.waking: self.again = True; return
+            self.waking = True
+        threading.Thread(target=self.begin, daemon=True).start()
     def quit(self): self.bar.put("quit", 0) if self.bar else self.end()
     def end(self):
         """The bar is gone already: everything Talk started ends, at the same time, in a few seconds at most. Its model, its hands and their bridges with them."""
@@ -427,7 +451,9 @@ class App:
     def begin(self, quiet=False):
         """quiet: started by the person's own words, so the bar keeps showing them instead of notes."""
         try: self.start(quiet)
-        finally: self.waking = False
+        finally:
+            with self.starting: self.waking, again, self.again = False, self.again, False
+            if again: self.restart()
 
     def start(self, quiet):
         old, self.brain = self.brain, None; self.crew.away()
@@ -443,18 +469,18 @@ class App:
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--apps", help="programs it may touch, for example msedge.exe,spotify.exe; empty means any"); p.add_argument("--brain", choices=[*brains.MODELS, "local"]); p.add_argument("--local-url", dest="local_url"); p.add_argument("--instructions", help="what it should always know or do")
+    p.add_argument("--apps", help=f"programs it may touch, for example {plat.APPS_ARG}; empty means any"); p.add_argument("--brain", choices=[*brains.MODELS, "local"]); p.add_argument("--local-url", dest="local_url"); p.add_argument("--instructions", help="what it should always know or do")
     p.add_argument("--from-ear", action="store_true", help="opened by Hekaton's ear: close, rather than hide, when sent away or quiet"); p.add_argument("--say", help="the first request, said before Talk opened")
     p.add_argument("--mic"); p.add_argument("--ear", choices=["auto", "gpu", "cpu"], help="where speech is read"); p.add_argument("--pause", type=float, default=1.6, help="seconds of silence that mean you are done (0.7 after words like 'save it')")
     p.add_argument("--mode", default="live", choices=["live", "wait"], help="wait: start only when you have finished"); p.add_argument("--no-bar", action="store_true"); p.add_argument("--film", action="store_true", help="let screen recordings show the bar and the marks")
     t = p.add_argument_group("for tests"); t.add_argument("--wav"); t.add_argument("--scene"); t.add_argument("--at", help="x,y,scale of the bar"); t.add_argument("--browser", help="program and options the hands open pages with, split by |"); t.add_argument("--record", help="write what the bar shows to this file, for replay.py"); t.add_argument("--hands"); t.add_argument("--work", default=str(HOME / "work")); t.add_argument("--hold", type=float, default=0); t.add_argument("--hold-for", dest="hold_for", type=float, default=3); t.add_argument("--fresh", action="store_true", help="ignore and do not change saved settings"); t.add_argument("--no-mic", action="store_true"); t.add_argument("--notes", help="read app notes from this folder instead")
-    a = p.parse_args(); HOME.mkdir(parents=True, exist_ok=True); t0 = time.time()
+    a = p.parse_args(); HOME.mkdir(parents=True, exist_ok=True); t0 = time.time(); plat.guard()
     if sys.stdout is None: sys.stdout = sys.stderr = open(HOME / "talk.log", "w", encoding="utf-8", buffering=1)
     log = lambda k, s: print(f"{time.time() - t0:7.2f}  {k:6} {s}", flush=True); app = App(a, log); name = None
     if not a.no_bar:
-        from bar import Bar, first, hotkey
+        from bar import Bar, first, hotkey  # both come from plat: the one-Talk lock and the key
         if not a.fresh and not first(): return
-        app.bar = Bar(app, a.film, a.at and [float(v) for v in a.at.split(",")], a.record); name = hotkey(app.toggle); log("note", f"bar open, key: {name}")
+        app.bar = Bar(app, a.film, a.at and [float(v) for v in a.at.split(",")], a.record); name = hotkey(app.toggle, app.cfg.get("key")); log("note", f"bar open, key: {name}")
     def work():
         if a.no_mic or a.wav or a.scene: app.begin()  # tests and recordings talk at once; a person starts the model by talking or typing
         else: app.show("note", "Getting ready...")
@@ -467,7 +493,7 @@ def main():
         else: th.join()
     except KeyboardInterrupt: pass
     finally: app.end()
-    os._exit(0)  # all is closed: leave now, so the microphone, the graphics card or Qt cannot hold the process at exit (Hekaton's ear waits for it to end)
+    plat.reap(); os._exit(0)  # all is closed: leave now, so the microphone, the graphics card or Qt cannot hold the process at exit (Hekaton's ear waits for it to end)
 
 
 if __name__ == "__main__": main()

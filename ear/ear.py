@@ -10,7 +10,7 @@ minutes. Asleep, it only listens for its name, and nothing said is sent anywhere
 "stop", which always pauses Hekaton. --awake keeps it awake from the start.
 
 With Hekaton Talk beside it (talk\\talk.py), the wake word opens Talk instead, with the rest of the
-sentence as your first request, and Ctrl+Shift+Space opens it too. Talk then listens until you send
+sentence as your first request, and Ctrl+Alt+Space (Talk's key setting) opens it too. Talk then listens until you send
 it away; the ear waits and takes over again when Talk closes.
 
 Without Talk, what you say is turned into words on this computer (Whisper) and sent to the Hekaton
@@ -39,7 +39,7 @@ from pathlib import Path
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy's maths threads hold 740 MB the ear never needs
 import numpy as np  # noqa: E402
 
-from wake import HINT, dismissed, is_stop, may_dismiss, rest, trim, wake  # noqa: E402
+from wake import HINT, KEY, chord, dismissed, is_stop, may_dismiss, rest, wake  # noqa: E402
 
 RATE = 16000
 CHUNK = RATE // 10  # 100 ms
@@ -50,6 +50,80 @@ HERE = Path(__file__).resolve().parent
 DATA = Path.home() / "Library" / "Application Support" if MAC else Path(os.environ.get("LOCALAPPDATA", "."))
 HOME = DATA / "hekaton-ear"
 QUICK_IDLE = 60  # seconds without speech before the quick reader's process ends
+
+
+def trim():
+    """Hands the sleeping ear's memory pages back to Windows (they come back when it next reads).
+    A Mac does that by itself."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k32, psapi = ctypes.windll.kernel32, ctypes.windll.psapi
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        psapi.EmptyWorkingSet.argtypes = [ctypes.c_void_p]
+        psapi.EmptyWorkingSet(k32.GetCurrentProcess())
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------- starting at login
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NAME = "Hekaton ear"
+PLIST = Path.home() / "Library" / "LaunchAgents" / "com.basecut.hekaton-ear.plist"
+
+
+def login_command():
+    """This ear, on the Python it runs on now, without a console window on Windows."""
+    py = Path(sys.executable)
+    if os.name == "nt" and py.with_name("pythonw.exe").is_file():
+        py = py.with_name("pythonw.exe")
+    return [str(py), str(HERE / "ear.py")]
+
+
+def at_login(on, mac=MAC, run_key=RUN_KEY, plist=PLIST, home=None):
+    """Start the ear at each login, or stop doing so. Only for this user: a Run entry on Windows,
+    a LaunchAgent on a Mac. The choice is kept, so the ear never adds itself back after an off."""
+    home = Path(home or HOME)
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "login.json").write_text(json.dumps({"at_login": bool(on)}), encoding="utf-8")
+    cmd = login_command()
+    if mac:
+        plist = Path(plist)
+        if not on:
+            plist.unlink(missing_ok=True)
+            return "The ear no longer starts at login."
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        args = "".join(f"<string>{a}</string>" for a in cmd)
+        plist.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+            f'<plist version="1.0"><dict><key>Label</key><string>{plist.stem}</string>'
+            f"<key>ProgramArguments</key><array>{args}</array>"
+            "<key>RunAtLoad</key><true/></dict></plist>\n", encoding="utf-8")
+        return "The ear starts at each login (turn off: start-ear.sh --at-login off)."
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, run_key) as k:
+        if on:
+            winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_SZ, subprocess.list2cmdline(cmd))
+        else:
+            try:
+                winreg.DeleteValue(k, RUN_NAME)
+            except FileNotFoundError:
+                pass
+    return ("The ear starts at each login (turn off: Start-Ear.cmd --at-login off)." if on
+            else "The ear no longer starts at login.")
+
+
+def login_wanted(state, home=None):
+    """Yes in Hekaton's setup ("listen for hey Hekaton"), and no earlier on or off for login."""
+    if (Path(home or HOME) / "login.json").exists():
+        return False
+    try:
+        return json.loads((Path(state) / "config.json").read_text(encoding="utf-8")).get("voice") is True
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def log(line):
@@ -328,11 +402,22 @@ def recording(paths, out):
     out.put(None)
 
 
+def talk_key():
+    """The key Talk shows and hides itself with: Talk's saved setting, else Ctrl+Alt+Space."""
+    try:
+        saved = json.loads((DATA / "hekaton-talk" / "settings.json").read_text(encoding="utf-8")).get("key")
+    except (OSError, ValueError, AttributeError):
+        saved = None
+    return chord(saved) or chord(KEY)
+
+
 class Key:
-    """Ctrl+Shift+Space while Talk is closed opens it. Talk holds the key itself while it runs."""
+    """Talk's key (Ctrl+Alt+Space unless changed) while Talk is closed opens it. Talk holds the key
+    itself while it runs."""
 
     def __init__(self, press):
         self.press, self.tid, self.up = press, None, threading.Event()
+        self.mods, self.code, self.name = talk_key()
         threading.Thread(target=self.run, daemon=True).start()
         self.up.wait(2)
 
@@ -341,9 +426,9 @@ class Key:
         from ctypes import wintypes
         u, k = ctypes.windll.user32, ctypes.windll.kernel32
         self.tid = k.GetCurrentThreadId()
-        held = bool(u.RegisterHotKey(None, 1, 0x2 | 0x4 | 0x4000, 0x20))
+        held = bool(u.RegisterHotKey(None, 1, self.mods | 0x4000, self.code))
         if not held:
-            log("Ctrl+Shift+Space is taken by another program; the wake word still works")
+            log(f"{self.name} is taken by another program; the wake word still works")
         self.up.set()
         m = wintypes.MSG()
         while u.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
@@ -352,7 +437,7 @@ class Key:
             elif m.message == 0x8001 and held:
                 held = not u.UnregisterHotKey(None, 1)
             elif m.message == 0x8002 and not held:
-                held = bool(u.RegisterHotKey(None, 1, 0x2 | 0x4 | 0x4000, 0x20))
+                held = bool(u.RegisterHotKey(None, 1, self.mods | 0x4000, self.code))
 
     def _post(self, msg):
         if self.tid:
@@ -578,7 +663,16 @@ def main():
     p.add_argument("--talk", default="auto", help="Hekaton Talk's talk.py to open at the wake word; "
                    "auto finds it beside the ear, off never opens it")
     p.add_argument("--no-sound", action="store_true", help="no chimes")
+    p.add_argument("--at-login", choices=["on", "off"], help="start the ear at each login, or stop that, then exit")
     a = p.parse_args()
+    if a.at_login:
+        print(at_login(a.at_login == "on"))
+        return
+    if sys.stdout is None:  # started at login without a console
+        HOME.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(HOME / "ear.log", "w", encoding="utf-8", buffering=1)
+    if not a.wav and login_wanted(a.state):
+        log(at_login(True))
     daemon = Daemon(a.port, a.state)
     chunks = queue.Queue()
     sieve = Sieve(chunks)
