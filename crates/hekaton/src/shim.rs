@@ -662,7 +662,7 @@ impl ServerHandler for Shim {
         let mut own = serde_json::Map::new();
         own.insert(
             "hekaton".into(),
-            json!({"askFirst": self.defaults.ask_first, "frame": true}),
+            json!({"askFirst": self.defaults.ask_first, "frame": true, "settleWait": true}),
         );
         ServerConfig::new(
             ServerCapabilities::builder()

@@ -550,9 +550,19 @@ impl Ctx<'_> {
                     };
                     format!("waited {d:.1}s (asked {}s){story}", fmt_g(d))
                 } else {
-                    let d = 1.0;
+                    // `timeout` without a duration: until the screen settles, at most that long.
+                    // 2026-12-19 (Slay the Spire, Talk): 173 waits the model wrote itself took 364 s,
+                    // and most screens had been still for seconds when they ended.
+                    let d = if is_truthy(step, "timeout") {
+                        let left = self.o.deadline.map_or(115.0, |deadline| {
+                            deadline.saturating_sub(self.clock().now()).as_secs_f64()
+                        });
+                        float_or(step, "timeout", 1.0)?.clamp(0.1, 115.0_f64.min(left.max(0.1)))
+                    } else {
+                        1.0
+                    };
                     // Wait for the animation instead of the clock: return once the screen settles,
-                    // after at least 40% of the time. In a first Gemini run, 56% of all acting time
+                    // after at least 40% of the time (of the first second). In a first Gemini run, 56% of all acting time
                     // was waits it added itself (66 of 117 s).
                     // ... unless the next step acts blind: then a calm screen may only mean the app
                     // has not started drawing what comes next, so the full time is waited.
@@ -561,7 +571,7 @@ impl Ctx<'_> {
                         .input_follows
                         .load(std::sync::atomic::Ordering::Relaxed);
                     let took = if !blind_next {
-                        self.settle(Some(d), 0.4 * d, 2)?
+                        self.settle(Some(d), 0.4 * d.min(1.0), 2)?
                     } else {
                         self.sleep(d);
                         d

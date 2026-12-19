@@ -76,11 +76,15 @@ def claude_code():
 
 
 # How fast it acts, apart from which model thinks. gap: seconds of rest after each acting step (Talk puts a wait there). most: acting steps per list.
+# wait: the longest a wait the model wrote itself may take; it ends sooner when the screen is still (bridge.settle_waits).
 # effort: how long the model thinks before each round. Careful is for jobs where a rushed move costs (2026-12-18: Slay the Spire, "too fast for its own thinking").
 PACES = {
-    "careful": {"gap": 0.6, "most": 4, "effort": "medium", "say": "Pace: careful. The person wants it slow and right. Put at most 4 acting steps in one list, check each move in its answer before the next round, and take the time to read every value that matters."},
-    "normal": {"gap": 0.15, "most": 10, "effort": "low", "say": ""},
-    "fast": {"gap": 0.0, "most": 25, "effort": "low", "say": "Pace: fast. Put every step you can predict in one list and leave out checks that cannot fail."}}
+    "careful": {"gap": 0.6, "most": 4, "wait": 12, "effort": "medium", "say": "Pace: careful. The person wants it slow and right. Put at most 4 acting steps in one list, check each move in its answer before the next round, and take the time to read every value that matters."},
+    "normal": {"gap": 0.15, "most": 10, "wait": 6, "effort": "low", "say": ""},
+    "fast": {"gap": 0.0, "most": 25, "wait": 3, "effort": "low", "say": (
+        "Pace: fast. Plan the whole turn and send it as one list, for example play three cards and end the turn in one call, with expect or if on a step that may not work. "
+        "When you can tell what the next screen will be, put the click you will make there in the same list. Never put a wait after a click: every step already waits until the screen is still, "
+        "and wait_for_text or expect waits for a sign. The picture after a list is all you need for the next move, so never spend a call on only a screenshot or a wait.")}}
 SHOWING = (
     " [show mode] before a request means the person wants to be shown, not to have it done: never click, type, drag or press anything for them. Look, then mark the first place they "
     "must go with show, one mark with a note of at most 6 words. Then wait for them, with a loop of at most 12 seconds whose until is a word that appears once they have done that step; when it "
@@ -122,7 +126,7 @@ class Claude:
     def __init__(self, cfg, show, work, env, hands=None, hand=None):
         self.show, self.ready, self.busy, self.look, self.gone, self.last = show, threading.Event(), True, None, False, ""; self.cut = self.fresh = False
         work.mkdir(parents=True, exist_ok=True); self.session, self.real, self.apps = f"{'hand' if hand else 'talk'}-{uuid.uuid4().hex[:8]}", not hands, cfg["apps"]
-        e = {**env, "HEKATON_ASK_FIRST": "1", "HEKATON_SETUP": "0", **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {"TALK_GAP": str(pace(cfg)["gap"])})}
+        e = {**env, "HEKATON_ASK_FIRST": "1", "HEKATON_SETUP": "0", **({"HEKATON_ONLY_APPS": self.apps} if self.apps else {}), **({"TALK_HAND": hand["name"], "TALK_HWND": str(hand["hwnd"])} if hand else {"TALK_GAP": str(pace(cfg)["gap"]), "TALK_WAIT_MOST": str(pace(cfg)["wait"])})}
         server = hands or {"command": sys.executable.replace("pythonw", "python"), "args": [str(Path(__file__).with_name("bridge.py")), self.session, str(HEKATON), "mcp"], "env": e}
         (work / "mcp.json").write_text(json.dumps({"mcpServers": {"hands": server}}))
         clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC", "PYTHON", "VIRTUAL"))}

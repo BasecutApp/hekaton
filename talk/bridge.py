@@ -104,6 +104,31 @@ def short_waits(a):
     return a
 
 
+def settle_waits(a, most, one=False):
+    """A wait the model wrote itself (wait duration=N, N of 1 s or more) waits for the screen, not the clock: until it stops
+    changing, never longer than N or `most`. 2026-12-19 (Slay the Spire, fast pace): 173 such waits took 364 s, and most
+    screens had long been still when they ended. A loop keeps its waits, they pace its rounds. A Hekaton that knows
+    wait(timeout) does it in one step (`one`); an older one settles at most 1 s per wait, so the time is a row of those."""
+    def fix(steps):
+        out = []
+        for s in steps:
+            if not isinstance(s, dict): out.append(s); continue
+            if s.get("action") == "if":
+                for k in ("steps", "else"):
+                    if isinstance(s.get(k), list): s[k] = fix(s[k])
+            d = s.get("duration") if s.get("action") == "wait" and not s.get("until") else None
+            if not isinstance(d, (int, float)) or isinstance(d, bool) or d < 1: out.append(s); continue
+            c = min(float(d), most); rest = {k: v for k, v in s.items() if k not in ("action", "duration", "timeout")}
+            out += [{"action": "wait", "timeout": c, **rest}] if one else [{"action": "wait"} for _ in range(max(1, int(c + .5)) - 1)] + [{"action": "wait", **rest}]
+        return out
+    if isinstance(a.get("actions"), list): a["actions"] = fix(a["actions"])
+    elif a.get("action") == "wait":
+        steps = fix([{k: v for k, v in a.items() if k in ("action", "duration", "until")}])
+        if len(steps) == 1: a.pop("duration", None); a.update(steps[0])
+        else: [a.pop(k, None) for k in ("action", "duration")]; a["actions"] = steps
+    return a
+
+
 def paced(a, gap):
     """The person's pace: a short rest after each acting step of the list, so the app and the person can follow. Not inside a loop, which must react at once."""
     steps = a.get("actions")
@@ -206,7 +231,7 @@ def main(session, server):
             try: showing = not hand and acting(a) and ask_app(showing=1).get("showing")
             except OSError: showing = False
             if showing: return text(i, SHOWN, True)
-            if not hand: a["shot_long"] = 1440; short_waits(a); paced(a, float(os.environ.get("TALK_GAP") or 0))  # every picture the same size, so the model never mixes two scales
+            if not hand: a["shot_long"] = 1440; short_waits(a); settle_waits(a, float(os.environ.get("TALK_WAIT_MOST") or WATCH_MOST), bool(own.get("settleWait"))); paced(a, float(os.environ.get("TALK_GAP") or 0))  # every picture the same size, so the model never mixes two scales
             if hwnd:
                 a["scope"] = f"hwnd:{hwnd}"
                 for x in [a, *(y for y in a.get("actions") or [] if isinstance(y, dict))]:  # a long wait would hold up every other hand

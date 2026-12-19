@@ -1130,6 +1130,22 @@ fn wait_with_no_duration_asks_the_screen_not_the_clock() {
     );
 }
 
+// 2026-12-19: Talk turns the model's own wait(duration=3) after a click into wait(timeout=3):
+// until the screen is still, never longer than that.
+#[test]
+fn wait_with_a_timeout_ends_when_the_screen_settles() {
+    let kit = Kit::new();
+    let (note, _) = kit.step(json!({"action": "wait", "timeout": 3})).unwrap();
+    assert!(
+        note.starts_with("waited ") && note.ends_with("s (asked 3s, screen settled)"),
+        "{note}"
+    );
+    assert!(
+        kit.clock.now() < Duration::from_millis(700),
+        "a still screen ends it after the 0.4 s grace, not after 3 s"
+    );
+}
+
 // 2026-10-30: wait(duration=60) returned after 12 s because the screen settled.
 #[test]
 fn wait_with_a_duration_waits_all_of_it_on_a_calm_screen() {

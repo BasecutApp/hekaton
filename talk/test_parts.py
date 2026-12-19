@@ -207,7 +207,17 @@ app.over = True
 a = bridge.short_waits({"actions": [{"action": "wait_for_text", "text": "Your turn", "timeout": 90}, {"action": "loop", "until": {"text": "Victory"}, "timeout": 100, "steps": [{"action": "wait", "duration": 30}]},
                                     {"action": "loop", "when": {"text": "Go"}, "timeout": 60, "steps": [{"action": "click_text", "text": "Go"}]}, {"action": "wait_for_text", "text": "x", "timeout": "soon"}]})["actions"]
 assert a[0]["timeout"] == 12 and a[1]["timeout"] == 12 and a[1]["steps"][0]["duration"] == 12 and a[2]["timeout"] == 60 and a[3]["timeout"] == "soon", a
+# a wait the model wrote itself waits for the screen, at most the pace's limit (2026-12-19: 173 waits, 364 s)
+one = bridge.settle_waits({"actions": [{"action": "click_text", "text": "Proceed"}, {"action": "wait", "duration": 4}, {"action": "wait", "duration": 0.5}, {"action": "wait", "until": "Map", "duration": 9},
+                                       {"action": "if", "when": {"text": "End Turn"}, "steps": [{"action": "key", "text": "e"}, {"action": "wait", "duration": 2, "expect": {"text": "Your turn"}}]},
+                                       {"action": "loop", "until": {"text": "Victory"}, "steps": [{"action": "wait", "duration": 2}]}]}, 3, True)["actions"]
+assert one[1] == {"action": "wait", "timeout": 3} and one[2]["duration"] == .5 and one[3]["duration"] == 9 and one[4]["steps"][1] == {"action": "wait", "timeout": 2, "expect": {"text": "Your turn"}} and one[5]["steps"][0]["duration"] == 2, one
+row = bridge.settle_waits({"actions": [{"action": "left_click", "coordinate": [1, 2]}, {"action": "wait", "duration": 2.6, "expect": {"text": "Go"}}]}, 6)["actions"]
+assert row[1:] == [{"action": "wait"}, {"action": "wait"}, {"action": "wait", "expect": {"text": "Go"}}], "an older Hekaton: a row of waits that each end when the screen is still"
+assert bridge.settle_waits({"action": "wait", "duration": 5, "session_id": "s"}, 3, True) == {"action": "wait", "timeout": 3, "session_id": "s"}
+assert bridge.settle_waits({"action": "wait", "duration": 2, "session_id": "s"}, 3) == {"session_id": "s", "actions": [{"action": "wait"}, {"action": "wait"}]}
 import brains
+assert brains.pace({"pace": "fast"})["wait"] < brains.pace({})["wait"] < brains.pace({"pace": "careful"})["wait"] and "Never put a wait after a click" in brains.pace({"pace": "fast"})["say"]
 assert brains.plan_line("**Kill the slime** with two Strikes, then end the turn.") == "Kill the slime with two Strikes, then end the turn." and len(brains.plan_line("word " * 40)) <= 90
 assert brains.lessons("Won the fight.\nLearned: drag cards from their middle, the edge does not pick them up.\nlearned - End Turn stays visible in the enemy turn.\nLearned: three") == ("Won the fight.", ["drag cards from their middle, the edge does not pick them up.", "End Turn stays visible in the enemy turn."])
 assert brains.lessons("Done.") == ("Done.", [])
