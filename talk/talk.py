@@ -16,11 +16,11 @@ import argparse, json, os, queue, re, secrets, socketserver, subprocess, sys, th
 from pathlib import Path
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy's maths threads hold 740 MB Talk never needs
 import numpy as np
-import brains, notes, wake
+import brains, notes, plat, wake
 from crew import Crew
 
-RATE, HOME, HEKATON, QUIET = 16000, Path(os.environ["LOCALAPPDATA"]) / "hekaton-talk", brains.HEKATON, brains.QUIET
-BROWSERS = "brave.exe,chrome.exe,msedge.exe,firefox.exe"
+RATE, HOME, HEKATON, QUIET = 16000, plat.HOME, brains.HEKATON, brains.QUIET
+BROWSERS = plat.BROWSERS  # Windows names programs by their file, a Mac by the name of the app
 REST = 600  # seconds with nothing asked: the model's session ends, and the first words after it start a new one
 CFG = {"brain": "sonnet", "pace": "normal", "apps": "", "countdown": True, "instructions": "", "memory": "", "local_url": "http://127.0.0.1:8080/v1", "local_model": "", "mic": "", "ear": "auto", "wake": True}
 SHOW = re.compile(r"\b(show me|where (do|can|would|should) i|how (do|can|would|should) i|walk me through|guide me|point (me|out)|i need help (on|with|finding)|help me find)\b", re.I)  # the person wants to be shown, not to have it done
@@ -58,7 +58,7 @@ class Ear:
 
     def open(self):
         where = self.where
-        if where == "cpu" or (where == "auto" and self.room() < 2500): self.processor("the graphics card is busy" if where == "auto" else "as asked")
+        if plat.IS_MAC or where == "cpu" or (where == "auto" and self.room() < 2500): self.processor("there is no graphics card for it here" if plat.IS_MAC else "the graphics card is busy" if where == "auto" else "as asked")  # a Mac has no CUDA: the processor reads, in int8
         else: self.load("large-v3-turbo", "cuda", "int8_float16")
         self(np.zeros(RATE, np.float32))
 
@@ -95,6 +95,9 @@ class Ear:
 
 def microphone(name, out):
     import sounddevice as sd
+    if plat.IS_MAC and name:  # a name from another computer: the default microphone does it
+        try: sd.query_devices(name, "input")
+        except (ValueError, sd.PortAudioError): name = ""
     rate = int(sd.query_devices(name or None, "input")["default_samplerate"]); n = rate // 10
     grid = np.arange(RATE // 10) * rate / RATE
     def heard(data, frames, t, status): x = data[:, 0]; out.put(np.interp(grid, np.arange(len(x)), x).astype(np.float32))
@@ -443,16 +446,16 @@ class App:
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--apps", help="programs it may touch, for example msedge.exe,spotify.exe; empty means any"); p.add_argument("--brain", choices=[*brains.MODELS, "local"]); p.add_argument("--local-url", dest="local_url"); p.add_argument("--instructions", help="what it should always know or do")
+    p.add_argument("--apps", help=f"programs it may touch, for example {plat.APPS_ARG}; empty means any"); p.add_argument("--brain", choices=[*brains.MODELS, "local"]); p.add_argument("--local-url", dest="local_url"); p.add_argument("--instructions", help="what it should always know or do")
     p.add_argument("--from-ear", action="store_true", help="opened by Hekaton's ear: close, rather than hide, when sent away or quiet"); p.add_argument("--say", help="the first request, said before Talk opened")
     p.add_argument("--mic"); p.add_argument("--ear", choices=["auto", "gpu", "cpu"], help="where speech is read"); p.add_argument("--pause", type=float, default=1.6, help="seconds of silence that mean you are done (0.7 after words like 'save it')")
     p.add_argument("--mode", default="live", choices=["live", "wait"], help="wait: start only when you have finished"); p.add_argument("--no-bar", action="store_true"); p.add_argument("--film", action="store_true", help="let screen recordings show the bar and the marks")
     t = p.add_argument_group("for tests"); t.add_argument("--wav"); t.add_argument("--scene"); t.add_argument("--at", help="x,y,scale of the bar"); t.add_argument("--browser", help="program and options the hands open pages with, split by |"); t.add_argument("--record", help="write what the bar shows to this file, for replay.py"); t.add_argument("--hands"); t.add_argument("--work", default=str(HOME / "work")); t.add_argument("--hold", type=float, default=0); t.add_argument("--hold-for", dest="hold_for", type=float, default=3); t.add_argument("--fresh", action="store_true", help="ignore and do not change saved settings"); t.add_argument("--no-mic", action="store_true"); t.add_argument("--notes", help="read app notes from this folder instead")
-    a = p.parse_args(); HOME.mkdir(parents=True, exist_ok=True); t0 = time.time()
+    a = p.parse_args(); HOME.mkdir(parents=True, exist_ok=True); t0 = time.time(); plat.guard()
     if sys.stdout is None: sys.stdout = sys.stderr = open(HOME / "talk.log", "w", encoding="utf-8", buffering=1)
     log = lambda k, s: print(f"{time.time() - t0:7.2f}  {k:6} {s}", flush=True); app = App(a, log); name = None
     if not a.no_bar:
-        from bar import Bar, first, hotkey
+        from bar import Bar, first, hotkey  # both come from plat: the one-Talk lock and the key
         if not a.fresh and not first(): return
         app.bar = Bar(app, a.film, a.at and [float(v) for v in a.at.split(",")], a.record); name = hotkey(app.toggle); log("note", f"bar open, key: {name}")
     def work():
@@ -467,7 +470,7 @@ def main():
         else: th.join()
     except KeyboardInterrupt: pass
     finally: app.end()
-    os._exit(0)  # all is closed: leave now, so the microphone, the graphics card or Qt cannot hold the process at exit (Hekaton's ear waits for it to end)
+    plat.reap(); os._exit(0)  # all is closed: leave now, so the microphone, the graphics card or Qt cannot hold the process at exit (Hekaton's ear waits for it to end)
 
 
 if __name__ == "__main__": main()

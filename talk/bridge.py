@@ -1,13 +1,13 @@
 """Sits between the model and Hekaton. Adds `show`, `hands` and `remember`, and puts Hekaton's questions on the bar: it asks at the moment a button would be pressed that cannot simply be undone (its ask_first setting)."""
-import ctypes, json, os, queue, re, socket, subprocess, sys, threading, time
-import ctypes.wintypes as W
+import json, os, queue, re, socket, subprocess, sys, threading, time
+import plat
 
 SHOW = {"name": "show", "description": "Draw marks on the person's real screen to point things out. Use it when they ask where something is or how to do something, or to mark something. One call draws up to 6 marks in order, and two or more get numbers, so a how-to is one call with a mark per step. Mark only things you can see on the screen now. text: the exact words written on the thing, always give it when there are any, it is how the mark finds it. coordinate=[x,y] is the middle of the thing, as a pixel of the last picture from `computer`. The mark fits itself around the word, icon or button there. Only for a bigger area also give to=[x,y]: coordinate is then one corner and `to` the opposite one. An arrow goes from coordinate to `to`. note: at most 6 words. Marks fade after 11 s.",
         "inputSchema": {"type": "object", "properties": {"marks": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["ring", "box", "arrow", "underline"]}, "coordinate": {"type": "array", "items": {"type": "integer"}}, "text": {"type": "string"}, "to": {"type": "array", "items": {"type": "integer"}}, "note": {"type": "string"}}, "required": ["kind", "coordinate"]}}}, "required": ["marks"]}}
 HANDS = {"name": "hands", "description": "Send out several hands that work at the same time, each in its own window, when a request has 2 to 8 parts that do not need each other: plan a trip, compare shops, look things up in several places. They hear the person themselves and show their own answers. Call it again with a name that is out to give that hand a new job.",
          "inputSchema": {"type": "object", "properties": {"jobs": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object", "properties": {"name": {"type": "string", "description": "one plain word for the part, for example Flights"}, "open": {"type": "string", "description": "the web address that gets it closest to the answer, or the name of a program"}, "task": {"type": "string", "description": "one sentence with everything this hand needs to know, real dates included"}}, "required": ["name", "open", "task"]}}}, "required": ["jobs"]}}
 REMEMBER = {"name": "remember", "description": "Keep one short fact or wish for next time. Only when the person asks you to remember something.", "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}
-QUIET = 0x08000000
+QUIET = plat.QUIET
 
 
 def ask_app(**q):
@@ -72,7 +72,7 @@ def words_at(look, marks):
 def on_screen(frame, xy, hwnd=0):
     """A pixel of the model's last picture as a point of the real screen. Two numbers from 0 to 1 are a part of the window in front."""
     if max(xy) > 1 or not hwnd: return [round(frame["left"] + xy[0] / (frame["scale"] or 1)), round(frame["top"] + xy[1] / (frame["scale"] or 1))]
-    r = W.RECT(); ctypes.windll.dwmapi.DwmGetWindowAttribute(W.HWND(hwnd), 9, ctypes.byref(r), ctypes.sizeof(r)); return [round(r.left + xy[0] * (r.right - r.left)), round(r.top + xy[1] * (r.bottom - r.top))]
+    l, t, r, b = plat.frame(hwnd); return [round(l + xy[0] * (r - l)), round(t + xy[1] * (b - t))]
 
 
 ACTS = {"left_click", "double_click", "right_click", "triple_click", "middle_click", "click_text", "press", "type", "key", "scroll", "left_click_drag", "goto", "fill", "open_app"}
@@ -124,7 +124,7 @@ SHOWN = "Not run: they asked to be shown where, not to have it done. Mark the pl
 
 
 def main(session, server):
-    ctypes.windll.shcore.SetProcessDpiAwareness(2); hekaton = server[0]; hand, hwnd, held, dead = os.environ.get("TALK_HAND", ""), os.environ.get("TALK_HWND"), {}, set(); labels, own, waiting, old, legacy = {}, {}, {}, None, None  # labels: what the numbers of the last list of controls stand for. own: what this Hekaton can do by itself
+    plat.dpi_aware(); hekaton = server[0]; hand, hwnd, held, dead = os.environ.get("TALK_HAND", ""), os.environ.get("TALK_HWND"), {}, set(); labels, own, waiting, old, legacy = {}, {}, {}, None, None  # labels: what the numbers of the last list of controls stand for. own: what this Hekaton can do by itself
     going, ended, loose, told, prev = {}, {}, set(), 0, None  # going: every call to `computer`, each tells whether its answer had a picture. ended: when that answer came. loose: sent next to another call instead of in its list
     shows = set()  # calls whose answer should bring a picture
     p = subprocess.Popen(server, stdin=subprocess.PIPE, stdout=subprocess.PIPE); lock, inlock, lists = threading.Lock(), threading.Lock(), set()
@@ -183,7 +183,7 @@ def main(session, server):
                 try:
                     asked = (a.get("marks") or [a])[:6]
                     if old: aims, place = legacy.words_at(hekaton, session, asked), old
-                    else: aims, frame = words_at(look, asked), look(action="cursor_position")[1]; place = lambda xy: on_screen(frame, xy, int(hwnd or 0) or ctypes.windll.user32.GetForegroundWindow())
+                    else: aims, frame = words_at(look, asked), look(action="cursor_position")[1]; place = lambda xy: on_screen(frame, xy, int(hwnd or 0) or plat.foreground())
                     for k, at in zip(asked, aims): one = place(at or k["coordinate"]); marks.append({"kind": k.get("kind", "ring"), "a": one, "b": place(k["to"]) if k.get("to") and not at else one, "note": re.sub(r"^\W*\d+[.):]\s*", "", str(k.get("note") or ""))[:60]})
                 finally: t.give()
                 bad = ask_app(mark=marks).get("empty") or []; return text(i, f"drawn{', except mark ' + ', '.join(str(n + 1) for n in bad) + ': nothing is there. Zoom in, then aim again' if bad else ''}", bool(bad))

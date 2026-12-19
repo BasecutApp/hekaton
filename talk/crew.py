@@ -1,13 +1,11 @@
 """Several hands at work at once: each has its own window and its own Claude session. They think at the same time and take turns with the one mouse."""
-import ctypes, os, re, subprocess, threading, time, winreg
+import os, re, subprocess, threading, time
 from collections import deque
-from ctypes import wintypes as w
 from pathlib import Path
-import brains
+import brains, plat
 
-U, D = ctypes.windll.user32, ctypes.windll.dwmapi; U.SetWindowPos.argtypes = [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT]; U.ShowWindow.argtypes = [w.HWND, ctypes.c_int]; U.GetWindow.argtypes, U.GetWindow.restype = [w.HWND, w.UINT], w.HWND; D.DwmGetWindowAttribute.argtypes = [w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD]
 SHORT = "When you have it, reply with only the answer: your one best pick, at most 7 words, no list, no sentence."
-EACH = ctypes.WINFUNCTYPE(ctypes.c_bool, w.HWND, w.LPARAM); MOST = 8
+MOST = 8
 
 
 class Turns:
@@ -24,31 +22,7 @@ class Turns:
             if me in self.line: self.line.remove(me); self.c.notify_all()
 
 
-def program(hwnd):
-    pid = w.DWORD(); U.GetWindowThreadProcessId(w.HWND(hwnd), ctypes.byref(pid)); K = ctypes.windll.kernel32; K.OpenProcess.restype = w.HANDLE; h = K.OpenProcess(0x1000, False, pid); b = ctypes.create_unicode_buffer(400); n = w.DWORD(400); ok = h and K.QueryFullProcessImageNameW(w.HANDLE(h), 0, b, ctypes.byref(n)); h and K.CloseHandle(w.HANDLE(h)); return (Path(b.value).name.lower() if ok else ""), pid.value
-
-
-def windows():
-    """Every ordinary window that can be seen, newest on top first."""
-    out = []
-    def each(h, _):
-        off = ctypes.c_int(); D.DwmGetWindowAttribute(h, 14, ctypes.byref(off), 4)
-        if U.IsWindowVisible(h) and not off.value and U.GetWindowTextLengthW(h) and not U.GetWindow(h, 4) and not U.GetWindowLongW(h, -20) & 0x80: out.append(h)
-        return True
-    U.EnumWindows(EACH(each), 0); return out
-
-
-def frame(h): r = w.RECT(); D.DwmGetWindowAttribute(h, 9, ctypes.byref(r), 16); return r
-def put(h, x, y, W, H):
-    """Place a window so that the part you can see fills the box. Returns what you can see."""
-    U.ShowWindow(h, 9); U.SetWindowPos(h, None, x, y, W, H, 0x14); o, r = w.RECT(), frame(h); U.GetWindowRect(h, ctypes.byref(o)); U.SetWindowPos(h, None, x - (r.left - o.left), y - (r.top - o.top), W + (r.left - o.left) + (o.right - r.right), H + (r.top - o.top) + (o.bottom - r.bottom), 0x54); r = frame(h); return [r.left, r.top, r.right - r.left, r.bottom - r.top]
-
-
-def browser():
-    """The person's own default browser."""
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice") as k: p = winreg.QueryValueEx(k, "ProgId")[0]
-    with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, p + r"\shell\open\command") as k: c = winreg.QueryValueEx(k, "")[0]
-    return [re.match(r'"([^"]+)"|(\S+)', c).group(0).strip('"')]
+program, windows, frame, put, browser = plat.program, plat.windows, plat.frame, plat.put, plat.browser  # every call that only one system has is in plat.py
 
 
 class Hand:
@@ -74,7 +48,7 @@ class Crew:
 
     def place(self, q):
         """Where a hand goes when it types an address instead of using the mouse: the address bar."""
-        h = self.hands.get(q["turn"]); f = q.get("act") == "goto" and h and h.hwnd and frame(h.hwnd); return {"at": [f.left + (f.right - f.left) * 3 // 10, f.top + 56]} if f else {}
+        h = self.hands.get(q["turn"]); f = q.get("act") == "goto" and h and h.hwnd and frame(h.hwnd); return {"at": [f[0] + (f[2] - f[0]) * 3 // 10, f[1] + 56]} if f else {}
 
     def boxes(self, n):
         x, y, W, H = self.app.area(); rows = 1 if n < 4 else 2; g = 8; top = -(-n // rows); return [(x + i * W // k + g // 2, y + r * H // rows + g // 2, W // k - g, H // rows - g) for r, k in enumerate((top, n - top)[:rows]) for i in range(k)]  # every row is filled
@@ -94,12 +68,11 @@ class Crew:
 
     def window(self, what):
         before = set(windows()); web = re.match(r"(https?://)?[\w-]+(\.[\w-]+)+([/?#]\S*)?$", what) or not what
-        if web: exe = self.app.a.browser.split("|") if self.app.a.browser else browser(); url = what or "about:blank"; subprocess.Popen([*exe, "-new-window" if "firefox" in exe[0].lower() else "--new-window", url if re.match(r"https?:|about:", url) else "https://" + url])
+        if web: exe = self.app.a.browser.split("|") if self.app.a.browser else browser(); url = what or "about:blank"; subprocess.Popen(plat.new_window(exe, url if re.match(r"https?:|about:", url) else "https://" + url))
         else:
             for h in before:  # a program that is open already
-                b = ctypes.create_unicode_buffer(300); U.GetWindowTextW(h, b, 300)
-                if (what.lower() in b.value.lower() or program(h)[0] == what.lower().removesuffix(".exe") + ".exe") and h not in {x.hwnd for x in self.hands.values()}: return h
-            try: os.startfile(what)
+                if (what.lower() in plat.title(h).lower() or plat.same_program(program(h)[0], what)) and h not in {x.hwnd for x in self.hands.values()}: return h
+            try: plat.launch(what)
             except OSError: return None
         end = time.time() + 20
         while time.time() < end:
