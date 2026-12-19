@@ -170,6 +170,7 @@ app = new(); app.sleep("test"); app.spot = lambda x: "Hey Hekaton, open the orde
 out, _ = play([[(.8, .1)], [(1.7, 0)]], ["Open the orders."], app); assert not app.asleep and out[-1] == F + "Open the orders.", out
 app = new(); out, _ = play([[(.8, .1)], [(1.7, 0)]], ["Go away."], app); assert app.asleep and not any("Go away" in x for x in out), out
 app = new(); app.sleep("test"); app.spot = lambda x: "Stop."; ran.clear(); play([[(.8, .1)], [(1.7, 0)]], ["Stop."], app); assert app.stopped and app.asleep and ran == ["pause"], ran
+app = new(); app.sleep("test"); app.spot = lambda x: "Hm."; kinds = []; app.show = lambda k, v=None: kinds.append(k); play([[(.8, .1)], [(1.7, 0)]], ["Hm."], app); assert "loud" not in kinds, "asleep, the hidden bar gets no sound level"
 app = new(from_ear=True); quits = []; app.quit = lambda: quits.append(1); play([[(.8, .1)], [(1.7, 0)]], ["Go away."], app); assert quits == [1] and app.asleep, "opened by the ear, go away closes Talk"
 assert wake.rest("Hey Hekaton, show me the settings.") == "show me the settings." and wake.rest("Hey hackathon!") == "" and wake.rest("Open it") == "Open it"
 assert wake.wake("Hey, Hikitan! Show me")[0] and not wake.wake("A hackathon is next week")[0] and not wake.wake("Hekaton, open mail")[0] and not wake.wake("Hey, can you hand me that cup?")[0]
