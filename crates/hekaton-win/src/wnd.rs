@@ -22,9 +22,9 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, EnumChildWindows, EnumWindows, GA_ROOT,
-    GA_ROOTOWNER, GUITHREADINFO, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
+    GA_ROOTOWNER, GUITHREADINFO, GW_HWNDNEXT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
     GetForegroundWindow, GetGUIThreadInfo, GetWindow, GetWindowLongW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsChild, IsIconic, IsWindow,
     IsWindowVisible, SPI_GETFOREGROUNDLOCKTIMEOUT, SPI_SETFOREGROUNDLOCKTIMEOUT, SW_RESTORE,
     SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, ShowWindow,
     SystemParametersInfoW, WS_EX_TOOLWINDOW, WindowFromPoint,
@@ -517,7 +517,75 @@ pub(crate) fn open_lists(window: WindowRef) -> BackendResult<Vec<Rect>> {
                 && (title_of(h).trim().is_empty() || captionless_popup(style_of(h), ex_style_of(h)))
         })
         .filter_map(|h| rect_of(h).filter(|&r| may_be_a_list(&class_of(h), r)))
+        .chain(floating_lists(root))
         .collect())
+}
+
+/// Lists drawn inside the window, not as windows of their own: a list-like child window drawn above
+/// a bigger sibling that holds it. TurboCASH (DevExpress) opens its account list as a `TPanel` over the
+/// journal grid's own `TcxGridSite`, a child of the same `TcxGrid` (on screen 2026-12-20). The
+/// outermost one only.
+fn floating_lists(root: HWND) -> Vec<Rect> {
+    let mut out: Vec<(HWND, Rect)> = Vec::new();
+    for c in children(root) {
+        if !is_visible(c) || out.iter().any(|&(o, _)| is_descendant(c, o)) {
+            continue;
+        }
+        let Some(r) = rect_of(c) else { continue };
+        if !may_be_a_list(&class_of(c), r) {
+            continue;
+        }
+        let listy = std::iter::once(c)
+            .chain(children(c))
+            .any(|h| looks_like_a_list(&class_of(h)));
+        if !listy {
+            continue;
+        }
+        // the siblings below it in z-order
+        // SAFETY: plain z-order queries on live handles; the end of the list returns an error.
+        let mut below = unsafe { GetWindow(c, GW_HWNDNEXT) }.ok();
+        while let Some(s) = below.filter(|s| !s.0.is_null()) {
+            if is_visible(s)
+                && let Some(sr) = rect_of(s)
+                && floats_over(r, &class_of(s), sr)
+            {
+                out.push((c, r));
+                break;
+            }
+            // SAFETY: as above.
+            below = unsafe { GetWindow(s, GW_HWNDNEXT) }.ok();
+        }
+    }
+    out.into_iter().map(|(_, r)| r).collect()
+}
+
+fn is_descendant(h: HWND, ancestor: HWND) -> bool {
+    // SAFETY: plain query on handles that may have died; a dead one is no child.
+    unsafe { IsChild(ancestor, h) }.as_bool()
+}
+
+/// A class that draws rows: a list, grid, lookup, combo's drop part or tree.
+pub(crate) fn looks_like_a_list(class: &str) -> bool {
+    let c = class.to_ascii_lowercase();
+    ["list", "grid", "lookup", "combo", "drop", "popup", "tree"]
+        .iter()
+        .any(|k| c.contains(k))
+}
+
+/// Is a child window at `r` drawn over the sibling `sibling` below it, as an open drop-down is? The
+/// sibling holds it and is bigger. A group box, a label or a tab strip holding a list beside other
+/// controls is layout, not a drop-down.
+pub(crate) fn floats_over(r: Rect, sibling_class: &str, sibling: Rect) -> bool {
+    let c = sibling_class.to_ascii_lowercase();
+    let layout =
+        c == "button" || c == "static" || c.contains("tab") || c.contains("group") || c == "#32770";
+    let holds = sibling.left <= r.left
+        && sibling.top <= r.top
+        && sibling.right >= r.right
+        && sibling.bottom >= r.bottom;
+    let bigger = i64::from(sibling.width()) * i64::from(sibling.height())
+        >= 2 * i64::from(r.width()) * i64::from(r.height());
+    !layout && holds && bigger
 }
 
 /// Owners above a window, nearest first (Python `_owner_chain`).
@@ -845,6 +913,34 @@ mod tests {
         assert!(!captionless_popup(0x94C8_0000, 0)); // a popup dialog with a caption
         assert!(!captionless_popup(0x14CF_0000, 0x100)); // an ordinary window
         assert!(!captionless_popup(0x1600_0000, 0)); // a borderless window that does not float
+    }
+
+    #[test]
+    fn a_list_drawn_over_a_bigger_sibling_floats_and_a_list_in_a_group_box_does_not() {
+        let list = Rect::new(442, 368, 757, 549);
+        // TurboCASH's account list over the journal grid
+        assert!(floats_over(
+            list,
+            "TcxGridSite",
+            Rect::new(23, 244, 952, 580)
+        ));
+        assert!(!floats_over(list, "Button", Rect::new(23, 244, 952, 580)));
+        assert!(!floats_over(
+            list,
+            "SysTabControl32",
+            Rect::new(23, 244, 952, 580)
+        ));
+        // beside it, or about its size: layout
+        assert!(!floats_over(
+            list,
+            "TcxGridSite",
+            Rect::new(760, 244, 952, 580)
+        ));
+        assert!(!floats_over(list, "TPanel", Rect::new(440, 360, 760, 560)));
+        assert!(looks_like_a_list("TcxGrid"));
+        assert!(looks_like_a_list("TPopupDataList"));
+        assert!(!looks_like_a_list("TPanel"));
+        assert!(!looks_like_a_list("Edit"));
     }
 
     #[test]
