@@ -29,15 +29,16 @@ fn books(kit: &Kit, open: bool) -> WindowRef {
     w
 }
 
-/// OCR reads these lines, one per row of the list, from the top.
+/// OCR reads these lines, one per row of the list, from the top. The list is read on its own, so
+/// the boxes are in the list's own pixels.
 fn shows(f: &FakeBackend, rows: &[&str]) {
     f.set_ocr(OcrResult {
         lines: rows
             .iter()
             .enumerate()
             .map(|(i, t)| {
-                let top = LIST.top + 4 + 20 * i as i32;
-                let rect = Rect::new(LIST.left + 4, top, LIST.left + 180, top + 16);
+                let top = 4 + 20 * i as i32;
+                let rect = Rect::new(4, top, 180, top + 16);
                 OcrLine {
                     text: (*t).into(),
                     rect,

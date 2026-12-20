@@ -1196,8 +1196,27 @@ impl Ctx<'_> {
         {
             return Ok((Vec::new(), String::new()));
         }
+        // read only where the lists are: a whole-display read took about 1.5 s a key on screen
+        let area = lists.iter().skip(1).fold(lists[0], |a, r| {
+            Rect::new(
+                a.left.min(r.left),
+                a.top.min(r.top),
+                a.right.max(r.right),
+                a.bottom.max(r.bottom),
+            )
+        });
         let look = || {
-            let read = self.ocr_display();
+            let read = (!self.o.uia_only.load(std::sync::atomic::Ordering::Relaxed))
+                .then(|| self.grab(area).ok())
+                .flatten()
+                .and_then(|img| {
+                    let result = self.be().ocr(&img).ok()?;
+                    Some(OcrRead {
+                        origin: img.origin(),
+                        scale: img.scale(),
+                        result,
+                    })
+                });
             let inside = |p: Point| lists.iter().any(|r| r.contains(p));
             let found: Vec<Cand> = ocr_cands_in(read.as_ref(), &q)
                 .into_iter()

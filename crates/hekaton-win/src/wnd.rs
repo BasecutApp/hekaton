@@ -480,8 +480,16 @@ pub(crate) fn may_be_a_list(class: &str, r: Rect) -> bool {
     !never && r.width() >= 40 && r.height() >= 30
 }
 
-/// Where the open lists of `window`'s app are drawn (`Backend::open_lists`): visible untitled
-/// top-level windows of the same process, which is what a drop-down's open list is (a combo box's
+/// A popup window drawn without a title bar. Tk names its drop-down window "popdown" (on screen
+/// 2026-12-20: the list was not found as untitled), but no list has a caption.
+pub(crate) fn captionless_popup(style: u32) -> bool {
+    const WS_POPUP: u32 = 0x8000_0000;
+    const WS_CAPTION: u32 = 0x00C0_0000;
+    style & WS_POPUP != 0 && style & WS_CAPTION != WS_CAPTION
+}
+
+/// Where the open lists of `window`'s app are drawn (`Backend::open_lists`): visible untitled or
+/// caption-less popup top-level windows of the same process, which is what a drop-down's open list is (a combo box's
 /// `ComboLBox`, a Delphi `TPopupDataList`, a browser's select). 2026-12-20, film take: TurboCASH's
 /// account list opened scrolled to its last item and Hekaton spent 45 s getting "Cost of Sales"
 /// back in view; `click_text` pages such a list with its own keys once it knows one is open.
@@ -494,7 +502,9 @@ pub(crate) fn open_lists(window: WindowRef) -> BackendResult<Vec<Rect>> {
     Ok(top_level()
         .into_iter()
         .filter(|&h| h != root && is_visible(h) && !is_iconic(h) && !is_cloaked(h))
-        .filter(|&h| pid_of(h) == pid && title_of(h).trim().is_empty())
+        .filter(|&h| {
+            pid_of(h) == pid && (title_of(h).trim().is_empty() || captionless_popup(style_of(h)))
+        })
         .filter_map(|h| rect_of(h).filter(|&r| may_be_a_list(&class_of(h), r)))
         .collect())
 }
@@ -814,6 +824,14 @@ mod tests {
         assert!(!is_chromium_class("Notepad"));
         assert!(!is_chromium_class("MozillaWindowClass"));
         assert!(!is_chromium_class(""));
+    }
+
+    #[test]
+    fn a_popup_without_a_title_bar_may_be_a_list_and_a_dialog_is_not() {
+        assert!(captionless_popup(0x9400_0000)); // WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS
+        assert!(captionless_popup(0x8080_0000)); // a popup with a thin border
+        assert!(!captionless_popup(0x94C8_0000)); // a popup dialog with a caption
+        assert!(!captionless_popup(0x14CF_0000)); // an ordinary window
     }
 
     #[test]
