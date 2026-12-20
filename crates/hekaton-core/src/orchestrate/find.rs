@@ -1275,7 +1275,9 @@ impl Ctx<'_> {
         };
         Ok((
             Vec::new(),
-            format!("{typed}pressed {pressed} page keys in the open list, which moved its highlight"),
+            format!(
+                "{typed}pressed {pressed} page keys in the open list, which moved its highlight"
+            ),
         ))
     }
 

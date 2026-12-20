@@ -121,7 +121,10 @@ fn an_item_above_the_view_of_an_open_list_is_paged_to_with_its_keys_then_clicked
     let (note, _) = kit
         .step(json!({"action": "click_text", "text": "Cost of Sales"}))
         .unwrap();
-    assert!(note.starts_with("clicked 'Cost of Sales' (open list) at"), "{note}");
+    assert!(
+        note.starts_with("clicked 'Cost of Sales' (open list) at"),
+        "{note}"
+    );
     assert_eq!(keys(&kit), vec![Key::PageUp]);
     assert_eq!(typed(&kit), "", "a box with a text cursor gets no letters");
     assert!(!scrolled(&kit), "no wheel while a list is open");
@@ -195,7 +198,8 @@ fn with_no_list_open_a_missing_name_presses_nothing() {
         .step(json!({"action": "click_text", "text": "Cost of Sales"}))
         .expect_err("nowhere");
     assert!(
-        err.message().starts_with("no text on screen matches 'Cost of Sales'"),
+        err.message()
+            .starts_with("no text on screen matches 'Cost of Sales'"),
         "{}",
         err.message()
     );

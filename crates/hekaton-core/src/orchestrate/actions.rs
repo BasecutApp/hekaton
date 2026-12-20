@@ -1456,7 +1456,8 @@ impl Ctx<'_> {
         // an open list in front holds the one meant, not the same words in the page behind it
         if nth_arg.is_none() && cands.len() > 1 {
             let lists = self.open_lists();
-            let inside = |c: &super::find::Cand| lists.iter().any(|r| r.contains(Point::new(c.x, c.y)));
+            let inside =
+                |c: &super::find::Cand| lists.iter().any(|r| r.contains(Point::new(c.x, c.y)));
             if cands.iter().filter(|c| inside(c)).count() == 1 {
                 cands.retain(|c| inside(c));
             }
