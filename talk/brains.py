@@ -131,8 +131,11 @@ def tie(p):
 # the whole session again, and each picture adds about 1,800 tokens: 2026-12-19, an 811 s Slay the Spire job grew
 # to 231,000 tokens a call (median 65,000). Claude Code drops no old pictures, and its own compaction starts at 100,000.
 RELAY_AT = 34000
+# The job is not done when the hand-over comes, so a single dot ("nothing to do yet") would end it: 2026-12-20, a fresh
+# session ended a card game's turn, replied ".", and the job stopped with one fight to go.
 CARRY = ("[finished] Go on with the job below in this fresh session: the old one grew too long. Do not start over and do not undo anything: "
-         "the picture is the screen now, carry on from there.\nWhat the person asked, oldest first:\n{asked}\nYour last moves, newest last:\n{moves}")
+         "the picture is the screen now, carry on from there. The job is still running: keep going until what they asked is done, and never reply with a "
+         "single dot. If the screen is busy, wait for what comes next and go on.\nWhat the person asked, oldest first:\n{asked}\nYour last moves, newest last:\n{moves}")
 
 
 class Claude:

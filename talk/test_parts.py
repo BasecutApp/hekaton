@@ -332,6 +332,7 @@ try:
     assert c.p is not first and ("used", "went on in a fresh session at 38,000 tokens") in seen and seen[-1] == ("says", "Done."), seen
     assert [k for k, v in seen].count("idle") == 2 and not c.busy and not c.gone, "the hand-over is not the end of the job"
     carried = json.loads((work / "err.txt").read_text(encoding="utf-8").splitlines()[-1])["carried"]; assert "Play the card game and win." in carried and '"coordinate": [4, 4]' in carried, carried
+    assert "never reply with a single dot" in carried, "a dot after the hand-over ended a job unfinished (2026-12-20)"
     assert any(k == "used" and v.startswith("3 model calls, 69,000 tokens read") for k, v in seen), seen
     c.close()
 finally: brains.Claude._spawn, brains.claude_code = spawn, find

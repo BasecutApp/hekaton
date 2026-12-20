@@ -16,8 +16,8 @@ for line in sys.stdin:
     m = json.loads(line)
     if m.get("type") != "user": continue
     text = " ".join(c.get("text", "") for c in m["message"]["content"] if c.get("type") == "text")
-    if "single dot" in text: end(".", 8000); continue
     if "fresh session" in text: print(json.dumps({"carried": text}), file=sys.stderr, flush=True); call(8000); end("Done.", 23000); continue
+    if "single dot" in text: end(".", 8000); continue
     for ctx in (8000, 23000, 38000): call(ctx)
     stop = json.loads(sys.stdin.readline())
     cost += .01; out({"type": "result", "num_turns": 3, "total_cost_usd": cost, "usage": {"cache_read_input_tokens": 69000}, "stopped": stop.get("request", {}).get("subtype")})
