@@ -81,3 +81,24 @@ GAME = ["Enemy spotted!", "Reloading!", "Hey, over here!", "Objective captured."
         "Hey, nice one!", "Defend the point!", "Hey, check your six!", "Incoming!", "Round two, fight!", "Victory!",
         "Defeat.", "Hey, I'm going in!", "Cover me!", "Ultimate ready!", "Hey Hector, watch the flank!",
         "Hey Keaton, behind you!", "Attack on the left!", "Hey, a ton of them are coming!", "Stop!", "Stop, stop!"]
+
+# One side of a conversation with someone in the room: short replies, no name in them. The first three
+# opened Talk on a real evening: the small reader wrote a lone "Hekaton." over each.
+REPLIES = [
+    "I have no idea what you're talking about.", "How are you doing?", "Thank you.", "Thanks.", "Yeah.",
+    "Yeah, I know.", "No, not really.", "What?", "Okay.", "Okay, cool.", "Sure.", "I don't know.",
+    "I don't think so.", "Are you serious?", "Really?", "That's funny.", "Oh, nice.", "Right.", "Exactly.",
+    "Hold on.", "Wait, what?", "One second.", "I'll be right there.", "Hang on a minute.", "What did you say?",
+    "Can you say that again?", "I'm good, how are you?", "Not bad.", "Pretty good.", "Me too.", "Same here.",
+    "No way.", "That's crazy.", "I know, right?", "Sounds good.", "Let me check.", "I'm not sure.",
+    "Maybe later.", "Sorry, what?", "Sorry about that.", "No problem.", "You're welcome.", "Good night.",
+    "See you tomorrow.", "Talk to you later.", "Love you.", "Bye.", "Uh huh.", "Mm hmm.", "Hmm.", "Oh my god.",
+    "Come on.", "Let's go.", "Who is this?", "What happened?", "Where are you?", "When did that happen?",
+    "Why would they do that?", "I told you already.", "I was just thinking about that.", "It's fine.",
+    "Don't worry about it.", "That makes sense.", "I like it.", "Get that.", "Okay, I'll do it.",
+    "I can't hear you.", "You're breaking up.", "Is it working now?", "I'm on the phone.", "Give me a minute.",
+    "What are you doing?", "How was your day?", "I'm so tired.", "It was okay.", "Good for you.",
+    "Nice, congrats.", "Are you hungry?", "What do you want to eat?", "I already ate.", "It's in the kitchen.",
+    "Did you call him?", "She said no.", "He's not here.", "We'll see.", "I guess so.", "That's what I said.",
+    "You know what I mean?", "Honestly, I don't care.", "Actually, never mind.",
+]

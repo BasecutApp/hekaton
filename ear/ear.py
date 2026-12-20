@@ -44,7 +44,7 @@ os.environ.setdefault("KMP_BLOCKTIME", "0")  # the reader's threads sleep after 
 import numpy as np  # noqa: E402
 
 import wake as rules  # noqa: E402  the names in use and their hints live here (a setting)
-from wake import DOOR, KEY, after_end, after_name, alone, chord, dismissed, echoed, find, is_stop, knock, may_dismiss, once, rest, wake, words  # noqa: E402
+from wake import DOOR, KEY, after_end, after_name, alone, chord, dismissed, echoed, find, is_stop, knock, leads, may_dismiss, once, rest, wake, words  # noqa: E402
 
 RATE = 16000
 CHUNK = RATE // 10  # 100 ms
@@ -762,14 +762,17 @@ class Ear:
     def saw(self, kind, heard, verdict):
         """One line for each look: the time, what it read and what came of it. The words only when they
         could be a try at waking it, or in the wake test."""
-        shown = f'"{heard}"' if self.words or could_wake(heard) else f"{len(heard.split())} words"
-        log(f"look ({kind}): {shown} -> {verdict}")
+        log(f"look ({kind}): {self.shown(heard)} -> {verdict}")
+
+    def shown(self, heard):
+        return f'"{heard}"' if self.words or could_wake(heard) else f"{len(heard.split())} words"
 
     # --- the loop
 
     def run(self):
         keep, talking, quiet, last, sent, room = [], False, 0.0, 0.0, "", Room()
         looked, fresh, opening, wake_at, skip = 0, True, False, 0, 0
+        lone, why = False, ""  # a wake on its name alone, and what the looks read, for the log
         pause = self.a.pause
         while True:
             try:  # asleep with no reader running, nothing needs a clock: wait for sound
@@ -819,7 +822,7 @@ class Ear:
                 keep = [audio]
             ended = quiet >= pause or len(audio) > 25 * RATE
             if not self.awake:
-                woke, heard, kind, stopped = False, "", "", False
+                woke, heard, kind, stopped, bare = False, "", "", False, False
                 if not self.quick.running() and room.spoke(min(len(audio), LOOK)) >= 4 and \
                         room.louder(min(len(audio), LOOK)) >= HEAD_GATE:
                     self.quick.start()  # a voice that a look will read: the reader starts while it is said
@@ -835,7 +838,7 @@ class Ear:
                         if not woke:  # over game sound the sentence began before the person did ("Okay, go. Hey Hekaton")
                             woke, after = find(heard)
                         if not woke and alone(heard):
-                            woke, after = True, ""
+                            woke, after, bare = True, "", True
                         if not woke and is_stop(heard) and quiet >= 0.5:
                             stopped = True
                             log(f"stop -> {self.daemon.send('done', 'stop')}")
@@ -847,20 +850,25 @@ class Ear:
                         heard, kind = self.hear(self.quick, audio[wake_at:], hint=rules.LOOK_HINT, most=24), "later"
                         woke, after = find(heard)
                         if not woke and alone(heard):
-                            woke, after = True, ""
+                            woke, after, bare = True, "", True
                 if woke:  # the same seconds again, led by other words: the name must be in them too
-                    part = audio[wake_at:wake_at + LOOK]
-                    again = self.hear(self.quick, part, hint=True, most=24)
+                    # Its name alone is the weakest look: led by its hint, the reader writes "Hekaton." over
+                    # a mumble or a short reply ("Thank you."), four times in one real evening. So that
+                    # look is read again with no hint at all, and only a name heard then counts.
+                    lone, part = bare, audio[wake_at:wake_at + LOOK]
+                    again = self.hear(self.quick, part, hint=not lone, most=24)
                     if after_name(again) is None:  # the short read lost it: once more, padded to 30 s
-                        again = self.hear(self.quick, part, hint=True, most=24, whole=True)
+                        again = self.hear(self.quick, part, hint=not lone, most=24, whole=True)
                     if after_name(again) is None or echoed(heard):
                         self.saw(kind, heard, "the reader wrote its hint back, not what was said" if echoed(heard)
-                                 else f'not its name after all (read again: "{again}")')
+                                 else f'not its name after all (read again{" with no hint" if lone else ""}: {self.shown(again)})')
                         woke = False
                 elif kind:
                     self.saw(kind, heard, "stop: Hekaton pauses" if stopped else "no name")
                 if woke:
                     log(f'heard its name ({kind} look): "{heard}"')
+                    why = (f'its name alone in the {kind} look ("{heard}") and in a read with no hint ("{again}")' if lone
+                           else f'a greeting and its name in the {kind} look ("{heard}"), its name again in a second read ("{again}")')
                     skip = len(heard.split()) - len(after.split())  # words up to and with the name
                     if self.talk:
                         opening = True  # Talk opens when the sentence ends, with the rest of it
@@ -873,14 +881,21 @@ class Ear:
                     got, first = (wake if wake_at == 0 else find)(said)
                     if not got and wake_at == 0:
                         got, first = find(said)
-                    if not got:  # "hey" or the name read differently this time
-                        first = after_name(said)
+                    where = "after the greeting and its name"
+                    if not got and lone:  # its name must begin a sentence: "I paid for Hekaton." is about it
+                        first, where = leads(said), "after its name, which began a sentence"
+                    elif not got:  # "hey" or the name read differently this time
+                        first, where = after_name(said), "after its name"
                         if first is None:  # after a word that ends like the name, or as many words as before
-                            first = after_end(said, skip + 1)
+                            first, where = after_end(said, skip + 1), "after the word where its name was"
                     keep, talking, opening = [], False, False
-                    if dismissed(first):  # "hey Hekaton, go away"
+                    if first is None:  # "I have no idea what you're talking about.": a sentence that only went on
+                        log(f"not opened: read whole, the sentence does not start with its name ({len(said.split())} words), "
+                            f"so it was said to someone else")
+                    elif dismissed(first):  # "hey Hekaton, go away"
                         log("asked to go away: stays asleep")
                     else:
+                        log(f"opens Talk because of {why}; the request is what came {where}")
                         self.open_talk(first)
                     continue
                 if not self.awake:

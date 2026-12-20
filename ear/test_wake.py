@@ -1,7 +1,7 @@
 """The wake word's rules, on text as the speech reader writes it. No microphone or model needed:
     python test_wake.py
 """
-from wake import after_end, after_name, alone, once, dismissed, find, rest, wake
+from wake import after_end, after_name, alone, once, dismissed, find, leads, rest, wake
 
 WAKES = ["Hey Hekaton.", "Hey, Hekaton, open the downloads folder.", "Hey Hackathon, find the email.",
          "Hey, Heykaton, turn the volume down a little.", "Hey, Hak Athan.", "Hi Hekaton.", "Okay Hekaton, close this.",
@@ -33,6 +33,8 @@ def main():
     assert once("Go on. Go on, please.") == "Go on. Go on, please." and once("") == ""
     assert alone("Hekaton.") and alone("Hack a thon!") and not alone("Hekaton, open mail") and not alone("Acton.")
     assert after_end("Hey, Hikita, open the downloads folder.", 3) == "open the downloads folder."
+    assert leads("Hekaton, open mail.") == "open mail." and leads("the news. Um, Hekaton, open mail.") == "open mail."
+    assert leads("I paid a lot for Hekaton.") is None and leads("Thank you.") is None
     assert not bad, bad
     print(f"all {len(WAKES) + len(NOT) + len(GO) + len(STAY)} lines right")
 
