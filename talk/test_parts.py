@@ -338,6 +338,8 @@ try:
 finally: brains.Claude._spawn, brains.claude_code = spawn, find
 # 2026-12-20 film take: clicks at a spot from an older picture picked the wrong account in a list that opened scrolled
 assert "with click_text by its name, never at a spot from an older picture" in brains.SYSTEM
+# 2026-12-20 night run: 111 of 478 calls were a lone End Turn or Proceed click, or the wait after one
+assert "never goes in a call of its own: it ends the list of the moves before it" in brains.SYSTEM and "the wait for what comes next follows it" in brains.SYSTEM
 print("all parts pass")
 # show mode only for a wish to be shown where or how, not for a bare "show me" (film session, 2026-12-19: "just show me the weather" did nothing)
 assert not talk.SHOW.search("just show me the weather") and not talk.SHOW.search("show me my calendar for tomorrow") and not talk.SHOW.search("plan my weekend and show me the forecast")
