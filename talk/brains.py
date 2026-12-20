@@ -30,7 +30,7 @@ PLAN = (
     "Waiting: wait only for something that stays on the screen, never for a banner or a message that only flashes by, and give every wait, and every loop that waits for one sign, a timeout of at most 12 seconds; only a loop that acts on each new round may run longer. If a "
     "wait ends without its sign, look at the picture it brought and decide again; never send the same wait twice in a row. A button that ends a turn or a step, such as End Turn, Next, Proceed or "
     "Done, never goes in a call of its own: it ends the list of the moves before it, with when on its words, and the wait for what comes next follows it in that list. "
-    "Press it once per round; when the answer shows the round is already over, do not press it again. "
+    "Before it, make sure nothing you meant to do is left: put expect on the last move. Press it once per round; when the answer shows the round is already over, do not press it again. "
     "Dragging: when you drag something to play or move it, start in the middle of it and end in the middle of the target, then check in the answer that it really left its place (it is gone "
     "from the hand, a number changed). If it did not, drag it once more by hand with left_mouse_down, mouse_move halfway, mouse_move onto the target, left_mouse_up; if that fails too, click "
     "it and then click the target. "
