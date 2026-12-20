@@ -46,6 +46,21 @@ pub struct MacBackend {
 /// retitles is read fresh on the next step; long enough to cover one step's guards.
 const INFO_TTL: Duration = Duration::from_millis(60);
 
+/// The stop, saying first which listener fired ("the stop key", "a hand-back"), so the pause can
+/// name it in `hekaton status` and a refused call can say why. Talk reads that name: after a
+/// hand-back the person's next request goes on; after the stop key it does not. Without the name
+/// a Mac hand-back read as the stop key (the same as Windows' `sign::named`).
+fn named(
+    on_stop: &Arc<dyn Fn() + Send + Sync>,
+    cause: &'static str,
+) -> Arc<dyn Fn() + Send + Sync> {
+    let on_stop = Arc::clone(on_stop);
+    Arc::new(move || {
+        hekaton_core::state::stop_cause(cause);
+        on_stop();
+    })
+}
+
 /// Seconds east of UTC in the user's time zone at a Unix time.
 fn local_offset(unix_secs: i64) -> BackendResult<i32> {
     let t: libc::time_t = unix_secs;
@@ -528,7 +543,7 @@ impl Backend for MacBackend {
                         .is_some_and(|p| crate::handback::moved_away(p, now)),
                 })
             });
-            let hb = crate::handback::HandBack::start(probe, Arc::clone(&on_stop))
+            let hb = crate::handback::HandBack::start(probe, named(&on_stop, "a hand-back"))
                 .map_err(|e| BackendError::Os(format!("could not start hand-back: {e}")))?;
             let _ = self.hand_back.set(hb);
         }
@@ -544,7 +559,8 @@ impl Backend for MacBackend {
                 let input = Arc::clone(&self.input);
                 // A press Hekaton itself posted a moment ago is the AI's, never a stop.
                 let own = Arc::new(move || input.since_post() < Duration::from_millis(300));
-                self.hotkeys.stop_switch(on_stop, own)
+                self.hotkeys
+                    .stop_switch(named(&on_stop, "the stop key"), own)
             };
             let look = sign.look;
             crate::signloop::arm(
@@ -738,5 +754,28 @@ impl MacBackend {
     #[doc(hidden)]
     pub fn debug_focus(&self) -> String {
         tree::debug_focus()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    /// 2026-12-20: the Mac hand-back and stop key called the stop without naming themselves, so a
+    /// hand-back read as "the stop key ... or taking back the mouse" and Talk took it for the stop
+    /// key (the next request did not go on, and the refusal had no "why" line).
+    #[test]
+    fn the_stop_names_its_listener_first() {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&stopped);
+        let on_stop: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            assert_eq!(hekaton_core::state::take_stop_cause(), Some("a hand-back"));
+            seen.store(true, Ordering::SeqCst);
+        });
+        named(&on_stop, "a hand-back")();
+        assert!(stopped.load(Ordering::SeqCst));
+        assert_eq!(hekaton_core::state::take_stop_cause(), None, "taken once");
     }
 }
