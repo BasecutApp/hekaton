@@ -1196,27 +1196,10 @@ impl Ctx<'_> {
         {
             return Ok((Vec::new(), String::new()));
         }
-        // read only where the lists are: a whole-display read took about 1.5 s a key on screen
-        let area = lists.iter().skip(1).fold(lists[0], |a, r| {
-            Rect::new(
-                a.left.min(r.left),
-                a.top.min(r.top),
-                a.right.max(r.right),
-                a.bottom.max(r.bottom),
-            )
-        });
+        // the whole display, not only the list: on a picture as small as a list Windows OCR put
+        // each row's box about 11 px low (on screen 2026-12-20: "Account 03" clicked as 04)
         let look = || {
-            let read = (!self.o.uia_only.load(std::sync::atomic::Ordering::Relaxed))
-                .then(|| self.grab(area).ok())
-                .flatten()
-                .and_then(|img| {
-                    let result = self.be().ocr(&img).ok()?;
-                    Some(OcrRead {
-                        origin: img.origin(),
-                        scale: img.scale(),
-                        result,
-                    })
-                });
+            let read = self.ocr_display();
             let inside = |p: Point| lists.iter().any(|r| r.contains(p));
             let found: Vec<Cand> = ocr_cands_in(read.as_ref(), &q)
                 .into_iter()
@@ -1253,7 +1236,28 @@ impl Ctx<'_> {
         let editable = self.be().has_caret(Some(root)).unwrap_or(true)
             || matches!(self.be().focused_element(), Ok(Some(e))
                 if matches!(e.role, crate::backend::Role::Edit | crate::backend::Role::Document));
-        let (_, mut last) = look();
+        // a list that scrolls smoothly is drawn between rows for a moment: click only where two
+        // reads agree (on screen 2026-12-20 a read mid-scroll put the click one row low)
+        let steady = |mut found: Vec<Cand>, mut shown: Vec<String>| -> StepResult<Vec<Cand>> {
+            for _ in 0..4 {
+                self.settle(Some(0.3), 0.05, 2)?;
+                let (again, rows) = look();
+                let same = rows == shown
+                    && again
+                        .iter()
+                        .map(|c| (c.x, c.y))
+                        .eq(found.iter().map(|c| (c.x, c.y)));
+                if same || again.is_empty() {
+                    return Ok(if again.is_empty() { found } else { again });
+                }
+                (found, shown) = (again, rows);
+            }
+            Ok(found)
+        };
+        let (found, mut last) = look();
+        if !found.is_empty() {
+            return Ok((steady(found, last)?, "in the open list".into()));
+        }
         if !lead.is_empty() && !editable {
             self.input_guard()?;
             self.check_cancelled()?;
@@ -1262,6 +1266,7 @@ impl Ctx<'_> {
             self.settle(Some(0.5), 0.1, 2)?;
             let (found, shown) = look();
             if !found.is_empty() {
+                let found = steady(found, shown)?;
                 return Ok((found, format!("typed {} in the open list", py_repr(&lead))));
             }
             last = shown;
@@ -1277,6 +1282,7 @@ impl Ctx<'_> {
                 self.settle(Some(0.5), 0.1, 2)?;
                 let (found, shown) = look();
                 if !found.is_empty() {
+                    let found = steady(found, shown)?;
                     return Ok((found, format!("{pressed} page keys in the open list")));
                 }
                 // the list's end: nothing moved

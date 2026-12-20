@@ -1386,6 +1386,14 @@ impl Ctx<'_> {
     ) -> StepResult<Result<super::find::Cand, u32>> {
         let mut cands = self.locate_click_text(text)?;
         let mut scrolled = 0;
+        // a list that is open with it out of view: the list's own keys, not the wheel (2026-12-20).
+        // First, before the whole-tree reads below: on screen those took 7 s of a 7.3 s search.
+        let mut paged = String::new();
+        if cands.is_empty() && !self.open_lists().is_empty() {
+            let (found, how) = self.seek_in_open_list(text)?;
+            cands = found;
+            paged = how;
+        }
         // round 1g (K): a dropdown listed as `ComboBox "Category" ="Select a category..."` was
         // clicked by its value; no label matched. A control whose current value holds the text counts.
         if cands.is_empty()
@@ -1406,9 +1414,7 @@ impl Ctx<'_> {
                 scrolled = steps;
             }
         }
-        // a list that is open with it out of view: the list's own keys, not the wheel (2026-12-20)
-        let mut paged = String::new();
-        if cands.is_empty() {
+        if cands.is_empty() && paged.is_empty() {
             let (found, how) = self.seek_in_open_list(text)?;
             cands = found;
             paged = how;

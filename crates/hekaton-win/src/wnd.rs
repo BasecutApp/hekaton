@@ -170,6 +170,12 @@ pub(crate) fn style_of(hwnd: HWND) -> u32 {
     unsafe { GetWindowLongW(hwnd, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE) as u32 }
 }
 
+/// A window's extended style bits (`GWL_EXSTYLE`).
+pub(crate) fn ex_style_of(hwnd: HWND) -> u32 {
+    // SAFETY: a plain read of a window's extended style; a dead window reads as 0.
+    unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 }
+}
+
 pub(crate) fn class_of(hwnd: HWND) -> String {
     let mut buf = [0u16; 256];
     // SAFETY: `buf` has room for 256 UTF-16 units.
@@ -480,12 +486,16 @@ pub(crate) fn may_be_a_list(class: &str, r: Rect) -> bool {
     !never && r.width() >= 40 && r.height() >= 30
 }
 
-/// A popup window drawn without a title bar. Tk names its drop-down window "popdown" (on screen
-/// 2026-12-20: the list was not found as untitled), but no list has a caption.
-pub(crate) fn captionless_popup(style: u32) -> bool {
+/// A window drawn without a title bar that floats: a popup, a tool window or a topmost one. Tk names
+/// its drop-down window "popdown" and draws it as a topmost tool window with no popup style (on screen
+/// 2026-12-20), so neither "untitled" nor "popup" alone finds it; no list has a caption.
+pub(crate) fn captionless_popup(style: u32, ex: u32) -> bool {
     const WS_POPUP: u32 = 0x8000_0000;
     const WS_CAPTION: u32 = 0x00C0_0000;
-    style & WS_POPUP != 0 && style & WS_CAPTION != WS_CAPTION
+    const WS_EX_TOPMOST: u32 = 0x0000_0008;
+    const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+    style & WS_CAPTION != WS_CAPTION
+        && (style & WS_POPUP != 0 || ex & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW) != 0)
 }
 
 /// Where the open lists of `window`'s app are drawn (`Backend::open_lists`): visible untitled or
@@ -503,7 +513,8 @@ pub(crate) fn open_lists(window: WindowRef) -> BackendResult<Vec<Rect>> {
         .into_iter()
         .filter(|&h| h != root && is_visible(h) && !is_iconic(h) && !is_cloaked(h))
         .filter(|&h| {
-            pid_of(h) == pid && (title_of(h).trim().is_empty() || captionless_popup(style_of(h)))
+            pid_of(h) == pid
+                && (title_of(h).trim().is_empty() || captionless_popup(style_of(h), ex_style_of(h)))
         })
         .filter_map(|h| rect_of(h).filter(|&r| may_be_a_list(&class_of(h), r)))
         .collect())
@@ -827,11 +838,13 @@ mod tests {
     }
 
     #[test]
-    fn a_popup_without_a_title_bar_may_be_a_list_and_a_dialog_is_not() {
-        assert!(captionless_popup(0x9400_0000)); // WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS
-        assert!(captionless_popup(0x8080_0000)); // a popup with a thin border
-        assert!(!captionless_popup(0x94C8_0000)); // a popup dialog with a caption
-        assert!(!captionless_popup(0x14CF_0000)); // an ordinary window
+    fn a_floating_window_without_a_title_bar_may_be_a_list_and_a_dialog_is_not() {
+        assert!(captionless_popup(0x9400_0000, 0)); // WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS
+        assert!(captionless_popup(0x8080_0000, 0)); // a popup with a thin border
+        assert!(captionless_popup(0x5600_0008, 0x88)); // Tk's "popdown": topmost tool window
+        assert!(!captionless_popup(0x94C8_0000, 0)); // a popup dialog with a caption
+        assert!(!captionless_popup(0x14CF_0000, 0x100)); // an ordinary window
+        assert!(!captionless_popup(0x1600_0000, 0)); // a borderless window that does not float
     }
 
     #[test]
