@@ -23,10 +23,19 @@ fn books(kit: &Kit, open: bool) -> WindowRef {
     kit.fake
         .set_tree(w, Element::new("root", Role::Window, "Purchases"));
     if open {
-        kit.fake
-            .add_window(WindowInfo::basic("", "accounting.exe", 11, LIST));
+        open_list(kit);
     }
     w
+}
+
+/// The open account list: an untitled window of the same app, which closes when an item is
+/// clicked, as most lists do.
+fn open_list(kit: &Kit) -> WindowRef {
+    let list = kit
+        .fake
+        .add_window(WindowInfo::basic("", "accounting.exe", 11, LIST));
+    kit.fake.set_click_hook(move |f, _| f.close_window(list));
+    list
 }
 
 /// OCR reads these lines, one per row of the list, from the top.
@@ -235,4 +244,64 @@ fn the_same_words_in_the_open_list_win_over_the_page_behind_it() {
     assert!(note.starts_with("clicked 'Cost of Sales'"), "{note}");
     let c = clicks(&kit);
     assert!(LIST.contains(c[0]), "{c:?}");
+}
+
+/// Letters filter the list to the item, as TurboCASH's account list does.
+fn filters_to_cost_of_sales(kit: &Kit) {
+    shows(&kit.fake, &["Sales", "Empty"]);
+    kit.fake.set_type_hook(|f, c| {
+        if c == 't' {
+            shows(f, &["Motor Costs Other", "Cost of Sales"]);
+        }
+    });
+}
+
+#[test]
+fn a_list_that_closes_on_the_click_gets_no_enter() {
+    let kit = Kit::new();
+    books(&kit, true);
+    filters_to_cost_of_sales(&kit);
+    let (note, _) = kit
+        .step(json!({"action": "click_text", "text": "Cost of Sales"}))
+        .unwrap();
+    assert!(
+        note.contains("(open list)") && !note.contains("Enter"),
+        "{note}"
+    );
+    assert!(keys(&kit).is_empty(), "{:?}", keys(&kit));
+}
+
+#[test]
+fn a_list_still_open_with_the_item_after_the_click_gets_one_enter() {
+    let kit = Kit::new();
+    books(&kit, false);
+    let list = open_list(&kit);
+    kit.fake.set_click_hook(|_, _| {});
+    kit.fake.set_chord_hook(move |f, k| {
+        if k == [Key::Enter] {
+            f.close_window(list);
+        }
+    });
+    filters_to_cost_of_sales(&kit);
+    let (note, _) = kit
+        .step(json!({"action": "click_text", "text": "Cost of Sales"}))
+        .unwrap();
+    assert!(
+        note.contains("so Enter took it and the list closed"),
+        "{note}"
+    );
+    assert_eq!(keys(&kit), vec![Key::Enter]);
+}
+
+#[test]
+fn a_list_still_open_after_the_enter_is_said_and_gets_no_second_key() {
+    let kit = Kit::new();
+    books(&kit, true);
+    kit.fake.set_click_hook(|_, _| {});
+    filters_to_cost_of_sales(&kit);
+    let (note, _) = kit
+        .step(json!({"action": "click_text", "text": "Cost of Sales"}))
+        .unwrap();
+    assert!(note.contains("still after one Enter"), "{note}");
+    assert_eq!(keys(&kit), vec![Key::Enter]);
 }

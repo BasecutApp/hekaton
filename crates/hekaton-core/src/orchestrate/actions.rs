@@ -968,6 +968,7 @@ impl Ctx<'_> {
             };
             self.let_a_browser_box_wake(&c)?;
             before = self.page_signature();
+            let from_list = c.source == "open list" && done == 0;
             let c = self.press_where_it_is(step, text, c)?;
             done += 1;
             if first.is_none() {
@@ -979,6 +980,9 @@ impl Ctx<'_> {
                 c.source,
                 self.pt(c.x, c.y)
             );
+            if from_list {
+                last.push_str(&self.take_from_open_list(&c, text, &last)?);
+            }
         }
         let label = py_repr(&first.clone().unwrap_or_else(|| text.to_string()));
         let times = if done == 1 { "time" } else { "times" };
@@ -1378,6 +1382,48 @@ impl Ctx<'_> {
     /// The match `click_text` should press: scrolled into view first when the tree has it off
     /// screen. `Ok(Err(scroll_steps))` only on a repeat round (`first` false) when no match could be
     /// brought on screen; the first round errors instead, so a wrong word is never a quiet success.
+    /// After a click on an item the open-list route found: a list that closed took the item. One
+    /// that is still open, still showing it, only highlighted it, as TurboCASH's account list does
+    /// once letters have filtered it (on screen 2026-12-20: the row kept "T Empty" until an Enter).
+    /// A person presses Enter there; so does this, once, through the same checks as any key.
+    fn take_from_open_list(
+        &self,
+        c: &super::find::Cand,
+        query: &str,
+        done: &str,
+    ) -> StepResult<String> {
+        let at = Point::new(c.x, c.y);
+        let open = |me: &Self| me.open_lists().into_iter().any(|r| r.contains(at));
+        self.settle(Some(0.4), 0.05, 2)?;
+        if !open(self) {
+            return Ok(String::new());
+        }
+        let q = query.trim().to_lowercase();
+        let shown = super::find::ocr_cands_in(self.ocr_display().as_ref(), &q)
+            .iter()
+            .any(|h| {
+                self.open_lists()
+                    .iter()
+                    .any(|r| r.contains(Point::new(h.x, h.y)))
+            });
+        if !shown {
+            return Ok("; the list stayed open without it in view, so no Enter".into());
+        }
+        self.input_guard()?;
+        self.check_cancelled()?;
+        self.ask_about_key("enter", Some(done))?;
+        self.send_combo("enter", 1)?;
+        self.mark_ours();
+        self.settle(Some(0.4), 0.05, 2)?;
+        Ok(if open(self) {
+            "; the list stayed open with it highlighted, and still after one Enter: check the field"
+                .into()
+        } else {
+            "; the list stayed open with it highlighted, so Enter took it and the list closed"
+                .into()
+        })
+    }
+
     fn click_text_target(
         &self,
         step: &Args,
