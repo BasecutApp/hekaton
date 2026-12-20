@@ -132,14 +132,18 @@ def settle_waits(a, most, one=False):
     return a
 
 
+LIMIT = 50  # the most steps Hekaton takes in one call (ACTION_LIMIT); more and it runs none of them
+
+
 def paced(a, gap):
-    """The person's pace: a short rest after each acting step of the list, so the app and the person can follow. Not inside a loop, which must react at once."""
+    """The person's pace: a short rest after each acting step of the list, so the app and the person can follow. Not inside a loop, which must react at once.
+    The rests never take a list over LIMIT: 2026-12-20 film take, 27 steps for three invoices became 53 with them, Hekaton ran none, and the turn was lost."""
     steps = a.get("actions")
     if gap <= 0 or not isinstance(steps, list): return a
-    out = []
+    out, room = [], LIMIT - len(steps)
     for i, s in enumerate(steps):
         out.append(s)
-        if isinstance(s, dict) and s.get("action") in ACTS and i < len(steps) - 1: out.append({"action": "wait", "duration": gap})
+        if room > 0 and isinstance(s, dict) and s.get("action") in ACTS and i < len(steps) - 1: out.append({"action": "wait", "duration": gap}); room -= 1
     a["actions"] = out; return a
 
 

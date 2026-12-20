@@ -244,6 +244,9 @@ app.show("says", "Won."); seen.clear(); app.show("acts", [{"action": "left_click
 a = bridge.paced({"actions": [{"action": "click_text", "text": "A"}, {"action": "loop", "until": {"text": "x"}, "steps": [{"action": "left_click"}, {"action": "left_click"}]}, {"action": "key", "text": "enter"}]}, 0.6)["actions"]
 assert [x["action"] for x in a] == ["click_text", "wait", "loop", "key"] and len(a[2]["steps"]) == 2, a
 assert bridge.paced({"actions": [{"action": "left_click"}, {"action": "left_click"}]}, 0)["actions"] == [{"action": "left_click"}, {"action": "left_click"}]
+# 2026-12-20 film take: the rests took a 27-step list to 53, over the 50 Hekaton takes, and none of it ran
+a = bridge.paced({"actions": [{"action": "left_click"}] * 27}, 0.15)["actions"]; assert len(a) == bridge.LIMIT and a[1] == {"action": "wait", "duration": 0.15} and [x["action"] for x in a].count("left_click") == 27, len(a)
+assert len(bridge.paced({"actions": [{"action": "left_click"}] * 50}, 0.15)["actions"]) == 50 and len(bridge.paced({"actions": [{"action": "key"}] * 9}, 0.15)["actions"]) == 17
 assert bridge.acting({"actions": [{"action": "screenshot"}, {"action": "loop", "until": {"text": "x"}, "steps": [{"action": "left_click"}]}]}) and not bridge.acting({"actions": [{"action": "zoom"}, {"action": "scroll"}, {"action": "goto", "text": "x"}]})
 assert brains.pace({"pace": "careful"})["gap"] > brains.pace({})["gap"] > brains.pace({"pace": "fast"})["gap"] and brains.pace({"pace": "nonsense"}) == brains.PACES["normal"]
 app = new(); app.brain.busy = False; app.tell("[talking] show me where I go to"); assert app.brain.out[-1] == "[show mode] [talking] show me where I go to" and app.asked({"showing": 1}) == {"showing": True}
