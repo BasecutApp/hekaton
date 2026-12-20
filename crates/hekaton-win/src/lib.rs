@@ -275,6 +275,11 @@ impl Backend for WindowsBackend {
         wnd::owned_windows(window)
     }
 
+    fn open_lists(&self, window: WindowRef) -> BackendResult<Vec<Rect>> {
+        let _p = hekaton_core::prof::span("windows");
+        wnd::open_lists(window)
+    }
+
     fn hosted_app(&self, window: WindowRef) -> BackendResult<Option<String>> {
         let _p = hekaton_core::prof::span("windows");
         wnd::hosted_app(window)

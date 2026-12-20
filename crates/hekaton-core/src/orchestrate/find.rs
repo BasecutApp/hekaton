@@ -22,6 +22,11 @@ use crate::textutil::{filter_terms, py_repr};
 /// Wheel steps `click_text` takes to bring an off screen match into view, and notches per step.
 pub(crate) const SCROLL_STEPS: u32 = 6;
 pub(crate) const SCROLL_NOTCHES: u32 = 5;
+/// Page keys `click_text` presses each way in an open list before it gives up, and the letters of
+/// a name it types there first (no more than `paste_over`'s 6: longer text is pasted, and a list
+/// takes no paste).
+pub(crate) const LIST_PAGES: u32 = 12;
+pub(crate) const LIST_LEAD_CHARS: usize = 6;
 /// Lines `wait_for_text` quotes, and the longest each may be.
 pub(crate) const QUOTE_LINES: usize = 3;
 pub(crate) const QUOTE_CHARS: usize = 200;
@@ -1157,6 +1162,121 @@ impl Ctx<'_> {
             }
         }
         Ok((Vec::new(), SCROLL_STEPS))
+    }
+
+    /// Where the open lists of the front window's app are drawn now (the open part of a drop-down).
+    pub(crate) fn open_lists(&self) -> Vec<Rect> {
+        self.read_root()
+            .and_then(|r| self.be().open_lists(r).ok())
+            .unwrap_or_default()
+    }
+
+    /// Find `query` in a list that is open now but has it out of view, the way a person does: type
+    /// its first letters, else page through it with the list's own keys (Page Up until it shows or
+    /// the list stops moving, then Page Down), reading the list after each key. Returns the
+    /// matches inside the list and what was done; no matches and an empty note when no list is
+    /// open or input is not allowed there.
+    ///
+    /// 2026-12-20 film take: TurboCASH's account list opened scrolled to its last item. The wheel
+    /// over it and a drag of its bar did nothing, and Hekaton spent 45 s on that and on clicks at a
+    /// spot from an older picture, which twice chose the wrong account. Its keys move it.
+    pub(crate) fn seek_in_open_list(&self, query: &str) -> StepResult<(Vec<Cand>, String)> {
+        let q = query.trim().to_lowercase();
+        let lists = self.open_lists();
+        let Some(root) = self.read_root() else {
+            return Ok((Vec::new(), String::new()));
+        };
+        if q.is_empty()
+            || lists.is_empty()
+            || self.o.read_only
+            || !self.text_allowed(root)
+            || self.check_allowed(root).is_err()
+            || self.check_not_protected(root).is_err()
+            || self.refuse_host(root).is_err()
+        {
+            return Ok((Vec::new(), String::new()));
+        }
+        let look = || {
+            let read = self.ocr_display();
+            let inside = |p: Point| lists.iter().any(|r| r.contains(p));
+            let found: Vec<Cand> = ocr_cands_in(read.as_ref(), &q)
+                .into_iter()
+                .filter(|c| inside(Point::new(c.x, c.y)))
+                .map(|c| Cand {
+                    source: "open list",
+                    ..c
+                })
+                .collect();
+            let shown: Vec<String> = read.as_ref().map_or_else(Vec::new, |r| {
+                super::shots::ocr_rows(&r.result, false)
+                    .into_iter()
+                    .filter(|row| {
+                        let c = row.rect.center();
+                        inside(Point::new(
+                            r.origin.x + (f64::from(c.x) / r.scale) as i32,
+                            r.origin.y + (f64::from(c.y) / r.scale) as i32,
+                        ))
+                    })
+                    .map(|row| row.text)
+                    .collect()
+            });
+            (found, shown)
+        };
+        // a list takes its first letters; a box with a text cursor would take them as text
+        let lead: String = query
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .take(LIST_LEAD_CHARS)
+            .collect();
+        let editable = self.be().has_caret(Some(root)).unwrap_or(true)
+            || matches!(self.be().focused_element(), Ok(Some(e))
+                if matches!(e.role, crate::backend::Role::Edit | crate::backend::Role::Document));
+        let (_, mut last) = look();
+        if !lead.is_empty() && !editable {
+            self.input_guard()?;
+            self.check_cancelled()?;
+            self.type_text(&lead)?;
+            self.mark_ours();
+            self.settle(Some(0.5), 0.1, 2)?;
+            let (found, shown) = look();
+            if !found.is_empty() {
+                return Ok((found, format!("typed {} in the open list", py_repr(&lead))));
+            }
+            last = shown;
+        }
+        let mut pressed = 0;
+        for key in ["pageup", "pagedown"] {
+            for _ in 0..LIST_PAGES {
+                self.input_guard()?;
+                self.check_cancelled()?;
+                self.send_combo(key, 1)?;
+                self.mark_ours();
+                pressed += 1;
+                self.settle(Some(0.5), 0.1, 2)?;
+                let (found, shown) = look();
+                if !found.is_empty() {
+                    return Ok((found, format!("{pressed} page keys in the open list")));
+                }
+                // the list's end: nothing moved
+                let still = shown == last;
+                last = shown;
+                if still {
+                    break;
+                }
+            }
+        }
+        let typed = if !lead.is_empty() && !editable {
+            format!("typed {} and ", py_repr(&lead))
+        } else {
+            String::new()
+        };
+        Ok((
+            Vec::new(),
+            format!("{typed}pressed {pressed} page keys in the open list, which moved its highlight"),
+        ))
     }
 
     /// Verify an action's effect: `expect={"text":.., "gone_text":.., "title":..}`. Any mismatch is a

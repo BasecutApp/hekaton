@@ -233,6 +233,14 @@ pub trait Backend: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Where the open lists of `window`'s app are drawn now: small untitled windows of the same app
+    /// (the open part of a drop-down: a Windows combo box list, a Delphi lookup list, a browser's
+    /// select), not tooltips, shadows or menus. Empty where the platform cannot tell.
+    fn open_lists(&self, window: WindowRef) -> BackendResult<Vec<Rect>> {
+        let _ = window;
+        Ok(Vec::new())
+    }
+
     /// For a window that is only a frame around another app's content, the name of that app
     /// (Windows: the process inside an ApplicationFrameHost). `None` for an ordinary window.
     ///

@@ -472,6 +472,33 @@ pub(crate) fn owned_windows(window: WindowRef) -> BackendResult<Vec<(WindowRef, 
         .collect())
 }
 
+/// Could a small untitled window of this class be the open part of a list? Tooltips, drop shadows
+/// and menus never are.
+pub(crate) fn may_be_a_list(class: &str, r: Rect) -> bool {
+    let c = class.to_ascii_lowercase();
+    let never = c.starts_with("tooltips_class") || c.contains("shadow") || c == "#32768";
+    !never && r.width() >= 40 && r.height() >= 30
+}
+
+/// Where the open lists of `window`'s app are drawn (`Backend::open_lists`): visible untitled
+/// top-level windows of the same process, which is what a drop-down's open list is (a combo box's
+/// `ComboLBox`, a Delphi `TPopupDataList`, a browser's select). 2026-12-20, film take: TurboCASH's
+/// account list opened scrolled to its last item and Hekaton spent 45 s getting "Cost of Sales"
+/// back in view; `click_text` pages such a list with its own keys once it knows one is open.
+pub(crate) fn open_lists(window: WindowRef) -> BackendResult<Vec<Rect>> {
+    let root = hwnd_of(window);
+    if !is_window(root) {
+        return Err(BackendError::WindowGone);
+    }
+    let pid = pid_of(root);
+    Ok(top_level()
+        .into_iter()
+        .filter(|&h| h != root && is_visible(h) && !is_iconic(h) && !is_cloaked(h))
+        .filter(|&h| pid_of(h) == pid && title_of(h).trim().is_empty())
+        .filter_map(|h| rect_of(h).filter(|&r| may_be_a_list(&class_of(h), r)))
+        .collect())
+}
+
 /// Owners above a window, nearest first (Python `_owner_chain`).
 pub(crate) fn owner_chain(window: WindowRef) -> BackendResult<Vec<WindowRef>> {
     let hwnd = hwnd_of(window);
@@ -787,6 +814,19 @@ mod tests {
         assert!(!is_chromium_class("Notepad"));
         assert!(!is_chromium_class("MozillaWindowClass"));
         assert!(!is_chromium_class(""));
+    }
+
+    #[test]
+    fn a_list_is_a_small_untitled_window_that_is_no_tooltip_shadow_or_menu() {
+        let list = Rect::new(800, 280, 980, 370);
+        assert!(may_be_a_list("ComboLBox", list));
+        assert!(may_be_a_list("TPopupDataList", list));
+        assert!(may_be_a_list("Chrome_WidgetWin_1", list));
+        assert!(!may_be_a_list("tooltips_class32", list));
+        assert!(!may_be_a_list("SysShadow", list));
+        assert!(!may_be_a_list("#32768", list));
+        // a sliver is no list
+        assert!(!may_be_a_list("ComboLBox", Rect::new(0, 0, 200, 8)));
     }
 
     #[test]

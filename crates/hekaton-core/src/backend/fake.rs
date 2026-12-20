@@ -1371,6 +1371,19 @@ impl Backend for FakeBackend {
             .collect())
     }
 
+    fn open_lists(&self, window: WindowRef) -> BackendResult<Vec<Rect>> {
+        let s = self.st();
+        let Some(pid) = s.windows.iter().find(|w| w.window == window).map(|w| w.pid) else {
+            return Err(BackendError::WindowGone);
+        };
+        Ok(s.windows
+            .iter()
+            .filter(|w| w.window != window && w.pid == pid && w.title.trim().is_empty())
+            .filter(|w| !w.minimized && !w.hidden)
+            .map(|w| w.rect)
+            .collect())
+    }
+
     fn hosted_app(&self, window: WindowRef) -> BackendResult<Option<String>> {
         Ok(self.st().hosted.get(&window).cloned())
     }

@@ -98,6 +98,8 @@ mod tests_live;
 #[cfg(test)]
 mod tests_many;
 #[cfg(test)]
+mod tests_lists;
+#[cfg(test)]
 mod tests_named_keys;
 #[cfg(test)]
 mod tests_open;

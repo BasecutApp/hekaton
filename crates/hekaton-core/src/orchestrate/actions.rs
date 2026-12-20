@@ -1400,15 +1400,29 @@ impl Ctx<'_> {
             if self.bring_into_view(text)? {
                 cands = self.locate_click_text(text)?;
             }
-            if cands.is_empty() {
+            if cands.is_empty() && self.open_lists().is_empty() {
                 let (found, steps) = self.scroll_to_text(text, dir)?;
                 cands = found;
                 scrolled = steps;
             }
         }
+        // a list that is open with it out of view: the list's own keys, not the wheel (2026-12-20)
+        let mut paged = String::new();
+        if cands.is_empty() {
+            let (found, how) = self.seek_in_open_list(text)?;
+            cands = found;
+            paged = how;
+        }
         if cands.is_empty() {
             if !first {
                 return Ok(Err(scrolled));
+            }
+            if !paged.is_empty() {
+                return Err(StepError::target(format!(
+                    "{} is not in the open list: {paged}{}",
+                    py_repr(text),
+                    self.closest_names(text)
+                )));
             }
             let (all, off) = self.match_census(text);
             let tried = if scrolled > 0 {
@@ -1439,6 +1453,14 @@ impl Ctx<'_> {
             return self.pick_near(&cands, text, &near).map(Ok);
         }
         let nth_arg = get(step, "nth");
+        // an open list in front holds the one meant, not the same words in the page behind it
+        if nth_arg.is_none() && cands.len() > 1 {
+            let lists = self.open_lists();
+            let inside = |c: &super::find::Cand| lists.iter().any(|r| r.contains(Point::new(c.x, c.y)));
+            if cands.iter().filter(|c| inside(c)).count() == 1 {
+                cands.retain(|c| inside(c));
+            }
+        }
         // no nth: controls beat static text, and only several controls stay ambiguous
         let typing = self.o.types_next.load(std::sync::atomic::Ordering::Relaxed);
         let choices = super::find::click_choices(&cands, text, typing);
