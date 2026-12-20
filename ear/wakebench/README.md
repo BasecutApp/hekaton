@@ -16,6 +16,7 @@ David and Zira) at three speeds and three pitches, then lays them out as long re
 | `N_hard` | 780 sound-alikes ("hey Kate", "a cotton", "hey Hekate", "we went to a hackathon") |
 | `N_talk`, `N_podcast`, `N_tv`, `N_game`, `N_music`, `N_room` | 7 hours of sound with no wake word in it |
 | `D_dismiss`, `D_keep` | "go away" and "ignore me", and ordinary requests that must not put it to sleep |
+| `N_chat` | one side of a conversation with someone in the room: 1,350 short replies with no name ("Thank you.", "How are you doing?"), near the microphone, across the room or turned away (`chat.py`) |
 
 Talk is read aloud from the description text of the Python packages installed on the PC and the
 Python library's own documentation. Music comes from a folder you name (`--music`); without one,
@@ -27,7 +28,9 @@ the music, with voice callouts.
 ```
 python build.py D:\wakebench --music <folder of mp3s> --hours-talk 3
 bash run_pool.sh D:\wakebench now 2 P_quiet P_tv_10 N_tv ...     (sim.py per recording, 2 at a time)
+python chat.py D:\wakebench                                  (N_chat, after build.py)
 python score.py D:\wakebench D:\wakebench\res\now\*.json
+python opens.py D:\wakebench D:\wakebench\res\now\*.json    (the times Talk would open, and why)
 python gate.py D:\wakebench D:\wakebench\res\now
 python hint_exp.py D:\wakebench D:\wakebench\res\hint.json
 python dismiss_check.py ..\ D:\wakebench D:\wakebench\res\dismiss.json
@@ -58,6 +61,8 @@ sleep, and passes when the ear wakes for at least 6 and twice as many.
 | Same, 0 dB (as loud as the sound) | 17/198 | 20/198 |
 | False wakes, 7 hours with no wake word | 0.5 per hour (4 hours) | 0 |
 | Sound-alikes that woke it | 44/780 | 44/780 ("okay, hack it on" 11, "hey Hekate" 8) |
+| False opens, 2.3 hours of one side of a conversation with no name (`N_chat`, `N_chat_hard`) | 4 (1.75 per hour) | 0 |
+| False opens, 300 sentences that only mention Hekaton ("I paid for Hekaton") | 8 | 4 |
 | Ordinary requests taken as "go away" | 87/570 | 0/570 |
 | Talk opened, after the last word (real time, quiet room) | not measured | 1.56 s median, 20 of 20 |
 | Talk opened over a TV, after the last word (simulated) | about 4.5 s | 1.1 s |
@@ -79,6 +84,15 @@ What changed, in the order it mattered:
    pause is judged against the quiet, not against the last sentence.
 5. Over a TV the sentence never goes quiet, so Talk opens when the nearer voice stops.
 6. Looks read 3 s plus 3 s of quiet instead of padding to 30 s, a fifth of the work per look.
+7. The name alone. Led by its hint, the small reader writes a lone "Hekaton." over a short reply said
+   quietly, muffled or through a narrow band ("Thank you.", "It's fine."); on one real evening that opened
+   Talk four times while its owner talked to someone else, with the rest of the sentence as a request
+   ("you.", "are you doing?"). Now a look that reads only the name is read again with no hint, and only
+   a name heard then counts; and such a wake opens Talk only when the whole sentence begins with the
+   name. The cost, on the 1,274 wakes of the quiet room, the five 10 dB recordings and TV and podcast at
+   5 dB: 16 fewer (1,139 to 1,123; quiet
+   room 936 to 926 of 990): 18 lost and 3 gained. 17 of the 18 were a short "hey Hekaton" whose "hey" the
+   look lost, and whose name the read with no hint did not write as the name.
 
 ## What it costs
 

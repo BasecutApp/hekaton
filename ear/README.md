@@ -37,7 +37,7 @@ When Talk sits beside the ear (`talk\talk.py` next to `ear\`), "hey Hekaton" ope
 
 - `--names "Hekaton, Claude"` sets the names it wakes to; without it, Talk's "Wake name..." setting.
 - `--test 30` is the wake test in Talk's menu: 30 s on the microphone, each look printed with what it read and whether it would wake. It opens nothing, sends nothing and keeps nothing.
-- Each look while asleep goes in `ear.log` in the ear's folder, with the time and what came of it. The words read are kept only when they could be a try at waking it ("hey", or a name), so the log is no record of what is said near the computer.
+- Each look while asleep goes in `ear.log` in the ear's folder, with the time and what came of it. The words read are kept only when they could be a try at waking it ("hey", or a name), so the log is no record of what is said near the computer. Each time Talk opens, a line says why: what the looks read and where the request began.
 
 ## What happens when you talk
 
@@ -49,7 +49,7 @@ When Talk sits beside the ear (`talk\talk.py` next to `ear\`), "hey Hekaton" ope
 ## What it cannot do
 
 - It cannot tell your voice from a television or another person in the room. While it is awake, anything the microphone hears as a sentence reaches the AI.
-- It wakes on a greeting and its name ("hey Hekaton", "hi Hekaton", "so, hey Hekaton"), at the start of a sentence or in the middle of sound that goes on. The name said alone can wake it too, since a fast "hey" is often lost. The name inside another sentence ("we went to a hackathon") does not.
+- It wakes on a greeting and its name ("hey Hekaton", "hi Hekaton", "so, hey Hekaton"), at the start of a sentence or in the middle of sound that goes on. The name said alone can wake it too, since a fast "hey" is often lost, but only when a second read with no hint hears it too and it begins the sentence. Led by its hint, the small reader writes a lone "Hekaton." over a short reply ("Thank you.", "How are you doing?"): on one real evening that opened Talk four times while its owner talked to someone else. The name inside another sentence ("we went to a hackathon", "I paid for Hekaton") does not wake it.
 - Over sound as loud as your voice it mostly misses you: say it nearer the microphone than the TV is.
 - English only.
 - An AI only hears your words through Hekaton. When it is not working on something, nothing reads them until its next Hekaton call.

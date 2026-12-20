@@ -176,6 +176,24 @@ def after_end(text, within):
     return " ".join(raw[cut:]).lstrip(" ,.!?;:-")
 
 
+def leads(text):
+    """What was said after the name when the name begins a sentence ("Hekaton, open mail." or "the
+    news. Hekaton, open mail."), with only "so", "um" and the like before it; None when the name is
+    not there or sits inside a sentence ("I paid for Hekaton.": said about it, not to it)."""
+    parts = re.split(r"(?<=[.!?])\s+", text.strip())
+    for n, part in enumerate(parts):
+        raw = part.split()
+        low = [" ".join(words(t)) for t in raw]
+        i = 0
+        while i < len(raw) and low[i] and all(w in BEFORE for w in low[i].split()):
+            i += 1
+        for k in (1, 2, 3):
+            got = [w for t in low[i:i + k] for w in t.split()]
+            if got and i + k <= len(raw) and is_name(got):
+                return " ".join(raw[i + k:] + parts[n + 1:]).lstrip(" ,.!?;:-")
+    return None
+
+
 def rest(text):
     """`text` without "hey Hekaton" in front."""
     woke, after = wake(text)
